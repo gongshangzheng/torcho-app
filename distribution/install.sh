@@ -4,7 +4,7 @@
 #   curl -fsSL https://github.com/gongshangzheng/torcho-app/raw/master/distribution/install.sh | sh
 #
 # Linux: the app into ~/.local/share/torcho-app, `torcho-app` in ~/.local/bin,
-# a launcher entry and icon. macOS: torcho-app.app into ~/Applications, keeping
+# a launcher entry and icon. macOS: Torcho.app into ~/Applications, keeping
 # its release signature intact (ad hoc for unsigned/dev builds, identifier
 # dev.torcho.app, see docs/macos-tcc.md). The core, with its
 # own installer, into ~/.local/bin/herdr-core (and `hc`) only if none is
@@ -62,7 +62,7 @@ version=$(tr -d '\n ' < "$tmp/latest.json" | sed -n 's/^{"version":"\([^"]*\)".*
 # use are marked: one with a query or fragment (a mirror's signed URL) is
 # fetched exactly as the manifest gives it.
 src=install
-for have in "${XDG_DATA_HOME:-$HOME/.local/share}/torcho-app" "$HOME/Applications/torcho-app.app" /Applications/torcho-app.app; do
+for have in "${XDG_DATA_HOME:-$HOME/.local/share}/torcho-app" "$HOME/Applications/Torcho.app" /Applications/Torcho.app; do
   if [ -e "$have" ]; then src=reinstall; fi
 done
 case $url in
@@ -107,17 +107,17 @@ EOF
     dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 2>/dev/null || true
 else
   apps="$HOME/Applications"
-  app="$apps/torcho-app.app"
+  app="$apps/Torcho.app"
   mkdir -p "$apps"
   # Prepared in the temp folder, so Spotlight never indexes a half-made
   # bundle under a temporary name in Applications.
   # Torcho is not notarized: a bundle unpacked from a browser download carries
   # the quarantine flag, which blocks its first launch.
-  /usr/bin/xattr -dr com.apple.quarantine "$tmp/torcho-app.app" 2>/dev/null || true
+  /usr/bin/xattr -dr com.apple.quarantine "$tmp/Torcho.app" 2>/dev/null || true
   # Never change a certificate-signed bundle: macOS permissions follow its
   # signing identity. Only unsigned/ad-hoc development builds need this PATH.
   signed=false
-  if signature=$(/usr/bin/codesign -dvv "$tmp/torcho-app.app" 2>&1); then
+  if signature=$(/usr/bin/codesign -dvv "$tmp/Torcho.app" 2>&1); then
     if printf '%s\n' "$signature" | grep -q '^Authority=Developer ID Application:'; then
       signed=true
     elif ! printf '%s\n' "$signature" | grep -qx 'Signature=adhoc'; then
@@ -127,13 +127,13 @@ else
     fail "cannot determine app signature: $signature"
   fi
   if [ "$signed" = true ]; then
-    /usr/bin/codesign --verify --deep --strict "$tmp/torcho-app.app" || fail "invalid app signature"
+    /usr/bin/codesign --verify --deep --strict "$tmp/Torcho.app" || fail "invalid app signature"
   else
-    /usr/libexec/PlistBuddy -c "Add :LSEnvironment:PATH string $bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" "$tmp/torcho-app.app/Contents/Info.plist"
-    /usr/bin/codesign --force --sign - "$tmp/torcho-app.app" >/dev/null 2>&1
+    /usr/libexec/PlistBuddy -c "Add :LSEnvironment:PATH string $bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" "$tmp/Torcho.app/Contents/Info.plist"
+    /usr/bin/codesign --force --sign - "$tmp/Torcho.app" >/dev/null 2>&1
   fi
   rm -rf "$app"
-  mv "$tmp/torcho-app.app" "$app"
+  mv "$tmp/Torcho.app" "$app"
   ln -sfn "$app/Contents/MacOS/torcho-app" "$bin/torcho-app"
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" 2>/dev/null || true
 fi

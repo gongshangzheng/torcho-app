@@ -4,10 +4,10 @@
 # Uses the same APPLE_CERTIFICATE_* and APPLE_API_* secrets as mac-sign/notary-test.
 set -euo pipefail
 
-app=${1:?usage: mac-dmg signed-torcho-app.app output.dmg}
-out=${2:?usage: mac-dmg signed-torcho-app.app output.dmg}
+app=${1:?usage: mac-dmg signed-Torcho.app output.dmg}
+out=${2:?usage: mac-dmg signed-Torcho.app output.dmg}
 [[ $(uname -s) == Darwin ]] || { echo 'mac-dmg requires macOS' >&2; exit 1; }
-[[ $(basename "$app") == torcho-app.app && -d $app ]] || { echo 'expected a signed torcho-app.app' >&2; exit 1; }
+[[ $(basename "$app") == Torcho.app && -d $app ]] || { echo 'expected a signed Torcho.app' >&2; exit 1; }
 [[ $out == *.dmg && ! -e $out ]] || { echo 'output must be a new .dmg file' >&2; exit 1; }
 : "${APPLE_CERTIFICATE_P12:?missing certificate}"
 : "${APPLE_CERTIFICATE_PASSWORD:?missing certificate password}"
@@ -49,14 +49,14 @@ codesign --verify --deep --strict "$app"
 signature=$(codesign -dvv "$app" 2>&1)
 [[ $signature == *"Authority=Developer ID Application:"* ]] || { echo 'DMG requires a Developer ID signed app' >&2; exit 1; }
 mkdir "$work/source"
-ditto "$app" "$work/source/torcho-app.app"
+ditto "$app" "$work/source/Torcho.app"
 tiffutil -cathidpicheck "$root/distribution/macos/dmg/background.png" \
   "$root/distribution/macos/dmg/background@2x.png" -out "$work/background.tiff"
 # create-dmg handles Finder's layout on macOS CI runners too. Do not use
 # --skip-jenkins: it silently drops the background and icon positions.
 create-dmg --volname Torcho --volicon "$root/assets/icons/torcho-app.icns" \
   --window-size 660 400 --background "$work/background.tiff" \
-  --icon-size 128 --icon torcho-app.app 165 190 --hide-extension torcho-app.app \
+  --icon-size 128 --icon Torcho.app 165 190 --hide-extension Torcho.app \
   --app-drop-link 495 190 "$work/Torcho.dmg" "$work/source"
 "$root/scripts/mac-sign" "$work/Torcho.dmg"
 build_seconds=$((SECONDS - started))

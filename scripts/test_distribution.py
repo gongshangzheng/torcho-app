@@ -131,13 +131,13 @@ exit 22''')
         home = self.bin / "home"
         (home / ".local/bin").mkdir(parents=True)
         (home / ".local/bin/herdr-core").touch()
-        source = self.bin / "source/torcho-app.app/Contents"
+        source = self.bin / "source/Torcho.app/Contents"
         source.mkdir(parents=True)
         plist = b"signed release plist must stay unchanged"
         (source / "Info.plist").write_bytes(plist)
         archive = self.bin / "release.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
-            tar.add(source.parent, arcname="torcho-app.app")
+            tar.add(source.parent, arcname="Torcho.app")
         sha = hashlib.sha256(archive.read_bytes()).hexdigest()
         manifest = self.bin / "manifest.json"
         manifest.write_text('{"version":"1.0.0","targets":{"macos-aarch64":{"url":"release","sha256":"%s"}}}' % sha)
@@ -147,7 +147,7 @@ for a; do
   prev=$a
 done
 case $url in */latest.json) cp "{manifest}" "$out" ;; release) cp "{archive}" "$out" ;; *) exit 97 ;; esac''')
-        installed = home / "Applications/torcho-app.app/Contents/Info.plist"
+        installed = home / "Applications/Torcho.app/Contents/Info.plist"
         installed.parent.mkdir(parents=True)
         installed.write_bytes(b"previous installed app")
         fixture = self.bin / "signature.txt"
@@ -255,7 +255,7 @@ printf 'dev PATH added' >> "$3"''')
         self.stub("cargo", "exit 0")
         for os_name, arch, target, prefix in (
             ("Linux", "x86_64", "linux-x86_64", "torcho-app"),
-            ("Darwin", "arm64", "macos-aarch64", "torcho-app.app/Contents/Resources"),
+            ("Darwin", "arm64", "macos-aarch64", "Torcho.app/Contents/Resources"),
             ("MINGW64_NT", "x86_64", "windows-x86_64", "torcho-app"),
         ):
             with self.subTest(target=target):

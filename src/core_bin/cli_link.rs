@@ -4,7 +4,10 @@ use std::io;
 use std::path::Path;
 
 fn herdr_bundle(exe: &Path) -> bool {
-    exe.is_absolute() && exe.ends_with("torcho-app.app/Contents/MacOS/torcho-app")
+    exe.is_absolute()
+        && ["Torcho.app", "torcho-app.app"]
+            .iter()
+            .any(|bundle| exe.ends_with(format!("{bundle}/Contents/MacOS/torcho-app")))
 }
 
 fn installed_bundle(exe: &Path) -> bool {
@@ -48,7 +51,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("herdr-cli-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
-        let exe = home.join("Applications/torcho-app.app/Contents/MacOS/torcho-app");
+        let exe = home.join("Applications/Torcho.app/Contents/MacOS/torcho-app");
         let link = home.join(".local/bin/torcho-app");
         ensure(&home, &exe).unwrap();
         assert_eq!(std::fs::read_link(&link).unwrap(), exe);
@@ -57,16 +60,17 @@ mod tests {
         assert_eq!(std::fs::read_link(&link).unwrap(), exe);
 
         for old in [
-            home.join("old/torcho-app.app/Contents/MacOS/torcho-app"),
-            "../../Applications/torcho-app.app/Contents/MacOS/torcho-app".into(),
-            "/Volumes/Torcho/torcho-app.app/Contents/MacOS/torcho-app".into(),
-            "/private/var/folders/AppTranslocation/old/d/torcho-app.app/Contents/MacOS/torcho-app".into(),
+            home.join("old/Torcho.app/Contents/MacOS/torcho-app"),
+            "../../Applications/Torcho.app/Contents/MacOS/torcho-app".into(),
+            "/Volumes/Torcho/Torcho.app/Contents/MacOS/torcho-app".into(),
+            "/private/var/folders/AppTranslocation/old/d/Torcho.app/Contents/MacOS/torcho-app".into(),
         ] {
             std::fs::remove_file(&link).unwrap();
             symlink(old, &link).unwrap();
             ensure(&home, &exe).unwrap();
             assert_eq!(std::fs::read_link(&link).unwrap(), exe);
         }
+        // An older install kept the bundle's previous name.
         let old = home.join("previous/torcho-app.app/Contents/MacOS/torcho-app");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::write(&old, "previous executable").unwrap();
@@ -88,9 +92,9 @@ mod tests {
         std::fs::remove_file(&link).unwrap();
 
         for skipped in [
-            "/Volumes/Torcho/torcho-app.app/Contents/MacOS/torcho-app",
-            "/private/var/folders/AppTranslocation/random/d/torcho-app.app/Contents/MacOS/torcho-app",
-            "/work/target/debug/torcho-app.app/Contents/MacOS/torcho-app",
+            "/Volumes/Torcho/Torcho.app/Contents/MacOS/torcho-app",
+            "/private/var/folders/AppTranslocation/random/d/Torcho.app/Contents/MacOS/torcho-app",
+            "/work/target/debug/Torcho.app/Contents/MacOS/torcho-app",
             "/work/target/debug/torcho-app",
             "/Applications/Other.app/Contents/MacOS/torcho-app",
         ] {

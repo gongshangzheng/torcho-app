@@ -23,7 +23,7 @@ Linux needs a desktop session and a working Vulkan driver. macOS builds are avai
 
 The installer adds Torcho to your apps and puts the command in `~/.local/bin`.
 Add that folder to your PATH if the installer asks.
-On macOS the app lives in `~/Applications/torcho-app.app`.
+On macOS the app lives in `~/Applications/Torcho.app`.
 For drag-and-drop installation on Apple Silicon, download [Torcho.dmg](https://github.com/gongshangzheng/torcho-app/releases/latest) and drag Torcho to Applications.
 
 On macOS (Apple Silicon), you can also install with [Homebrew](https://brew.sh/):

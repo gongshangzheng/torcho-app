@@ -131,7 +131,7 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
           tar -xzf "dist/torcho-app-${{ matrix.target }}.tar.gz" -C "$tmp"
-          bin="$tmp/torcho-app.app/Contents/MacOS/torcho-app"
+          bin="$tmp/Torcho.app/Contents/MacOS/torcho-app"
           lipo -verify_arch x86_64 "$bin"
           if lipo -verify_arch arm64 "$bin"; then exit 1; fi
           arch -x86_64 "$bin" --version
@@ -147,8 +147,8 @@ jobs:
             exit 1
           fi
           if [[ '${{ runner.os }}' == macOS ]]; then
-            prefix=torcho-app.app/Contents/Resources
-            bin=torcho-app.app/Contents/MacOS/torcho-app
+            prefix=Torcho.app/Contents/Resources
+            bin=Torcho.app/Contents/MacOS/torcho-app
           elif [[ '${{ runner.os }}' == Windows ]]; then
             prefix=torcho-app
             bin=torcho-app/torcho-app.exe
@@ -166,13 +166,13 @@ jobs:
             tmp="$(mktemp -d)"
             trap 'rm -rf "$tmp"' EXIT
             tar -xzf "$archive" -C "$tmp"
-            id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$tmp/torcho-app.app/Contents/Info.plist")
+            id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$tmp/Torcho.app/Contents/Info.plist")
             if [[ $id != dev.torcho.app ]]; then
               echo "bundle identifier is $id, expected dev.torcho.app"
               exit 1
             fi
-            codesign --verify --deep --strict "$tmp/torcho-app.app"
-            signature=$(codesign -dvv "$tmp/torcho-app.app" 2>&1)
+            codesign --verify --deep --strict "$tmp/Torcho.app"
+            signature=$(codesign -dvv "$tmp/Torcho.app" 2>&1)
             if ! printf '%s\n' "$signature" | grep -qE '^(Authority=Developer ID Application:|Signature=adhoc)'; then
               echo "app carries neither a Developer ID nor an ad hoc signature:"
               printf '%s\n' "$signature"
@@ -274,7 +274,7 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # Signs torcho-app.app with a Developer ID when APPLE_CERTIFICATE_P12 is
+  # Signs Torcho.app with a Developer ID when APPLE_CERTIFICATE_P12 is
   # configured; scripts/mac-sign falls back to an ad hoc signature, so a tag
   # publishes with no Apple credentials. The identifier stays dev.torcho.app.
   sign-macos:
@@ -300,8 +300,8 @@ jobs:
         env:
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        run: scripts/mac-sign dist/torcho-app.app
-      - run: tar -czf dist/torcho-app-${{ matrix.target }}.tar.gz -C dist torcho-app.app
+        run: scripts/mac-sign dist/Torcho.app
+      - run: tar -czf dist/torcho-app-${{ matrix.target }}.tar.gz -C dist Torcho.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: torcho-app-${{ matrix.target }}

@@ -15,7 +15,7 @@ request to the app that owns the process.
 ## Identifier and signing identity
 
 macOS records a grant against the bundle identifier and the code requirement of
-the signed app. `torcho-app.app` uses the identifier `dev.torcho.app` on every
+the signed app. `Torcho.app` uses the identifier `dev.torcho.app` on every
 release, so the identifier stays the same across updates.
 
 With a Developer ID signature, the code requirement names the signing team and
@@ -62,7 +62,7 @@ macOS refuses to launch a bundle that carries it. Clear the flag before the firs
 launch:
 
 ```sh
-xattr -dr com.apple.quarantine ~/Applications/torcho-app.app
+xattr -dr com.apple.quarantine ~/Applications/Torcho.app
 ```
 
 `distribution/install.sh` clears the flag on the bundle it installs, so an

@@ -25,11 +25,11 @@ umask 077
 printf '%s' "$APPLE_API_KEY" > "$work/key.p8"
 auth=(--key "$work/key.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
 tar -xzf "$archive" -C "$work"
-codesign --verify --deep --strict "$work/torcho-app.app"
+codesign --verify --deep --strict "$work/Torcho.app"
 # Authority lines only appear at verbosity 2.
-signature=$(codesign -dvv "$work/torcho-app.app" 2>&1)
+signature=$(codesign -dvv "$work/Torcho.app" 2>&1)
 [[ $signature == *"Authority=Developer ID Application:"* ]] || { echo 'notary test requires a Developer ID signature' >&2; exit 1; }
-ditto -c -k --keepParent "$work/torcho-app.app" "$work/Torcho.zip"
+ditto -c -k --keepParent "$work/Torcho.app" "$work/Torcho.zip"
 xcrun notarytool submit "$work/Torcho.zip" "${auth[@]}" --output-format json | tee "$work/submission.json"
 id=$(jq -er '.id' "$work/submission.json")
 printf '\nSubmission: %s\n' "$id" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

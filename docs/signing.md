@@ -8,7 +8,7 @@ with a `latest.json` manifest once `ci.yml` has passed for the tagged commit.
 
 - Linux: the `torcho-app` executable, `torcho-app.svg`, `LICENSE` and `THIRD-PARTY-NOTICES` in a `torcho-app` folder.
 - Windows: `torcho-app.exe`, `uninstall.ps1`, `torcho-app.svg` and the two notice files in a `torcho-app` folder.
-- macOS: `torcho-app.app` with bundle identifier `dev.torcho.app`, holding the executable, its icon and the two notice files.
+- macOS: `Torcho.app` with bundle identifier `dev.torcho.app`, holding the executable, its icon and the two notice files.
 
 An archive carries the app alone. The "Verify release archive" step of the build
 job lists the archive and fails when an entry names a sidebar installer, when the
@@ -17,7 +17,7 @@ does not match the rules below.
 
 ## macOS signing
 
-`scripts/package` signs `torcho-app.app` through `scripts/mac-sign`.
+`scripts/package` signs `Torcho.app` through `scripts/mac-sign`.
 
 With `APPLE_CERTIFICATE_P12` and `APPLE_CERTIFICATE_PASSWORD` set, `scripts/mac-sign`
 imports the Developer ID Application certificate into a temporary keychain and
@@ -46,9 +46,9 @@ cleared.
 Inspect an installed bundle with:
 
 ```sh
-codesign -dvv ~/Applications/torcho-app.app
-codesign --verify --deep --strict ~/Applications/torcho-app.app
-/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' ~/Applications/torcho-app.app/Contents/Info.plist
+codesign -dvv ~/Applications/Torcho.app
+codesign --verify --deep --strict ~/Applications/Torcho.app
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' ~/Applications/Torcho.app/Contents/Info.plist
 ```
 
 The identifier must print `dev.torcho.app`. The signature block prints
@@ -63,7 +63,7 @@ a browser download or a chat client does carry the flag, and macOS blocks its
 first launch. Clear it with:
 
 ```sh
-xattr -dr com.apple.quarantine ~/Applications/torcho-app.app
+xattr -dr com.apple.quarantine ~/Applications/Torcho.app
 ```
 
 `distribution/install.sh` also clears the flag on the bundle it unpacks, before it

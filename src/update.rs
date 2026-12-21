@@ -1,5 +1,5 @@
 //! The app's own updates. An installed app (Linux: `~/.local/share/torcho-app`,
-//! macOS: `torcho-app.app`) checks the Torcho release channel's `app/latest.json` a little
+//! macOS: `Torcho.app`) checks the Torcho release channel's `app/latest.json` a little
 //! after it opens and every hour, downloads a newer build for this
 //! machine, checks its sha256 and unpacks it next to itself (`<install>.new`).
 //! The frame then shows "Restart"; the swap happens on restart or the next
@@ -8,7 +8,7 @@
 //!
 //! A build from source never updates: only `scripts/package` (the release
 //! builds) sets `HERDR_APP_RELEASE`. `scripts/install-macos` makes a
-//! torcho-app.app too, so the install's shape alone can't tell.
+//! Torcho.app too, so the install's shape alone can't tell.
 //!
 //! The core is checked on the same clock (`core/latest.json`): a newer core
 //! of the same generation is offered (also applied after an app update), unless
@@ -36,7 +36,7 @@ fn find_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let dir = exe.parent()?;
     if cfg!(target_os = "macos") {
-        // torcho-app.app/Contents/MacOS/torcho-app
+        // Torcho.app/Contents/MacOS/torcho-app
         let bundle = dir.parent()?.parent()?;
         (bundle.extension()? == "app").then(|| bundle.to_path_buf())
     } else {
@@ -46,13 +46,13 @@ fn find_root() -> Option<PathBuf> {
 }
 
 /// The folder or bundle name inside a release tarball.
-const PACKED: &str = if cfg!(target_os = "macos") { "torcho-app.app" } else { "torcho-app" };
+const PACKED: &str = if cfg!(target_os = "macos") { "Torcho.app" } else { "torcho-app" };
 
 fn beside(root: &Path, suffix: &str) -> PathBuf {
     let mut name = root.file_name().unwrap_or_default().to_os_string();
     name.push(suffix);
     // macOS: Spotlight skips a folder ending in `.noindex`, so a staged
-    // `torcho-app.app.new` never shows up in search under that name.
+    // `Torcho.app.new` never shows up in search under that name.
     if cfg!(target_os = "macos") {
         name.push(".noindex");
     }
