@@ -6,7 +6,7 @@
 # `torcho-app`), Torcho in the Start menu. The core, with its own installer,
 # only if none is there yet; the app keeps it current after that. Running it
 # again updates the app (an open one keeps running until it quits). No admin
-# needed. HERDR_RELEASES_URL points elsewhere (tests).
+# needed. HERDR_RELEASES_URL and TORCHO_RELEASES_URL point elsewhere (tests).
 
 # Its own scope: under `irm | iex` it would otherwise set the caller's variables.
 & {
@@ -17,6 +17,7 @@ $ProgressPreference = "SilentlyContinue"
 function Fail($why) { throw "torcho: $why" }
 
 $releases = if ($env:HERDR_RELEASES_URL) { $env:HERDR_RELEASES_URL.TrimEnd("/") } else { "https://github.com/gongshangzheng/torcho-app" }
+$coreReleases = if ($env:TORCHO_RELEASES_URL) { $env:TORCHO_RELEASES_URL.TrimEnd("/") } else { "https://github.com/gongshangzheng/torcho-core/releases" }
 $dir = Join-Path $env:LOCALAPPDATA "Programs\torcho-app"
 $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 if ($arch -ne "AMD64") { Fail "no build for $arch Windows yet (x64 only)" }
@@ -99,8 +100,8 @@ try {
     $core = Join-Path $env:LOCALAPPDATA "Programs\herdr-core\herdr-core.exe"
     if (-not (Test-Path $core) -and -not (Get-Command herdr-core -ErrorAction SilentlyContinue)) {
         try {
-            $env:HERDR_RELEASES_URL = $releases
-            Invoke-RestMethod "$releases/core/install.ps1" | Invoke-Expression
+            $env:TORCHO_RELEASES_URL = $coreReleases
+            Invoke-RestMethod "$coreReleases/latest/download/install.ps1" | Invoke-Expression
         } catch {
             Write-Host "herdr-core didn't install; Torcho will offer it when it opens."
         }

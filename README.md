@@ -43,7 +43,7 @@ irm https://github.com/gongshangzheng/torcho-app/raw/master/distribution/install
 Torcho appears in the Start menu. The installer adds `%LOCALAPPDATA%\Programs\torcho-app` to your user PATH. Open a new terminal to pick it up.
 
 The shell and PowerShell installers download and run code. Read the [shell installer](distribution/install.sh) or [PowerShell installer](distribution/install.ps1) first if you prefer.
-They also install [herdr-core](https://github.com/herdrdev/herdr-core) if it is missing.
+They also install [herdr-core](https://github.com/gongshangzheng/torcho-core) from Torcho Core if it is missing.
 The app can help install or update a core it cannot use.
 
 On Windows, uninstall Torcho from **Settings → Apps → Installed apps**.

@@ -63,6 +63,16 @@ exit 97''')
                 self.assertIn("/app/install.ps1 | iex", result.stderr)
                 self.assertNotIn("unexpected download", result.stderr)
 
+    def test_core_installers_use_torcho_core_latest_only_when_no_core_exists(self):
+        shell = (ROOT / "distribution/install.sh").read_text()
+        self.assertIn('if [ ! -e "$bin/herdr-core" ] && ! command -v herdr-core >/dev/null 2>&1; then', shell)
+        self.assertIn('"$core_releases/latest/download/install.sh"', shell)
+        self.assertNotIn("/core/install.sh", shell)
+        powershell = (ROOT / "distribution/install.ps1").read_text()
+        self.assertIn('if (-not (Test-Path $core) -and -not (Get-Command herdr-core -ErrorAction SilentlyContinue)) {', powershell)
+        self.assertIn('"$coreReleases/latest/download/install.ps1"', powershell)
+        self.assertNotIn("/core/install.ps1", powershell)
+
     def test_unknown_os_installer_names_it(self):
         result = self.run_script("distribution/install.sh", "FreeBSD", "x86_64")
         self.assertEqual(result.returncode, 1)

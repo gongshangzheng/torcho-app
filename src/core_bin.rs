@@ -187,8 +187,9 @@ fn usual_dirs(home: &Path) -> Vec<PathBuf> {
         home.join(".cargo/bin"),
     ];
     if cfg!(target_os = "macos") {
+        dirs.push(home.join(".local/share/torcho-core/current/Contents/MacOS"));
+        // Older herdr-core installers kept the bundle under herdr-core.
         dirs.push(home.join(".local/share/herdr-core/current/Contents/MacOS"));
-        // Older installers placed the bundle directly in herdr-core.
         dirs.push(home.join(".local/share/herdr-core/Herdr Core.app/Contents/MacOS"));
     }
     dirs
@@ -232,22 +233,37 @@ fn login_path_answer(out: &str) -> Option<std::ffi::OsString> {
     (!path.is_empty() && path != "$PATH").then(|| path.into())
 }
 
+/// Torcho Core's releases; the installer always takes the latest published
+/// release rather than a pinned tag.
+fn core_releases() -> String {
+    std::env::var("TORCHO_RELEASES_URL")
+        .unwrap_or_else(|_| "https://github.com/gongshangzheng/torcho-core/releases".into())
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+fn core_installer_url(releases: &str, script: &str) -> String {
+    format!("{}/latest/download/{script}", releases.trim_end_matches('/'))
+}
+
 /// Installs the core's latest release with its own installer (into
 /// ~/.local/bin, or HC_INSTALL_DIR), then finds it. Err: what went wrong.
 pub fn install() -> Result<PathBuf, String> {
-    let releases = std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://github.com/gongshangzheng/torcho-app".into());
+    let releases = core_releases();
     if crate::wsl::active().is_some() {
         return crate::wsl::install_core(&releases);
     }
+    let installer = core_installer_url(&releases, if cfg!(windows) { "install.ps1" } else { "install.sh" });
     let mut cmd = if cfg!(windows) {
         let mut c = crate::spawn::command("powershell");
-        c.args(["-NoProfile", "-Command", &format!("irm {releases}/core/install.ps1 | iex")]);
+        c.args(["-NoProfile", "-Command", &format!("irm {installer} | iex")]);
         c
     } else {
         let mut c = crate::spawn::command("sh");
-        c.args(["-c", &format!("curl -fsSL {releases}/core/install.sh | sh")]);
+        c.args(["-c", &format!("curl -fsSL {installer} | sh")]);
         c
     };
+    cmd.env("TORCHO_RELEASES_URL", &releases);
     let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("cannot run the installer: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
@@ -262,7 +278,17 @@ pub fn install() -> Result<PathBuf, String> {
         }
     });
     let bin = dir.join(format!("herdr-core{}", std::env::consts::EXE_SUFFIX));
-    version(&bin).map(|_| bin).ok_or_else(|| "installed, but herdr-core doesn't run".into())
+    if version(&bin).is_some() {
+        return Ok(bin);
+    }
+    // Torcho Core's macOS installer keeps the executable in its app bundle.
+    if cfg!(target_os = "macos") {
+        let bundled = home.join(".local/share/torcho-core/current/Contents/MacOS/herdr-core");
+        if version(&bundled).is_some() {
+            return Ok(bundled);
+        }
+    }
+    Err("installed, but herdr-core doesn't run".into())
 }
 
 /// Updates the core to its latest release (`hc update`: same generation only,
@@ -294,7 +320,7 @@ pub fn update_to(at_least: Option<&str>) -> Result<String, String> {
 }
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
-const BUNDLE_INSTALL_SCRIPT: &str = "installer=$(curl -fsSL \"$1/core/install.sh\") && case \"$installer\" in *HC_BUNDLE_ONLY*) printf '%s\\n' \"$installer\" | sh ;; *) exit 0 ;; esac";
+const BUNDLE_INSTALL_SCRIPT: &str = "installer=$(curl -fsSL \"$1/latest/download/install.sh\") && case \"$installer\" in *HC_BUNDLE_ONLY*) printf '%s\\n' \"$installer\" | sh ;; *) exit 0 ;; esac";
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
 fn bundle_completion_path(bin: &Path, home: &Path) -> bool {
@@ -327,7 +353,7 @@ fn ensure_core_bundle(version: &str) -> Result<(), String> {
     if !official {
         return Ok(());
     }
-    let releases = std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://github.com/gongshangzheng/torcho-app".into());
+    let releases = core_releases();
     let mut cmd = crate::spawn::command("sh");
     cmd.args([
         "-c",
@@ -335,6 +361,7 @@ fn ensure_core_bundle(version: &str) -> Result<(), String> {
         "sh",
         &releases,
     ]);
+    cmd.env("TORCHO_RELEASES_URL", &releases);
     cmd.env("HC_BUNDLE_ONLY", "1");
     if let Some(v) = version.strip_prefix("hc ") {
         cmd.env("HC_VERSION", v);
@@ -375,11 +402,19 @@ mod tests {
     #[test]
     fn the_independent_core_bundle_is_a_discovery_fallback() {
         let home = Path::new("/Users/test");
-        let dir = home.join(".local/share/herdr-core/current/Contents/MacOS");
-        let legacy = home.join(".local/share/herdr-core/Herdr Core.app/Contents/MacOS");
+        let dir = home.join(".local/share/torcho-core/current/Contents/MacOS");
+        let legacy = home.join(".local/share/herdr-core/current/Contents/MacOS");
+        let older = home.join(".local/share/herdr-core/Herdr Core.app/Contents/MacOS");
         let dirs = usual_dirs(home);
-        assert_eq!(&dirs[dirs.len() - 2..], &[dir.clone(), legacy]);
+        assert_eq!(&dirs[dirs.len() - 3..], &[dir.clone(), legacy, older]);
         assert_eq!(names(&dir)[0], dir.join("herdr-core"));
+    }
+
+    #[test]
+    fn core_installer_links_to_the_latest_torcho_core_release() {
+        let releases = "https://github.com/gongshangzheng/torcho-core/releases";
+        assert_eq!(core_installer_url(releases, "install.sh"), format!("{releases}/latest/download/install.sh"));
+        assert_eq!(core_installer_url(&format!("{releases}/"), "install.ps1"), format!("{releases}/latest/download/install.ps1"));
     }
 
     #[cfg(unix)]
@@ -435,6 +470,7 @@ mod tests {
             "/opt/homebrew/Cellar/herdr-core/1/bin/herdr-core",
             "/nix/store/abc/bin/herdr-core",
             "/Users/test/.local/share/mise/installs/herdr-core/1/herdr-core",
+            "/Users/test/.local/share/torcho-core/current/Contents/MacOS/herdr-core",
             "/Users/test/.local/share/herdr-core/current/Contents/MacOS/herdr-core",
         ] {
             assert!(!bundle_completion_path(Path::new(bin), home), "{bin}");
