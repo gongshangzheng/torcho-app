@@ -5,7 +5,8 @@
 #
 # Linux: the app into ~/.local/share/torcho-app, `torcho-app` in ~/.local/bin,
 # a launcher entry and icon. macOS: torcho-app.app into ~/Applications, keeping
-# its release signature intact (ad hoc for unsigned/dev builds). The core, with its
+# its release signature intact (ad hoc for unsigned/dev builds, identifier
+# dev.torcho.app, see docs/macos-tcc.md). The core, with its
 # own installer, into ~/.local/bin/herdr-core (and `hc`) only if none is
 # there yet; the app
 # keeps it current after that. Running it again updates the app.
@@ -110,6 +111,9 @@ else
   mkdir -p "$apps"
   # Prepared in the temp folder, so Spotlight never indexes a half-made
   # bundle under a temporary name in Applications.
+  # Torcho is not notarized: a bundle unpacked from a browser download carries
+  # the quarantine flag, which blocks its first launch.
+  /usr/bin/xattr -dr com.apple.quarantine "$tmp/torcho-app.app" 2>/dev/null || true
   # Never change a certificate-signed bundle: macOS permissions follow its
   # signing identity. Only unsigned/ad-hoc development builds need this PATH.
   signed=false
