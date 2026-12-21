@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the Torcho app, and herdr-core if there's none yet:
 #
-#   curl -fsSL https://releases.herdr.dev/app/install.sh | sh
+#   curl -fsSL https://github.com/gongshangzheng/torcho-app/raw/master/distribution/install.sh | sh
 #
 # Linux: the app into ~/.local/share/torcho-app, `torcho-app` in ~/.local/bin,
 # a launcher entry and icon. macOS: torcho-app.app into ~/Applications, keeping
@@ -12,7 +12,7 @@
 # keeps it current after that. Running it again updates the app.
 set -eu
 
-releases=${HERDR_RELEASES_URL:-https://releases.herdr.dev}
+releases=${HERDR_RELEASES_URL:-https://github.com/gongshangzheng/torcho-app}
 bin="$HOME/.local/bin"
 
 say() { printf '%s\n' "$*"; }

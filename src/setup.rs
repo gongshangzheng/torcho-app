@@ -17,14 +17,14 @@ use std::sync::Arc;
 
 const ICON: &[u8] = include_bytes!("../assets/icons/torcho-app.png");
 #[cfg(not(windows))]
-const APP_INSTALL: &str = "curl -fsSL https://releases.herdr.dev/app/install.sh | sh";
+const APP_INSTALL: &str = "curl -fsSL https://github.com/gongshangzheng/torcho-app/raw/master/distribution/install.sh | sh";
 #[cfg(windows)]
-const APP_INSTALL: &str = "powershell -c \"irm https://releases.herdr.dev/app/install.ps1 | iex\"";
-const LINUX_CORE_INSTALL: &str = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh";
+const APP_INSTALL: &str = "powershell -c \"irm https://github.com/gongshangzheng/torcho-app/raw/master/distribution/install.ps1 | iex\"";
+const LINUX_CORE_INSTALL: &str = "curl -fsSL https://github.com/gongshangzheng/torcho-app/core/install.sh | sh";
 #[cfg(not(windows))]
 const CORE_INSTALL: &str = LINUX_CORE_INSTALL;
 #[cfg(windows)]
-const CORE_INSTALL: &str = "powershell -c \"irm https://releases.herdr.dev/core/install.ps1 | iex\"";
+const CORE_INSTALL: &str = "powershell -c \"irm https://github.com/gongshangzheng/torcho-app/core/install.ps1 | iex\"";
 const CORE_PLACE: &str = if cfg!(windows) { r"%LOCALAPPDATA%\Programs\herdr-core" } else { "~/.local/bin" };
 
 /// What's missing before the main window can open.

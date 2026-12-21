@@ -8,7 +8,7 @@ torcho-app is a fork of [herdrdev/herdr-app](https://github.com/herdrdev/herdr-a
 
 The fork uses its own configuration root, `${TORCHO_APP_CONFIG_DIR:-$HOME/.config/torcho-app}`. It does not read `HERDR_APP_CONFIG_DIR`, `HERDR_APP_HOME` or `$HOME/.config/herdr-app`, and it installs no `herdr-app` alias or compatibility launcher. To move existing settings, copy files from `$HOME/.config/herdr-app` into `$HOME/.config/torcho-app` by hand.
 
-Upstream changes are merged as a patch series: after upstream `master` advances, rebase the Torcho commits by hand, update the baseline commit recorded here, and resolve conflicts by keeping Torcho naming and the separate configuration root. Pushing to the upstream repository is not allowed. The upstream release channel and telemetry endpoints are not yet replaced; torcho-app release builds pause in-app updates and telemetry until the Torcho release workflow is configured.
+Upstream changes are merged as a patch series: after upstream `master` advances, rebase the Torcho commits by hand, update the baseline commit recorded here, and resolve conflicts by keeping Torcho naming and the separate configuration root. Pushing to the upstream repository is not allowed. Torcho does not use the upstream release or telemetry endpoints; packaged builds keep in-app updates and telemetry reporting off until a Torcho release channel is configured.
 
 
 ## Install
@@ -16,7 +16,7 @@ Upstream changes are merged as a patch series: after upstream `master` advances,
 ### Linux and macOS
 
 ```sh
-curl -fsSL https://releases.herdr.dev/app/install.sh | sh
+curl -fsSL https://github.com/gongshangzheng/torcho-app/raw/master/distribution/install.sh | sh
 ```
 
 Linux needs a desktop session and a working Vulkan driver. macOS builds are available for Apple Silicon; Intel Mac users can [build from source](#build-from-source). Linux builds are x86-64 and ARM64.
@@ -24,7 +24,7 @@ Linux needs a desktop session and a working Vulkan driver. macOS builds are avai
 The installer adds Torcho to your apps and puts the command in `~/.local/bin`.
 Add that folder to your PATH if the installer asks.
 On macOS the app lives in `~/Applications/torcho-app.app`.
-For drag-and-drop installation on Apple Silicon, download [Torcho.dmg](https://releases.herdr.dev/app/Torcho.dmg) and drag Torcho to Applications.
+For drag-and-drop installation on Apple Silicon, download [Torcho.dmg](https://github.com/gongshangzheng/torcho-app/releases/latest) and drag Torcho to Applications.
 
 On macOS (Apple Silicon), you can also install with [Homebrew](https://brew.sh/):
 
@@ -37,7 +37,7 @@ brew install --cask torcho-app
 Run in PowerShell on x64 Windows with curl and tar installed (Windows 10 1803 or newer):
 
 ```powershell
-irm https://releases.herdr.dev/app/install.ps1 | iex
+irm https://github.com/gongshangzheng/torcho-app/raw/master/distribution/install.ps1 | iex
 ```
 
 Torcho appears in the Start menu. The installer adds `%LOCALAPPDATA%\Programs\torcho-app` to your user PATH. Open a new terminal to pick it up.
@@ -138,7 +138,7 @@ Clone this repo with its submodules. Use Rust 1.95.0 and Zig 0.16.0, the version
 Linux needs the development packages listed in that workflow.
 
 ```sh
-git clone --recurse-submodules https://github.com/herdrdev/torcho-app.git
+git clone --recurse-submodules https://github.com/gongshangzheng/torcho-app.git
 cd torcho-app
 just build
 just test

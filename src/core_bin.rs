@@ -235,7 +235,7 @@ fn login_path_answer(out: &str) -> Option<std::ffi::OsString> {
 /// Installs the core's latest release with its own installer (into
 /// ~/.local/bin, or HC_INSTALL_DIR), then finds it. Err: what went wrong.
 pub fn install() -> Result<PathBuf, String> {
-    let releases = std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://releases.herdr.dev".into());
+    let releases = std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://github.com/gongshangzheng/torcho-app".into());
     if crate::wsl::active().is_some() {
         return crate::wsl::install_core(&releases);
     }
@@ -327,7 +327,7 @@ fn ensure_core_bundle(version: &str) -> Result<(), String> {
     if !official {
         return Ok(());
     }
-    let releases = std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://releases.herdr.dev".into());
+    let releases = std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://github.com/gongshangzheng/torcho-app".into());
     let mut cmd = crate::spawn::command("sh");
     cmd.args([
         "-c",

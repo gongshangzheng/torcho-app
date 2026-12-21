@@ -258,7 +258,7 @@ jobs:
           certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
           files: ${{ github.workspace }}\dist\torcho-app\torcho-app.exe
           description: Torcho
-          description-url: https://herdr.dev
+          description-url: https://github.com/gongshangzheng/torcho-app
       - name: Check the signature
         shell: pwsh
         run: |

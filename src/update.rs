@@ -1,5 +1,5 @@
 //! The app's own updates. An installed app (Linux: `~/.local/share/torcho-app`,
-//! macOS: `torcho-app.app`) checks `releases.herdr.dev/app/latest.json` a little
+//! macOS: `torcho-app.app`) checks the Torcho release channel's `app/latest.json` a little
 //! after it opens and every hour, downloads a newer build for this
 //! machine, checks its sha256 and unpacks it next to itself (`<install>.new`).
 //! The frame then shows "Restart"; the swap happens on restart or the next
@@ -71,7 +71,7 @@ fn target() -> String {
 }
 
 fn releases() -> String {
-    std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://releases.herdr.dev".into())
+    std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://github.com/gongshangzheng/torcho-app".into())
 }
 /// The core the app runs, from its `server.status`, and a newer release waiting.
 #[derive(Clone, Default, serde::Serialize)]

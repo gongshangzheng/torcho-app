@@ -45,7 +45,7 @@ Do not assume every download is notarized or signed.
 
 ## Telemetry
 
-Usage telemetry is **on by default**. Release builds send a small daily report to `https://telemetry.herdr.dev/v1/report` with a random install ID.
+Usage telemetry is **on by default**, but reports stay on this computer: no upstream or default reporter is configured.
 Reports include app and core versions, OS and architecture, bucketed usage time and counts, known agent names, built-in layout names, mod counts, app command names, and fixed event counters.
 Custom layout names become `custom`; custom mod names are not sent.
 Terminal text, prompts, file contents, folder paths and free-text names are not included.
@@ -61,7 +61,8 @@ Or set this field in your existing `settings.json`:
 
 Turning it off deletes the local install ID and unsent reports. It cannot recall reports already sent.
 For one run, set `DO_NOT_TRACK=1` or `HERDR_TELEMETRY=0`. CI environments disable collection too.
-Ordinary source builds collect locally while enabled but do not send, unless pointed at a test endpoint with `HERDR_TELEMETRY_URL`.
+Builds collect locally while enabled but send only when pointed at a test endpoint with `HERDR_TELEMETRY_URL`.
+Feedback is drafted for review and sends only when `HERDR_FEEDBACK_URL` points at a feedback server.
 
 Telemetry being off does not stop update checks, mod network requests or feedback you choose to send.
 Feedback is drafted for you to review and send, not sent silently.
