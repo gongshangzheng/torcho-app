@@ -512,7 +512,7 @@ impl Default for Person {
             theme: None,
             colors: BTreeMap::new(),
             layouts: serde_json::json!({
-                "main-roles": {"space_marks": "color", "helpers": "show"}
+                "torcho": {"space_marks": "color", "helpers": "show"}
             }),
         }
     }
@@ -1363,7 +1363,7 @@ mod tests {
     fn default_settings_name_the_builtin_sidebar_layout_options() {
         let person = Person::default();
         assert_eq!(
-            person.layouts["main-roles"],
+            person.layouts["torcho"],
             serde_json::json!({"space_marks": "color", "helpers": "show"}),
         );
     }

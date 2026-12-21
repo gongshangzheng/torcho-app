@@ -4,7 +4,7 @@ import { run, theme, themes, fonts, settings, layout, layoutOptions, unavailable
 
 const I = (name) => `frame/settings/${name}.svg`;
 
-const LOOKS = { main: "Torcho", terminals: "Terminals", win98: "Torcho 98" };
+const LOOKS = { main: "Herdr", terminals: "Terminals", win98: "Herdr 98", torcho: "Torcho" };
 const APPEARANCES = [
   [null, "System"],
   ["light", "Light"],
@@ -53,7 +53,7 @@ export const lookPage = {
     const line = (w, c = t.dim) => div().h(3).w(w).flex_none().rounded(2).bg(c);
     const lines = (n, c) => col().gap(4).p(5).children([...Array(n)].map((_, i) => line(i % 2 ? 22 : 32, c)));
     const frame = (el) => el.size_full().rounded(6).overflow_hidden().border_1().border_color(t.border).bg(t.surface);
-    if (name === "main")
+    if (name === "main" || name === "torcho")
       return frame(row()).bg(t.chrome)
         .child(col().w(36).child(lines(4)))
         .child(col().flex_1().min_w(0).pr(5).pb(6)
@@ -106,7 +106,7 @@ export const lookPage = {
   },
 
   layoutPicker(t, cx) {
-    const current = shared("layout") ?? "main";
+    const current = shared("layout") ?? "torcho";
     // Shipped looks in the welcome's order, then the person's own; new files show up by themselves.
     const shipped = Object.keys(LOOKS);
     const rank = (n) => (shipped.includes(n) ? shipped.indexOf(n) : shipped.length);

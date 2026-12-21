@@ -62,7 +62,7 @@ commands. They're rewritten on every start to match this version.
   in the app.
 - **Escape hatch:** `ctrl-alt-shift-escape` always works: it sets the shown
   layout and `keys.json` aside (`*.reset-<time>`) and goes back to the
-  default `main` layout. Nothing can rebind it.
+  default `torcho` layout. Nothing can rebind it.
 
 ## Seeing the window
 
@@ -79,7 +79,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 
 | File | What it decides | Applied |
 |---|---|---|
-| `layouts/<name>.json` | the window and its whole look: blocks, theme, fonts, backgrounds, pane frames; one file per layout (`main`, `terminals`, `win98`, any you add) | live |
+| `layouts/<name>.json` | the window and its whole look: blocks, theme, fonts, backgrounds, pane frames; one file per layout (`main`, `torcho`, `terminals`, `win98`, any you add) | live |
 | `keys.json` | what every key does | live |
 | `settings.json` | the person: zoom, sounds, fonts, layout options, worktree directory | live |
 | `mods/<name>/` | panels: small JavaScript programs | live (hot reload) |
@@ -183,7 +183,7 @@ the highlighted line shows where it will land.
 
 Each file is one whole window. `layout.switch` (`ctrl-shift-l`) cycles
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
-shown one's name. The default is `main-roles` ("Torcho"), with `main` as
+shown one's name. The default is `torcho` ("Torcho"), with `main` ("Herdr") as
 the base layout. Its active tab joins the terminal surface, with Files and
 Changes beside the panes when open. `sheet-side-roles` is the default
 sidebar preset (a fork of `sheet-side`) and groups spaces by machine, shows
@@ -204,14 +204,15 @@ also on the rail. Helpers sets whether an agent's helpers start shown or
 folded; a person's own fold per agent is kept across restarts, and a
 helper that needs you always shows. These choices are saved under
 `settings.json`'s `layouts.<layout name>` as `pane_gaps`, `sidebar_button`,
-`space_marks` and `helpers` (`layouts.main-roles` by default). The sidebar
+`space_marks` and `helpers` (`layouts.torcho` by default). The sidebar
 remembers its size, and machine groups remember their folds. The Idle
 section remembers whether it is
 open. Other agent groups fold for the current session.
 
-Torcho also ships `terminals` ("Terminals", with tabs in the title bar and
-a space picker) and `win98` ("Torcho 98", a desktop in the `win98` mod),
-alongside `main` (the base Torcho layout with `sheet-side`).
+The shipped layouts are `torcho` ("Torcho", the default), `main` ("Herdr",
+the base Herdr layout with `sheet-side`), `terminals` ("Terminals", with
+tabs in the title bar and a space picker) and `win98` ("Herdr 98", a
+desktop in the `win98` mod).
 Add a layout by writing a new file. The Files panel supports Windows folder paths with spaces,
 parentheses and apostrophes, and preserves Unicode file and folder names
 (including Chinese). Directory links expand as folders; their contents load
@@ -226,9 +227,9 @@ Personal layouts can also use the shipped `spaces`, `agents`, `tabs`,
 
 **Torcho's own layouts and mods are read-only.** They are replaced whole
 on every start. Use settings.json for look (fonts, sizes, theme, colors,
-sounds), where the layout leaves them unset. Torcho (`main-roles` and
-`main`) has no look of its own, so your settings decide it; Torcho 98 and
-Terminals bring their own look. The theme picker overrides any layout. To
+sounds), where the layout leaves them unset. Torcho (`torcho`) and Herdr
+(`main`) have no look of their own, so your settings decide it; Herdr 98
+and Terminals bring their own look. The theme picker overrides any layout. To
 change a shipped layout's look beyond that, or its structure/code, clone it
 and edit the clone:
 
@@ -512,13 +513,13 @@ layout's look and a block can differ:
   diff's (px at zoom 1); `ui_font`: the mods' (their text sizes are their own,
   in px, and follow zoom). Optional: without them a layout uses settings.json's,
   else Torcho's (JetBrains Mono 14, Geist).
-  Torcho (`main-roles` and `main`) leaves these unset; Terminals sets text
-  size 15, and Torcho 98 brings its own fonts.
+  Torcho (`torcho`) and Herdr (`main`) leave these unset; Terminals sets text
+  size 15, and Herdr 98 brings its own fonts.
   JetBrains Mono, Geist Mono and Geist ship with Torcho; any installed font
   works (a terminal font the machine lacks falls back to JetBrains Mono).
   A layout brings its own fonts: `.ttf`/`.otf` files in a mod's `fonts/`
   folder (or the home's `fonts/`) load at start and on the next look change,
-  so a layout and its mod folder travel together (Torcho 98's do: its pixel
+  so a layout and its mod folder travel together (Herdr 98's do: its pixel
   fonts are in `mods/win98/fonts/`).
 - `font_weight` (100..900): the terminals' text weight. Default 500
   (Medium); 400 is Regular, 300 Light, using the family's nearest face.
@@ -987,7 +988,7 @@ What's about the user, never a look:
   terminal row height, column width and wheel/trackpad speed, used where the
   layout leaves them unset.
 - `font`, `font_size`, `font_weight`, `font_weight_bold`, `ui_font`: used where
-  the layout doesn't set its own. Torcho (`main-roles` and `main`) leaves
+  the layout doesn't set its own. Torcho (`torcho`) and Herdr (`main`) leave
   these unset. Bigger panels: `zoom`.
 - `font_ligatures`: programming ligatures are off by default; set `true` to
   enable them in terminal fonts such as JetBrains Mono and Fira Code. The cursor

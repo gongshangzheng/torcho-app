@@ -152,16 +152,16 @@ fn launch_failure(record: &Value, output: &str) -> Option<String> {
     Some(if tail.is_empty() { format!("Exit code {code}") } else { format!("Exit code {code}\n{tail}") })
 }
 
-/// The shipped layouts (defaults/layouts): `main-roles` is Torcho's default
-/// window with the sidebar roles preset; `main` is the base window.
+/// The shipped layouts (defaults/layouts): `torcho` is Torcho's default
+/// window with the sidebar roles preset; `main` is the base Herdr window.
 const LAYOUTS: &[(&str, &str)] = &[
     ("main", include_str!("../defaults/layouts/main.json")),
-    ("main-roles", include_str!("../defaults/layouts/main-roles.json")),
+    ("torcho", include_str!("../defaults/layouts/torcho.json")),
     ("terminals", include_str!("../defaults/layouts/terminals.json")),
     ("win98", include_str!("../defaults/layouts/win98.json")),
 ];
 
-const DEFAULT_LAYOUT: &str = "main-roles";
+const DEFAULT_LAYOUT: &str = "torcho";
 
 /// Pictures shipped layouts name as their `preview`, written beside them.
 const LAYOUT_PREVIEWS: &[(&str, &str)] = &[("win98.svg", include_str!("../defaults/layouts/win98.svg"))];
@@ -10489,7 +10489,7 @@ export default class Probe extends View { render() { return div().child("probe")
         let main = super::default_layout("main");
         assert!(main.find("main").is_some() && main.find("sidebar").is_some());
         assert!(main.walk().iter().any(|n| matches!(n.content(), Some(super::Content::Context { .. }))));
-        let roles = super::default_layout("main-roles");
+        let roles = super::default_layout("torcho");
         assert!(roles.find("main").is_some() && roles.find("sidebar").is_some());
         assert!(roles.walk().iter().any(|n| matches!(n.content(), Some(super::Content::Mod { name, .. }) if name == "sheet-side-roles")));
         let terminals = super::default_layout("terminals");
