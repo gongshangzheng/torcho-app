@@ -4,11 +4,12 @@ set -euo pipefail
 [[ $(uname -s) == Darwin ]] || { echo 'This installer requires macOS.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
 cargo build --release --locked
+target=$(cargo metadata --no-deps --format-version 1 | jq -er .target_directory)
 
 app="$HOME/Applications/torcho-app.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$HOME/.local/bin"
 # Replace atomically so installing does not interrupt a running Torcho.
-cp target/release/torcho-app "$app/Contents/MacOS/torcho-app.new"
+cp "$target/release/torcho-app" "$app/Contents/MacOS/torcho-app.new"
 mv -f "$app/Contents/MacOS/torcho-app.new" "$app/Contents/MacOS/torcho-app"
 chmod +x "$app/Contents/MacOS/torcho-app"
 cp assets/icons/torcho-app.icns "$app/Contents/Resources/torcho-app.icns"
