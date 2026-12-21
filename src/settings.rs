@@ -511,7 +511,9 @@ impl Default for Person {
             updates: UpdateMode::Auto,
             theme: None,
             colors: BTreeMap::new(),
-            layouts: serde_json::Value::Null,
+            layouts: serde_json::json!({
+                "main-roles": {"space_marks": "color", "helpers": "show"}
+            }),
         }
     }
 }
@@ -1357,6 +1359,15 @@ mod tests {
 
     /// The guide agents read (written to the home folder) explains every
     /// settings.json key.
+    #[test]
+    fn default_settings_name_the_builtin_sidebar_layout_options() {
+        let person = Person::default();
+        assert_eq!(
+            person.layouts["main-roles"],
+            serde_json::json!({"space_marks": "color", "helpers": "show"}),
+        );
+    }
+
     #[test]
     fn the_guide_explains_every_setting() {
         let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), telemetry: false, clipboard_write: false, copy_on_select: false, appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };

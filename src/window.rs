@@ -152,13 +152,16 @@ fn launch_failure(record: &Value, output: &str) -> Option<String> {
     Some(if tail.is_empty() { format!("Exit code {code}") } else { format!("Exit code {code}\n{tail}") })
 }
 
-/// The shipped layouts (defaults/layouts): `main` is Torcho's window (spaces
-/// sidebar, tab bar).
+/// The shipped layouts (defaults/layouts): `main-roles` is Torcho's default
+/// window with the sidebar roles preset; `main` is the base window.
 const LAYOUTS: &[(&str, &str)] = &[
     ("main", include_str!("../defaults/layouts/main.json")),
+    ("main-roles", include_str!("../defaults/layouts/main-roles.json")),
     ("terminals", include_str!("../defaults/layouts/terminals.json")),
     ("win98", include_str!("../defaults/layouts/win98.json")),
 ];
+
+const DEFAULT_LAYOUT: &str = "main-roles";
 
 /// Pictures shipped layouts name as their `preview`, written beside them.
 const LAYOUT_PREVIEWS: &[(&str, &str)] = &[("win98.svg", include_str!("../defaults/layouts/win98.svg"))];
@@ -1233,7 +1236,7 @@ impl AppWindow {
         let name = mods::shared("layout").and_then(|v| v.as_str().map(str::to_owned)).filter(|n| layout_path(n).exists());
         // A layout whose mods are gone starts on Torcho's instead of a wall of errors.
         let gone = name.as_deref().map(missing_mods).unwrap_or_default();
-        self.load_layout(if gone.is_empty() { name.as_deref().unwrap_or("main") } else { "main" });
+        self.load_layout(if gone.is_empty() { name.as_deref().unwrap_or(DEFAULT_LAYOUT) } else { "main" });
         // Prepare the look without mounting mods. The first sync uses these
         // options and the saved clicks on the selected layout.
         self.read_config(cx);
@@ -4713,7 +4716,7 @@ impl AppWindow {
         self.watched.keys = None;
         install_layouts();
         self.drop_layout_copies(window, cx);
-        self.load_layout("main");
+        self.load_layout(DEFAULT_LAYOUT);
         self.apply_look(window, cx);
         self.focused_pane = None;
         self.agent_focused = None;
@@ -10486,6 +10489,9 @@ export default class Probe extends View { render() { return div().child("probe")
         let main = super::default_layout("main");
         assert!(main.find("main").is_some() && main.find("sidebar").is_some());
         assert!(main.walk().iter().any(|n| matches!(n.content(), Some(super::Content::Context { .. }))));
+        let roles = super::default_layout("main-roles");
+        assert!(roles.find("main").is_some() && roles.find("sidebar").is_some());
+        assert!(roles.walk().iter().any(|n| matches!(n.content(), Some(super::Content::Mod { name, .. }) if name == "sheet-side-roles")));
         let terminals = super::default_layout("terminals");
         assert!(terminals.find("tabs").is_some());
         assert!(matches!(terminals.find("main").and_then(|n| n.content()), Some(super::Content::Context { .. })));

@@ -622,7 +622,7 @@ fn shipped_initial_descriptions(cx: &mut TestAppContext) {
     for entry in &entries {
         for populated in [false, true] {
             let mut values = fixture(populated, props(), updates("current", "current"));
-            if matches!(entry.as_str(), "mods/sheet-side" | "mods/sheet-tabs") {
+            if matches!(entry.as_str(), "mods/sheet-side" | "mods/sheet-side-roles" | "mods/sheet-tabs") {
                 values.insert("checking".into(), json!(true));
             }
             describe_with_values(cx, &staged, entry, values, None)
@@ -641,18 +641,24 @@ fn shipped_initial_descriptions(cx: &mut TestAppContext) {
 fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    for (props, expected) in [
-        (json!({"part":"spaces"}), "Spaces"),
-        (json!({"part":"agents"}), "Agents"),
-        (json!({"part":"top"}), "Search"),
-        (json!({"part":"foot"}), "This computer"),
-        (json!({"menu":"machines"}), "Manage machines"),
-        (json!({"menu":"space","space":"s1"}), "Color"),
+    for (mod_name, props, expected) in [
+        ("mods/sheet-side", json!({"part":"spaces"}), "Spaces"),
+        ("mods/sheet-side", json!({"part":"agents"}), "Agents"),
+        ("mods/sheet-side", json!({"part":"top"}), "Search"),
+        ("mods/sheet-side", json!({"part":"foot"}), "This computer"),
+        ("mods/sheet-side", json!({"menu":"machines"}), "Manage machines"),
+        ("mods/sheet-side", json!({"menu":"space","space":"s1"}), "Color"),
+        ("mods/sheet-side-roles", json!({"part":"spaces"}), "Spaces"),
+        ("mods/sheet-side-roles", json!({"part":"agents"}), "Agents"),
+        ("mods/sheet-side-roles", json!({"part":"top"}), "Search"),
+        ("mods/sheet-side-roles", json!({"part":"foot"}), "This computer"),
+        ("mods/sheet-side-roles", json!({"menu":"machines"}), "Manage machines"),
+        ("mods/sheet-side-roles", json!({"menu":"space","space":"s1"}), "Color"),
     ] {
         let mut values = fixture(true, props, updates("current", "current"));
         values.insert("checking".into(), json!(true));
-        let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
-        assert!(tree.contains(expected), "{tree}");
+        let tree = describe_with_values(cx, &staged, mod_name, values, None).unwrap();
+        assert!(tree.contains(expected), "{mod_name}: {tree}");
     }
 }
 

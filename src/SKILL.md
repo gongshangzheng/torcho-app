@@ -181,7 +181,7 @@ those files or the generated guide. The app rewrites them on start.
   that same color to round each pane. The focus line and program fill follow
   the curve. A lone pane still rounds when its frame is hidden.
   An enclosing container cover takes precedence.
-- Torcho (`main`) offers Pane gaps, Sidebar button, Space marks and Helpers
+- Torcho (`main-roles` by default, and `main`) offers Pane gaps, Sidebar button, Space marks and Helpers
   in Settings > Look.
   Pane gaps can be off or 4, 8 or 12 pixels. The sidebar button can fold
   the sidebar to a narrow rail or hide it. Space marks use colors or letters.
