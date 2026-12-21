@@ -8,7 +8,7 @@ async function herdCommand(args) {
   let value;
   try { value = JSON.parse(r.stdout || r.stderr); } catch {}
   if (r.code === 0 && value) return value;
-  throw Object.assign(new Error(value?.error?.message ?? (r.stderr || r.stdout || "Herdr core didn't answer.").trim()),
+  throw Object.assign(new Error(value?.error?.message ?? (r.stderr || r.stdout || "Torcho core didn't answer.").trim()),
     { kind: value?.error?.kind });
 }
 
@@ -383,7 +383,7 @@ export const herdPage = {
         color = t.ansi2;
         cloud = status.mode === "hosted";
         const relay = status.relays?.[0]?.replace(/^https?:\/\//, "").replace(/\/$/, "");
-        subtitle = cloud ? "Herdr Cloud" : ["Self-hosted", relay].filter(Boolean).join(" · ");
+        subtitle = cloud ? "Torcho Cloud" : ["Self-hosted", relay].filter(Boolean).join(" · ");
       } else {
         title = "Offline";
         subtitle = "Reconnecting to herd…";

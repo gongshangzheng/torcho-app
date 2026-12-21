@@ -51,9 +51,9 @@ test("already shared pins need no write and pending writes survive restart", () 
 
 test("an unnamed tab's row reads its terminal's title, not the tab number", () => {
   const title = new Function("View", "localStorage", "props", "run", `${source}; return title;`)(class {}, {}, () => ({}), () => {});
-  const claude = { program: { name: "claude", key: "claude" }, title: "Herdr session names" };
-  expect(title({ name: "3", named: false }, claude)).toBe("Herdr session names");
-  expect(title({ name: "claude", named: true }, claude)).toBe("Herdr session names");
+  const claude = { program: { name: "claude", key: "claude" }, title: "Torcho session names" };
+  expect(title({ name: "3", named: false }, claude)).toBe("Torcho session names");
+  expect(title({ name: "claude", named: true }, claude)).toBe("Torcho session names");
   expect(title({ name: "fix login", named: true }, claude)).toBe("fix login");
   expect(title({ name: "3", named: false }, { ...claude, title: "claude" })).toBe("3");
 });
@@ -73,12 +73,12 @@ test("an empty OSC title published as the terminal address keeps the tab name", 
 
 test("a title that is a folder never replaces the tab's name", () => {
   const title = new Function("View", "localStorage", "props", "run", `${source}; return title;`)(class {}, {}, () => ({}), () => {});
-  const claude = { program: { name: "claude", key: "claude" }, title: "Herdr session names" };
+  const claude = { program: { name: "claude", key: "claude" }, title: "Torcho session names" };
   expect(title({ name: "3", named: false }, { ...claude, title: "~/src/api" })).toBe("3");
   expect(title({ name: "3", named: false }, { ...claude, title: "/tmp" })).toBe("3");
   expect(title({ name: "3", named: false }, { ...claude, title: "\u2733 ~/src/api" })).toBe("3");
   expect(title({ name: "3", named: false }, { ...claude, title: "C:\\src\\api" })).toBe("3");
-  expect(title({ name: "3", named: false }, { ...claude, title: "\u2733 Herdr session names" })).toBe("Herdr session names");
+  expect(title({ name: "3", named: false }, { ...claude, title: "\u2733 Torcho session names" })).toBe("Torcho session names");
 });
 
 test("tab labels prefer the first agent, then focused terminal, then first terminal", () => {
@@ -314,14 +314,14 @@ test("a title that opens with a bracket keeps it; each agent's own prefix still 
   // Titles as each agent writes them (from its source).
   const titles: [string, string][] = [
     ["[herdr] config", "[herdr] config"], // Claude Code: the session name
-    ["⠋ [herdr] config | herdr-app", "[herdr] config | herdr-app"], // Codex working
-    ["[ ! ] Action Required | [herdr] config | herdr-app", "Action Required | [herdr] config | herdr-app"], // Codex needs you
-    ["[ . ] Action Required | [herdr] config | herdr-app", "Action Required | [herdr] config | herdr-app"], // ... its other blink phase
-    ["● [ ! ] Action Required | herdr-app", "Action Required | herdr-app"], // ... with the microphone on
-    ["✦  [herdr] config (herdr-app)", "[herdr] config (herdr-app)"], // Gemini working
-    ["◇  Ready (herdr-app)", "Ready (herdr-app)"], // Gemini idle
+    ["⠋ [herdr] config | torcho-app", "[herdr] config | torcho-app"], // Codex working
+    ["[ ! ] Action Required | [herdr] config | torcho-app", "Action Required | [herdr] config | torcho-app"], // Codex needs you
+    ["[ . ] Action Required | [herdr] config | torcho-app", "Action Required | [herdr] config | torcho-app"], // ... its other blink phase
+    ["● [ ! ] Action Required | torcho-app", "Action Required | torcho-app"], // ... with the microphone on
+    ["✦  [herdr] config (torcho-app)", "[herdr] config (torcho-app)"], // Gemini working
+    ["◇  Ready (torcho-app)", "Ready (torcho-app)"], // Gemini idle
     ["OC | [herdr] config", "OC | [herdr] config"], // OpenCode
-    ["π - [herdr] config - herdr-app", "π - [herdr] config - herdr-app"], // Pi
+    ["π - [herdr] config - torcho-app", "π - [herdr] config - torcho-app"], // Pi
     ["⠋ - Thinking - [herdr] config - grok", "Thinking - [herdr] config - grok"], // Grok: the spinner's " - " goes too
   ];
   for (const [raw, shown] of titles) expect(clean(raw)).toBe(shown);

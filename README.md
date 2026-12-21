@@ -1,6 +1,15 @@
-# Herdr
+# Torcho
 
-Herdr is a desktop app for terminals and coding agents. Keep work in spaces, see which agents need you, and leave terminals running when you close the window.
+Torcho is a desktop app for terminals and coding agents. Keep work in spaces, see which agents need you, and leave terminals running when you close the window.
+
+## Fork baseline and upstream sync
+
+torcho-app is a fork of [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) at commit `11ca88ff7f968cf7bb6503b9707893ebb7b53bef`, distributed under the Apache-2.0 license (see [LICENSE](LICENSE)). The upstream LICENSE, THIRD-PARTY-NOTICES and the files under `licenses/` are kept unchanged; new Torcho placeholder artwork is noted in [assets/TORCHO-ASSETS.md](assets/TORCHO-ASSETS.md).
+
+The fork uses its own configuration root, `${TORCHO_APP_CONFIG_DIR:-$HOME/.config/torcho-app}`. It does not read `HERDR_APP_CONFIG_DIR`, `HERDR_APP_HOME` or `$HOME/.config/herdr-app`, and it installs no `herdr-app` alias or compatibility launcher. To move existing settings, copy files from `$HOME/.config/herdr-app` into `$HOME/.config/torcho-app` by hand.
+
+Upstream changes are merged as a patch series: after upstream `master` advances, rebase the Torcho commits by hand, update the baseline commit recorded here, and resolve conflicts by keeping Torcho naming and the separate configuration root. Pushing to the upstream repository is not allowed. The upstream release channel and telemetry endpoints are not yet replaced; torcho-app release builds pause in-app updates and telemetry until the Torcho release workflow is configured.
+
 
 ## Install
 
@@ -12,15 +21,15 @@ curl -fsSL https://releases.herdr.dev/app/install.sh | sh
 
 Linux needs a desktop session and a working Vulkan driver. macOS builds are available for Apple Silicon; Intel Mac users can [build from source](#build-from-source). Linux builds are x86-64 and ARM64.
 
-The installer adds Herdr to your apps and puts the command in `~/.local/bin`.
+The installer adds Torcho to your apps and puts the command in `~/.local/bin`.
 Add that folder to your PATH if the installer asks.
-On macOS the app lives in `~/Applications/Herdr.app`.
-For drag-and-drop installation on Apple Silicon, download [Herdr.dmg](https://releases.herdr.dev/app/Herdr.dmg) and drag Herdr to Applications.
+On macOS the app lives in `~/Applications/torcho-app.app`.
+For drag-and-drop installation on Apple Silicon, download [Torcho.dmg](https://releases.herdr.dev/app/Torcho.dmg) and drag Torcho to Applications.
 
 On macOS (Apple Silicon), you can also install with [Homebrew](https://brew.sh/):
 
 ```sh
-brew install --cask herdr-app
+brew install --cask torcho-app
 ```
 
 ### Windows
@@ -31,13 +40,13 @@ Run in PowerShell on x64 Windows with curl and tar installed (Windows 10 1803 or
 irm https://releases.herdr.dev/app/install.ps1 | iex
 ```
 
-Herdr appears in the Start menu. The installer adds `%LOCALAPPDATA%\Programs\herdr-app` to your user PATH. Open a new terminal to pick it up.
+Torcho appears in the Start menu. The installer adds `%LOCALAPPDATA%\Programs\torcho-app` to your user PATH. Open a new terminal to pick it up.
 
 The shell and PowerShell installers download and run code. Read the [shell installer](distribution/install.sh) or [PowerShell installer](distribution/install.ps1) first if you prefer.
 They also install [herdr-core](https://github.com/herdrdev/herdr-core) if it is missing.
 The app can help install or update a core it cannot use.
 
-On Windows, uninstall Herdr from **Settings → Apps → Installed apps**.
+On Windows, uninstall Torcho from **Settings → Apps → Installed apps**.
 Your settings, mods, and herdr-core are kept (to remove herdr-core too, close your terminals and delete `%LOCALAPPDATA%\Programs\herdr-core`).
 
 ## Find your work
@@ -77,10 +86,10 @@ Remote work keeps running when your local window closes or your laptop sleeps, a
 
 Open the command palette to find an action by name, or open Settings to change fonts, colors, sounds and other preferences.
 Settings > Look also adjusts terminal line height, cell width and scroll speed. All default to 100%; layouts can override them with `terminal_line_height` (0.8–2), `terminal_cell_width` (0.8–2) and `terminal_scroll_speed` (0.1–5).
-The built-in layouts include Herdr, Terminals and Herdr 98.
+The built-in layouts include Torcho, Terminals and Torcho 98.
 A **layout** arranges the window. **Mods** are small JavaScript programs that draw its panels, menus and dialogs.
 
-Duplicate a shipped layout or mod before changing its structure or code. Your copies stay yours; Herdr updates the shipped ones on start.
+Duplicate a shipped layout or mod before changing its structure or code. Your copies stay yours; Torcho updates the shipped ones on start.
 Save a personal layout, mod or key file and the window reloads it.
 A broken edit keeps the last good version and reports the error.
 
@@ -106,16 +115,16 @@ Mods are trusted code, not sandboxed extensions. Read [security and privacy](doc
 ## For agents
 
 ```sh
-herdr-app --skill
+torcho-app --skill
 ```
 
 This prints the agent guide for driving the window. The herdr-core skill points agents here.
 Use herdr-core for running and coordinating programs; use the app to change what you see.
 
 ```sh
-herdr-app ls
-herdr-app status
-herdr-app commands
+torcho-app ls
+torcho-app status
+torcho-app commands
 ```
 
 The first two inspect the open window. The command list also works without one.
@@ -129,8 +138,8 @@ Clone this repo with its submodules. Use Rust 1.95.0 and Zig 0.16.0, the version
 Linux needs the development packages listed in that workflow.
 
 ```sh
-git clone --recurse-submodules https://github.com/herdrdev/herdr-app.git
-cd herdr-app
+git clone --recurse-submodules https://github.com/herdrdev/torcho-app.git
+cd torcho-app
 just build
 just test
 just install
@@ -139,7 +148,7 @@ just install
 Install [just](https://github.com/casey/just) to use these recipes.
 The platform installer builds a release and adds the app to your desktop.
 On Linux it links to this checkout, so keep the checkout in place.
-Quit and reopen Herdr to use the new build.
+Quit and reopen Torcho to use the new build.
 
 Documentation checks also need [Bun](https://bun.sh): `just docs-check` checks generated pages and CLI examples; `just docs-generate` refreshes the reference pages.
 

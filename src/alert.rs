@@ -1,6 +1,6 @@
 //! System notifications mods post (`systemNotify`). Each carries the posting
 //! mod's name in its tag, so a click goes back to that mod, also a click on one
-//! from an earlier run (it can start Herdr): that one is held until a mod with
+//! from an earlier run (it can start Torcho): that one is held until a mod with
 //! that name listens.
 
 use std::cell::RefCell;
@@ -32,8 +32,8 @@ pub fn notification(mod_name: &str, tag: &str, title: String, body: String) -> S
 pub fn test_notification() -> SystemNotification {
     SystemNotification {
         tag: "herdr-test".into(),
-        title: "Herdr can reach you here".into(),
-        body: "System notifications from Herdr look like this.".into(),
+        title: "Torcho can reach you here".into(),
+        body: "System notifications from Torcho look like this.".into(),
         actions: Vec::new(),
     }
 }
@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn a_click_from_an_earlier_run_waits_for_its_mod() {
         std::thread::spawn(|| {
-            // Clicked in Notification Center, which started Herdr.
+            // Clicked in Notification Center, which started Torcho.
             assert!(clicked(&system_tag("toast", "t2")));
             let other = listen("tower");
             assert!(other.is_empty());

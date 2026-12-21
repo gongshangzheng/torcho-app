@@ -7,7 +7,7 @@ async function core(args, timeout = 15000) {
   let value;
   try { value = JSON.parse(result.stdout || result.stderr); } catch {}
   if (result.code === 0 && value) return value;
-  throw Object.assign(new Error(value?.error?.message ?? (result.stderr || result.stdout || "Herdr core didn't answer.").trim()),
+  throw Object.assign(new Error(value?.error?.message ?? (result.stderr || result.stdout || "Torcho core didn't answer.").trim()),
     { kind: value?.error?.kind });
 }
 
@@ -296,10 +296,10 @@ export class HerdAdd {
       .child(div().font_semibold().child("Start a new herd"))
       .child(text(t, "Sign in with GitHub or Google in your browser. Free hosted relays included."))
       .child(h_flex().gap(8).items_end().child(field(t, "Device name", this.startName))
-        .child(button(t, "herd-login", "Sign in with Herdr Cloud ↗", (_e, cx) => this.login(cx),
+        .child(button(t, "herd-login", "Sign in with Torcho Cloud ↗", (_e, cx) => this.login(cx),
           { primary: true, disabled: this.loginPending || this.busy })))
       .when(this.loginPending, el => el.child(h_flex().gap(8).items_center().p(8).rounded(6).bg(t.blocked + "14")
-        .child(text(t, this.approval ? "Waiting for browser approval…" : "Opening Herdr Cloud…").flex_1())
+        .child(text(t, this.approval ? "Waiting for browser approval…" : "Opening Torcho Cloud…").flex_1())
         .when(Boolean(this.approval), row => row.child(div().font_semibold().child(this.approval.user_code)))
         .child(button(t, "herd-login-cancel", "Cancel", (_e, cx) => this.cancelApproval(cx), { disabled: this.cancellingLogin }))));
     return v_flex().gap(10)
@@ -307,7 +307,7 @@ export class HerdAdd {
         .p(9).rounded(7).border_1().border_color(t.border))
       .child(start)
       .child(card(t).child(text(t, "Second computer")).child(div().font_semibold().child("Join an existing herd"))
-        .child(text(t, "Open Herdr on a computer already in your herd (click Invite a device) or run hc invite there, and paste the code here."))
+        .child(text(t, "Open Torcho on a computer already in your herd (click Invite a device) or run hc invite there, and paste the code here."))
         .child(h_flex().gap(8).items_end().child(field(t, "Device name", this.joinName))
           .child(field(t, "Invite code", this.code))
           .child(button(t, "herd-join", this.busy ? "Joining…" : "Join herd", (_e, cx) => this.join(cx),
@@ -353,7 +353,7 @@ export class HerdAdd {
           .child(globalThis.window.paint_path(ticket.qr.path, "#000000").size_full())))
         .child(v_flex().flex_grow(1).flex_basis(230).min_w(0).gap(8)
           .child(div().font_semibold().child("Invite a computer or phone"))
-          .child(text(t, "Scan with Herdr on your phone, or paste the code in Herdr on another computer."))
+          .child(text(t, "Scan with Torcho on your phone, or paste the code in Torcho on another computer."))
           .child(h_flex().gap(6).items_center().p(7).rounded(7).border_1().border_color(t.border).bg(t.canvas)
             .child(div().flex_1().min_w(0).truncate().font_family("JetBrains Mono").text_size(12).child(command))
             .child(button(t, "herd-copy", this.copied ? "Copied" : "Copy", (_e, cx) => {
