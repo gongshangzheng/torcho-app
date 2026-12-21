@@ -14,7 +14,7 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 # throw, not exit: under `irm | iex`, exit would close the person's window.
-function Fail($why) { throw "herdr: $why" }
+function Fail($why) { throw "torcho: $why" }
 
 $releases = if ($env:HERDR_RELEASES_URL) { $env:HERDR_RELEASES_URL.TrimEnd("/") } else { "https://github.com/gongshangzheng/torcho-app" }
 $dir = Join-Path $env:LOCALAPPDATA "Programs\torcho-app"

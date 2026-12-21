@@ -16,7 +16,7 @@ releases=${HERDR_RELEASES_URL:-https://github.com/gongshangzheng/torcho-app}
 bin="$HOME/.local/bin"
 
 say() { printf '%s\n' "$*"; }
-fail() { say "herdr: $*" >&2; exit 1; }
+fail() { say "torcho: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "needs $1"; }
 need curl
 need tar
