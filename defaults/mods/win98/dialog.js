@@ -5,7 +5,7 @@
 //   run       Run...: a command line in a new tab
 //   shutdown  Shut Down Torcho: stand by, shut down, restart, MS-DOS mode
 //   logoff    back to the main layout
-//   about     About Torcho 98
+//   about     About Herdr 98
 //   taskman   Close Program: every terminal, End Task kills it
 //   display   Display Properties: scale, desktop color, sounds, assistant
 //   datetime  Date/Time Properties
@@ -27,11 +27,11 @@ const KIND_TITLE = {
   run: "Run",
   shutdown: "Shut Down Torcho",
   logoff: "Log Off Torcho",
-  about: "About Torcho 98",
+  about: "About Herdr 98",
   taskman: "Close Program",
   display: "Display Properties",
   datetime: "Date/Time Properties",
-  welcome: "Welcome to Torcho 98",
+  welcome: "Welcome to Herdr 98",
   mycomputer: "My Computer",
   network: "Network Neighborhood",
   bin: "Recycle Bin",
@@ -128,7 +128,7 @@ export default class Dialog {
             .child("It's now safe to turn off")
             .child("your computer."),
         );
-    const msg = this.p.mode === "shutdown" || this.stage === 0 ? "Torcho is shutting down..." : "Starting Torcho 98...";
+    const msg = this.p.mode === "shutdown" || this.stage === 0 ? "Torcho is shutting down..." : "Starting Herdr 98...";
     return div()
       .size_full()
       .relative()
@@ -473,7 +473,7 @@ export default class Dialog {
             v_flex()
               .flex_1()
               .gap(u(2))
-              .child("Torcho 98")
+              .child("Herdr 98")
               .child(`Version ${up?.app?.version ?? "4.10.1998"} Second Edition`)
               .child("Copyright \u00a9 1981-2026 The Herd Corp.")
               .child(div().h(u(6)))
@@ -635,7 +635,7 @@ export default class Dialog {
         .child(this.radio(u, "s1", "&Small Fonts (pixel perfect)", scaleNow === 1, () => setShared("win98.scale", 1)))
         .child(this.radio(u, "s2", "&Large Fonts (every pixel doubled)", scaleNow === 2, () => setShared("win98.scale", 2)))
         .child(etch(u))
-        .child(v_flex().text_color(C.gray).children(lines(`Torcho's zoom is ${settings()?.zoom ?? 1}x; Torcho 98 draws whole\npixels at any zoom.`))),
+        .child(v_flex().text_color(C.gray).children(lines(`Torcho's zoom is ${settings()?.zoom ?? 1}x; Herdr 98 draws whole\npixels at any zoom.`))),
     ][this.page];
     return v_flex()
       .p(u(8))
@@ -782,10 +782,10 @@ export default class Dialog {
   renderWelcome(u) {
     const items = [
       { icon: "programs", title: "Begin an Agent", text: "Torcho runs your coding agents in windows,\nlike it's 1998 and the future at once.\n\nStart one from Start > Programs > Agents,\nor open the Run box and type its name.", go: "&Run...", act: { dialog: { kind: "run", value: "claude" } } },
-      { icon: "help", title: "Discover Torcho 98", text: "The taskbar is your tabs. The folders on\nthe desktop are your spaces. Each window\nis a pane: double-click its title bar to\nmaximize it, or use _ to minimize the tab.\n\nCtrl+Esc opens the Start menu.", go: "&Help", act: { run: ["app.help", {}] } },
+      { icon: "help", title: "Discover Herdr 98", text: "The taskbar is your tabs. The folders on\nthe desktop are your spaces. Each window\nis a pane: double-click its title bar to\nmaximize it, or use _ to minimize the tab.\n\nCtrl+Esc opens the Start menu.", go: "&Help", act: { run: ["app.help", {}] } },
       { icon: "mines", title: "Play Mines", text: "Your agent is thinking.\nYou've earned a break.\n\nSolitaire is on the desktop too.", go: "&Play", act: { app: "mines" } },
       { icon: "taskman", title: "Maintain Your Computer", text: "See every program Torcho runs, and end\nthe ones you don't need anymore.\n\nCtrl+Shift+Esc opens it anytime.", go: "&Open", act: { dialog: { kind: "taskman" } } },
-      { icon: "logoff", title: "Leave Torcho 98", text: "Miss the future? Log Off takes you\nback to Torcho's normal layout.\nYour terminals keep running.", go: "&Log Off", act: { dialog: { kind: "logoff" } } },
+      { icon: "logoff", title: "Leave Herdr 98", text: "Miss the future? Log Off takes you\nback to Torcho's normal layout.\nYour terminals keep running.", go: "&Log Off", act: { dialog: { kind: "logoff" } } },
     ];
     const it = items[this.sel] ?? items[0];
     const show = shared("win98.welcome") !== "off";
@@ -863,7 +863,7 @@ export default class Dialog {
           .p(u(8))
           .justify_between()
           .items_center()
-          .child(this.check(u, "wl-show", "&Show this screen each time Torcho 98 starts", show, () => setShared("win98.welcome", show ? "off" : "on")))
+          .child(this.check(u, "wl-show", "&Show this screen each time Herdr 98 starts", show, () => setShared("win98.welcome", show ? "off" : "on")))
           .child(this.btn(u, "close", "&Close", () => this.close())),
       );
   }
