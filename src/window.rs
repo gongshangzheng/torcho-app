@@ -629,6 +629,8 @@ pub struct AppWindow {
     core_update_error_dismissed: Option<String>,
     update_success: bool,
     update_status: String,
+    /// The embedded task graph WebView and its local tspec host, when open.
+    task_graph: Option<crate::extensions::task_graph_host::TaskGraphSession>,
     focus: FocusHandle,
     _tasks: Vec<Task<()>>,
     /// Gives the keyboard back when what had it leaves the screen (`restore_focus`).
@@ -749,6 +751,7 @@ impl AppWindow {
             core_update_error_dismissed: None,
             update_success: false,
             update_status: String::new(),
+            task_graph: None,
             focus: cx.focus_handle(),
             _tasks: Vec::new(),
             _focus_lost: None,
@@ -4237,6 +4240,59 @@ impl AppWindow {
                 }
                 return;
             }
+            "task_graph.open" => {
+                let cwd = Self::owned(a, "cwd")
+                    .or_else(|| {
+                        self.model
+                            .focused_pane()
+                            .and_then(|pane| self.model.address_of(&pane))
+                            .and_then(|address| self.cwds.get(&address).cloned())
+                    })
+                    .or_else(|| self.model.active_space().map(|space| space.folder.clone()))
+                    .unwrap_or_else(|| ".".to_owned());
+                let cwd = crate::extensions::task_graph_host::expand_path(&cwd);
+                let change = Self::owned(a, "change")
+                    .filter(|value| !value.trim().is_empty())
+                    .or_else(|| crate::extensions::task_graph_host::discover_change(&cwd));
+                let Some(change) = change else {
+                    return self.fail("task_graph.open needs change (no change found under .torcho/tspec/changes)");
+                };
+                self.task_graph = None;
+                match crate::extensions::task_graph_host::open(&cwd, &change, window, cx) {
+                    Ok(session) => {
+                        let url = session.host.url.clone();
+                        self.task_graph = Some(session);
+                        self.answer(Ok(json!({ "ok": true, "change": change, "cwd": cwd.to_string_lossy(), "url": url })));
+                        cx.notify();
+                    }
+                    Err(error) => self.fail(format!("cannot open task graph: {error}")),
+                }
+            }
+            "task_graph.close" => {
+                let closed = self.task_graph.take().is_some();
+                self.answer(Ok(json!({ "ok": true, "closed": closed })));
+                cx.notify();
+            }
+            "task_graph.status" => {
+                let status = if let Some(session) = self.task_graph.as_ref() {
+                    session.webview.probe();
+                    let webview = session.webview.status();
+                    json!({
+                        "open": true,
+                        "change": session.change.clone(),
+                        "cwd": session.cwd.to_string_lossy(),
+                        "host_url": session.host.url.clone(),
+                        "url": webview.url,
+                        "probe": webview.probe,
+                        "probe_error": webview.error,
+                        "probe_sequence": webview.sequence,
+                    })
+                } else {
+                    json!({ "open": false })
+                };
+                self.answer(Ok(status));
+                cx.notify();
+            }
             "app.check_updates" | "app.download_update" => {
                 if crate::update::disabled_by_env() {
                     return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
@@ -4290,7 +4346,10 @@ impl AppWindow {
                 });
                 self.write_person(|p| p.zoom = zoom, window, cx);
             }
-            "app.quit" => cx.quit(),
+            "app.quit" => {
+                self.task_graph = None;
+                cx.quit();
+            }
             "app.update" | "app.restart" => {
                 let updating = name == "app.update";
                 if updating {
@@ -4310,6 +4369,7 @@ impl AppWindow {
                 if !crate::update::relaunch() && !updating {
                     return self.fail("cannot restart Torcho; close and reopen it to switch");
                 }
+                self.task_graph = None;
                 cx.quit();
             }
             "window.close" | "window.minimize" | "window.maximize" => return self.window_command(name, window, cx),
@@ -5693,6 +5753,74 @@ impl AppWindow {
         }
     }
 
+    fn render_task_graph(&self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let session = self.task_graph.as_ref()?;
+        let width = (viewport.width - px(96.0)).max(px(480.0)).min(px(1120.0));
+        let height = (viewport.height - px(96.0)).max(px(320.0)).min(px(780.0));
+        let native = session.webview.native_view();
+        let title = format!("Task graph - {}", session.change);
+        Some(
+            div()
+                .id("task-graph-layer")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(hsla(0.0, 0.0, 0.0, 0.45))
+                .occlude()
+                .child(
+                    div()
+                        .id("task-graph-panel")
+                        .w(width)
+                        .h(height)
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .rounded(settings::z(8.0))
+                        .border_1()
+                        .border_color(c("border"))
+                        .bg(c("popover"))
+                        .child(
+                            div()
+                                .h(px(38.0))
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .px(px(12.0))
+                                .bg(c("surface"))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .text_size(settings::z(13.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(c("foreground"))
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .id("task-graph-close")
+                                        .px(px(8.0))
+                                        .py(px(3.0))
+                                        .rounded(settings::z(6.0))
+                                        .cursor_pointer()
+                                        .text_color(c("dim"))
+                                        .hover(|style| style.bg(c("raised")).text_color(c("foreground")))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.run("task_graph.close", json!({}), window, cx);
+                                        }))
+                                        .child("Close"),
+                                ),
+                        )
+                        .child(div().flex_1().min_h(px(0.0)).w_full().child(native)),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_overlays(&self, viewport: Size<Pixels>, rendered_dividers: &mut HashSet<(String, usize)>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut windows = Vec::new();
         let mut overlays = Vec::new();
@@ -6505,7 +6633,8 @@ impl Render for AppWindow {
         let tracker = self.float_tracker(cx);
         let win_tracker = self.window_tracker(cx);
         let pane_drag = self.pane_drag_layer(cx);
-        div()
+        let task_graph = self.render_task_graph(window.viewport_size(), cx);
+        let root = div()
             .id("herdr")
             .track_focus(&self.focus)
             // `layout:<name>` key sections apply while that layout shows.
@@ -6585,8 +6714,11 @@ impl Render for AppWindow {
             .children(overlays)
             .children(tracker)
             .children(win_tracker)
-            .child(pane_drag)
-            .child(crate::bench::frame_end())
+            .child(pane_drag);
+        match task_graph {
+            Some(layer) => root.child(layer).child(crate::bench::frame_end()),
+            None => root.child(crate::bench::frame_end()),
+        }
     }
 }
 

@@ -554,6 +554,27 @@ Open Settings. Sections are look, machines, alerts, updates, privacy, and keyboa
 |---|---|
 | `section` | no |
 
+## `task_graph.open`
+
+Open the task graph in the embedded WebView panel (change: tspec change id, cwd: repository root).
+
+| Argument | Required |
+|---|---|
+| `change` | no |
+| `cwd` | no |
+
+## `task_graph.close`
+
+Close the embedded task graph WebView and stop its tspec host.
+
+No arguments.
+
+## `task_graph.status`
+
+Report task graph state and a live DOM probe from the embedded WebView.
+
+No arguments.
+
 ## `app.check_updates`
 
 Look for a newer Torcho and herdr-core now, even when automatic checks are off.

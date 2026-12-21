@@ -1,21 +1,23 @@
 //! Host extension slots reserved for the post-MVP roadmap.
 //!
-//! Phase 2 opens the Bot region in its own WebView window; phase 3 opens the
-//! task graph in its own GPUI diagram panel. Both are independent of the panel
-//! that hosts the agent.
+//! The task graph opens in an embedded WebView panel on macOS; the Bot region
+//! stays a separate WebView window. Both are independent of the panel that
+//! hosts the agent.
 #![allow(dead_code)]
 
 mod bot_region;
 mod task_graph;
+pub(crate) mod task_graph_host;
+pub(crate) mod webview;
 
 pub use bot_region::BOT_REGION;
 pub use task_graph::TASK_GRAPH;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SlotKind {
-    /// Separate WebView window, added in phase 2.
+    /// WebView-backed extension slot (separate window or embedded panel).
     WebViewWindow,
-    /// Separate GPUI diagram panel, added in phase 3.
+    /// GPUI diagram panel (reserved; the task graph uses the embedded WebView).
     GpuiDiagram,
 }
 
@@ -37,6 +39,7 @@ mod tests {
     fn slots_are_distinct() {
         assert_eq!(SLOTS.len(), 2);
         assert_ne!(SLOTS[0].id, SLOTS[1].id);
-        assert_ne!(SLOTS[0].kind, SLOTS[1].kind);
+        assert_eq!(SLOTS[0].kind, SlotKind::WebViewWindow);
+        assert_eq!(SLOTS[1].kind, SlotKind::WebViewWindow);
     }
 }

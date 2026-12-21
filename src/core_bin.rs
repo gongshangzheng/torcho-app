@@ -195,7 +195,7 @@ fn usual_dirs(home: &Path) -> Vec<PathBuf> {
 }
 
 /// The PATH the person's login shell sets up, or None if it doesn't answer quickly.
-fn login_shell_path() -> Option<std::ffi::OsString> {
+pub(crate) fn login_shell_path() -> Option<std::ffi::OsString> {
     if cfg!(windows) {
         return None;
     }
