@@ -142,7 +142,7 @@ fi
 
 # The core: installed only if there's none yet. One that's already there
 # (yours, or from a package manager) is left alone; the app updates it.
-if [ ! -e "$bin/herdr-core" ] && ! command -v herdr-core >/dev/null 2>&1; then
+if [ ! -e "$bin/herdr-core" ] && [ ! -e "$HOME/.local/share/torcho-core/current/Contents/MacOS/herdr-core" ] && ! command -v herdr-core >/dev/null 2>&1; then
   curl -fsSL "$core_releases/latest/download/install.sh" | HC_INSTALL_DIR="$bin" TORCHO_RELEASES_URL="$core_releases" sh || say "herdr-core didn't install; Torcho will offer it when it opens."
 fi
 

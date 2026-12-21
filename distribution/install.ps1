@@ -99,11 +99,18 @@ try {
     # is left alone; the app updates it.
     $core = Join-Path $env:LOCALAPPDATA "Programs\herdr-core\herdr-core.exe"
     if (-not (Test-Path $core) -and -not (Get-Command herdr-core -ErrorAction SilentlyContinue)) {
+        $previousCoreReleases = $env:TORCHO_RELEASES_URL
         try {
             $env:TORCHO_RELEASES_URL = $coreReleases
             Invoke-RestMethod "$coreReleases/latest/download/install.ps1" | Invoke-Expression
         } catch {
             Write-Host "herdr-core didn't install; Torcho will offer it when it opens."
+        } finally {
+            if ($null -eq $previousCoreReleases) {
+                Remove-Item Env:TORCHO_RELEASES_URL -ErrorAction SilentlyContinue
+            } else {
+                $env:TORCHO_RELEASES_URL = $previousCoreReleases
+            }
         }
     }
 

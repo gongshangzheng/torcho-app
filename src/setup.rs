@@ -25,7 +25,13 @@ const LINUX_CORE_INSTALL: &str = "curl -fsSL https://github.com/gongshangzheng/t
 const CORE_INSTALL: &str = LINUX_CORE_INSTALL;
 #[cfg(windows)]
 const CORE_INSTALL: &str = "powershell -c \"irm https://github.com/gongshangzheng/torcho-core/releases/latest/download/install.ps1 | iex\"";
-const CORE_PLACE: &str = if cfg!(windows) { r"%LOCALAPPDATA%\Programs\herdr-core" } else { "~/.local/bin" };
+const CORE_PLACE: &str = if cfg!(windows) {
+    r"%LOCALAPPDATA%\Programs\herdr-core"
+} else if cfg!(target_os = "macos") {
+    "~/.local/share/torcho-core/current/Contents/MacOS"
+} else {
+    "~/.local/bin"
+};
 
 /// What's missing before the main window can open.
 pub enum Need {
