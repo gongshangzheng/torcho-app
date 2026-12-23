@@ -1,0 +1,94 @@
+#+TITLE: Spec Delta
+
+* Purpose
+
+Define how the agent right-click menu displays and copies the exact Core terminal ID of the right-clicked row.
+
+* ADDED Requirements
+
+** Requirement: Header shows the target row's raw terminal ID above existing menu controls
+
+When opened for a row with a valid terminal ID, the menu SHALL render ~agent-terminal-id~ above ~agent-colors~ containing a header label taken from the approved brand label parameter (not a hardcoded brand literal before item 188 approval), the raw ~terminalId~ in ~agent-terminal-value~, and copy button ~agent-terminal-copy~. Both agent and helper rows pass their own Core address as ~terminalId~. Truncating the ID label SHALL NOT change the copied string or full-ID tooltip.
+
+*** Scenario: Header label comes from approved brand parameter
+
+- *GIVEN* 品牌裁决门已选定经 188 白名单批准的头部标签文案并作为参数传入菜单
+- *WHEN* 使用有效 ~terminalId~ 打开 ~RowMenu~
+- *THEN* ~agent-terminal-id~ 中的标签元素显示该注入参数的确切文本，而不是代码中写死的候选品牌字符串
+- *AND* 复制按钮写入的内容仍仅为 ~terminalId~，不包含标签文本
+
+*** Scenario: Right-click a remote terminal row
+
+- *WHEN* a row with core address ~remote/t7~ is right-clicked
+- *THEN* the popup renders ~agent-terminal-id~ before ~agent-colors~, displays ~remote/t7~, and includes ~agent-terminal-copy~
+- *AND* the copy control carries a copy icon from ~workspace-chrome~
+
+** Requirement: Copy writes only the exact target ID and preserves the menu
+
+Clicking the copy icon SHALL write the exact ~terminalId~ string to the clipboard with ~cx.write_to_clipboard~ (no label, surrounding whitespace, or trailing newline), call ~cx.stop_propagation()~, leave the overlay open, and update the button to its ~check.svg~ copied state with tooltip ~Copied~.
+
+*** Scenario: Copy from a parent row and then a child helper row
+
+- *GIVEN* a parent ~t1~ and helper ~remote/t3~
+- *WHEN* the user right-clicks ~t1~ and clicks copy, closes the menu, then right-clicks ~t3~ and clicks copy
+- *THEN* the clipboard receives exactly ~t1~ on the first copy and ~remote/t3~ on the second copy
+- *AND* each click stops propagation and leaves that menu open with the copied icon state
+
+** Requirement: Target binding never falls back to focus, parent, or UUID
+
+The displayed and copied ID SHALL be the ~terminalId~ supplied for the right-clicked row's ~address~. It SHALL NOT be derived from ~focused().terminal~, a parent's address, or an agent/pane UUID. If ~terminalId~ is absent, empty, whitespace-only, or not a string, the menu SHALL NOT render the terminal ID header or copy button and no copy can write to the clipboard.
+
+*** Scenario: Right-click a non-focused agent while another terminal is focused
+
+- *GIVEN* agent ~t2~ is focused and agent ~t1~ is not focused
+- *WHEN* the user right-clicks row ~t1~ and then right-clicks row ~t2~
+- *THEN* the first menu binds and copies ~t1~ and the second binds and copies ~t2~
+
+*** Scenario: Missing or invalid terminalId renders no copy affordance
+
+- *WHEN* ~RowMenu~ is constructed with ~terminalId~ equal to ~undefined~, ~null~, ~""~, whitespace only, or a number
+- *THEN* ~agent-terminal-id~ and ~agent-terminal-copy~ are absent from the rendered tree
+- *AND* no header label or ~agent-terminal-id~ block is shown
+
+** Requirement: Existing menu actions and helper restrictions remain unchanged
+
+Adding the terminal ID header SHALL NOT change the item ordering or behaviour of colour swatches, role choices, rename tab, nest, make independent, park, and auto-park items. Helper menus SHALL continue to omit tab-rename, nest, independent, and park controls while still allowing role badge and colour changes.
+
+*** Scenario: Menu without parent still exposes colour, role, rename, and park controls
+
+- *GIVEN* a valid ~terminalId~ on a top-level agent row
+- *WHEN* the menu renders
+- *THEN* ~agent-colors~, ~agent-role-E~, ~row-rename-tab~, ~row-nest~, ~row-park~, and the auto-park entry are all still rendered
+
+** Requirement: 非聚焦、无父与已结束行的右键目标绑定到被右键行自身
+对无父顶层 agent 行、非聚焦子代理行与 210 中的 finished helper 行，菜单显示的 ~terminalId~ 与复制值 SHALL 均为被右键行自身的 Core 地址；打开菜单或点击复制 SHALL NOT 触发 ~terminal.peek~ 或 ~pane.focus~。对无 ~parent~ 的顶层行，头部仍渲染在菜单左上并位于颜色色板之前，既有菜单项不丢失。
+
+*** Scenario: 右键已结束的非聚焦 helper 行复制其自身 ID
+- *GIVEN* 当前聚焦终端为 ~t2~，子代理 ~t3~ 的 Core 记录为 ~state: "finished"~、~parent: "t1"~，并已通过 210 在父行下显示
+- *WHEN* 用户右键 ~t3~ 行并点击 ~agent-terminal-copy~
+- *THEN* 菜单头部显示 ~t3~，剪贴板内容精确等于 ~t3~，菜单保持打开且图标切换为已复制态
+- *AND* 整个过程没有发出 ~terminal.peek~ 或 ~pane.focus~，也没有把 ~t1~ 或 ~t2~ 写入剪贴板
+
+*** Scenario: 无父顶层行头部位于左上且既有菜单项完整
+- *GIVEN* 一个 ~parent~ 为 null 的已显示 agent 行，地址为 ~remote/t7~，终端 ID 为 ~remote/t7~
+- *WHEN* 用户右键该行并观察菜单层级与位置
+- *THEN* ~agent-terminal-id~ 是 ~agent-row-menu~ 的首个内容块并位于 ~agent-colors~ 之前
+- *AND* ~row-rename-tab~、~row-nest~、~row-park~ 等顶层行菜单项仍全部存在
+
+** Requirement: 重新打开菜单时复制反馈状态复位
+每次为新右键目标打开菜单 SHALL 使用未复制的初始视觉状态（~files.svg~ 图标与复制提示 tooltip），SHALL NOT 因上一次复制其它行残留 ~Copied~ 勾选态。剪贴板已有内容在菜单打开但未点击复制时 SHALL NOT 被改写。
+
+*** Scenario: 复制父行后重开子行菜单不残留 Copied
+- *GIVEN* 用户已在父行 ~t1~ 菜单点击复制使按钮变为 ~Copied~ 勾选态，随后关闭菜单
+- *WHEN* 用户右键 helper 行 ~remote/t3~ 打开新菜单但尚未点击复制
+- *THEN* ~agent-terminal-copy~ 显示复制图标而非勾选图标，tooltip 为复制提示而非 ~Copied~
+- *AND* 在用户点击前剪贴板仍为上一次复制的 ~t1~，点击后才精确变为 ~remote/t3~
+
+** Requirement: 最终安装版实机位置与系统剪贴板验收
+213 的最终验收 SHALL 在目标安装版 App 的真实 GUI 中通过截图/元素几何与系统剪贴板读回完成，核对头部在弹窗左上、长 ID 截断但 tooltip/复制值完整，且无效 ID 不显示头部。开发环境 JS 测试或候选分支本身不算交付。
+
+*** Scenario: 安装版 GUI 核对菜单位置与系统剪贴板
+- *GIVEN* 在隔离目录安装并启动最终版本 App，侧栏存在父 agent、远程地址 helper 和已结束 helper
+- *WHEN* 分别右键三种行并点击复制按钮
+- *THEN* 截图或几何断言证明 ~agent-terminal-id~ 在 ~agent-colors~ 上方且位于菜单内容左上，无文字重叠或越界
+- *AND* 通过系统剪贴板读取接口读回的值逐字节等于对应行的 Core 地址

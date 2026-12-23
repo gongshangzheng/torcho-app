@@ -1,0 +1,35 @@
+%% tspec-fsm: mode=full target=graph-block
+stateDiagram-v2
+    state "Opening" as Opening
+    state "Ready" as Ready
+    state "Refreshing" as Refreshing
+    state "Error" as Error
+    state "Closed" as Closed
+    note right of Opening
+        Each instance belongs to one workspace block ID.
+        A generation identifies its current load.
+        Any state and event pair not listed is rejected without effects.
+    end note
+    note right of Ready
+        page_navigated_or_reloaded from Ready or Refreshing enters Opening with a fresh generation, cancels or invalidates old requests and requires a new main-frame ready handshake.
+        Replies or ready messages carrying an earlier generation or incarnation are rejected without effect.
+    end note
+    note right of Closed
+        Resources are released and late callbacks are rejected.
+    end note
+    [*] --> Opening : open [valid_block] / begin_load
+    Opening --> Ready : load_ok [current_generation] / render_snapshot
+    Opening --> Error : load_error [current_generation] / show_error
+    Opening --> Opening : input_changed [live_block] / replace_load
+    Opening --> Closed : close [live_block] / release_resources
+    Ready --> Refreshing : input_changed [live_block] / begin_load
+    Ready --> Opening : page_navigated_or_reloaded [live_block] / bump_generation_cancel_old_requests_and_rehandshake
+    Ready --> Closed : close [live_block] / release_resources
+    Refreshing --> Ready : load_ok [current_generation] / render_snapshot
+    Refreshing --> Error : load_error [current_generation] / show_error
+    Refreshing --> Refreshing : input_changed [live_block] / replace_load
+    Refreshing --> Opening : page_navigated_or_reloaded [live_block] / bump_generation_cancel_old_requests_and_rehandshake
+    Refreshing --> Closed : close [live_block] / release_resources
+    Error --> Refreshing : reload_requested [live_block] / begin_load
+    Error --> Closed : close [live_block] / release_resources
+    Closed --> [*] : dispose [resources_released] / finish

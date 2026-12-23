@@ -1,0 +1,48 @@
+#+TITLE: 双仓品牌核验设计
+
+* Context
+
+核验基线：torcho-app ~origin/master~ ~e80f974b98ce3b52df127b22cb9348af0205702a~（其中已含 ~dcd0ed8~ 与布局提交 ~0ea4aa5~），torcho-core ~origin/master~ ~adb14aa5497044d4b73e6a51c4034ce2686a27dc~。本轮只读核对源码、安装脚本和规划文档，不执行构建、安装或 GUI。
+
+* Architecture & Module Breakdown
+
+** 三层分类法（避免误报与漏报）
+
+品牌核验工具与人工复核把每个 ~herdr~ / ~Herdr~ 命中分到三类之一，并记录文件、行、所属表面与裁决依据：
+
+1. 必须展示为 Torcho 的用户可见产品品牌：产品自述、窗口标题、菜单/设置标题、关于/更新/What's New 品牌标题、安装器与卸载器的成功/失败提示（~torcho: ~ 前缀已满足前缀要求）、开始菜单快捷方式名（~Torcho.lnk~）、Windows Installed Apps 项（~DisplayName~ 为 ~Torcho~，见 ~distribution/uninstall.ps1~ 的 ~Register-TorchoUninstall~）、发布者、App 的 macOS 包名与显示名（~scripts/package~ 生成 ~Torcho.app~，~CFBundleName=Torcho~、~CFBundleDisplayName=Torcho~、~CFBundleIdentifier=dev.torcho.app~），以及 Core 产品外层叙述、CLI 帮助中的外层产品名、macOS 15 条隐私用途说明中的 ~Herdr terminals~（按 ~torcho-debrand-herdr~ 改为 ~Torcho terminals~）。注意 App 自身配置根为 ~$HOME/.config/torcho-app~（~src/mods.rs:64-74~），不受 Core 配置目录名影响。
+2. 允许保留的技术标识与事实引用（显式白名单模式，逐项限定上下文而非全文件豁免）：
+   - 二进制与命令：~herdr-core~、~hc~（及冻结 Wiki 明确保留的包内可执行文件 ~herdr-core~）；App 不新增 ~herdr-app~ 命令别名（~README.md:9~）。
+   - 环境变量与配置变量名：~HC_*~、~HERDR_*~（如 ~HERDR_RELEASES_URL~、~HERDR_APP_NO_UPDATE~、~HERDR_APP_RELEASE~、脚本通知用的 ~HERDR_INSTALLING~）与 ~TORCHO_APP_CONFIG_DIR~、~TORCHO_RELEASES_URL~ 并存。
+   - 协议、线格式、标签与 mod API：~herdr.space~、~herdr.tab~、~herdr.bg~、~herdr.launch~、~herdr.pinned~、~herdr.right-click~ 等标签键，~herdr-*~ 协议名，mod 中 ~from "herdr"~ 导入与 ~defaults/herdr.d.ts~ 文件名。App 的 ~AGENTS.md~ 明确要求兼容已发布 mod API。
+   - 真实文件路径：~/.config/herdr-core~、~$LOCALAPPDATA\\Programs\\herdr-core~（Windows Core 默认安装根）、遗留旧配置路径引用（如 ~README.md:9~ 说明不读取的 ~~/.config/herdr-app~、~defaults/frame/welcome/main.js:11~ 迁移提示中的旧路径）。
+   - 临时目录与内部变量名：~install.ps1:31~ 的临时目录名 ~herdr-install-$PID~、~uninstall.ps1:3~ 的变量名 ~$herdrUninstallKey~（其指向的注册表键值路径本身是 ~...\\Uninstall\\Torcho~，~DisplayName~ 是 ~Torcho~）——非用户可见，列入“不可见内部标识”子类，不要求改动但也不误判为用户品牌。
+   - 上游归属与法律文本：~README.md:7~ 的 fork 自 ~herdrdev/herdr-app~ 说明、~LICENSE~、~THIRD-PARTY-NOTICES~、~licenses/~、~CHANGELOG.md~ 历史条目（Core ~torcho-debrand-herdr~ 同样排除历史规划与法务文本）。
+3. 待裁决类（在 Open Questions 门关闭前标记为 pending，不允许测试自行放行）：App 布局显示名 ~Herdr~/~Herdr 98~ 与 Win98 内部 ~Herdr 98~ 标题、欢迎页 “Coming from herdr?” 迁移口语、~Herd~ / ~cloud.herdr.dev~ 外部服务名称、Core macOS 包名与 ~$bin/herdr-core~ 软链路径。
+
+** 双仓交叉不变量（品牌改动不能破坏运行时兼容）**
+
+- App 的配置根必须始终是 ~TORCHO_APP_CONFIG_DIR~ 或 ~$HOME/.config/torcho-app~，绝不因品牌清理误读 ~HERDR_APP_CONFIG_DIR~ 或切换到 Core 目录；Windows 安装根始终是 ~%LOCALAPPDATA%\\Programs\\torcho-app~，Core 默认根 ~%LOCALAPPDATA%\\Programs\\herdr-core~ 只有在 Core 自身安装 Change 明确裁决后才能变。
+- 标签键 ~herdr.space~、~herdr.tab~、~herdr.launch~ 等是 App 与 Core 跨进程寻址契约：品牌测试必须验证标签键本身未被改名（与 222 对账依赖 ~herdr.launch~ 直接相关）。
+- bundle identifier ~dev.torcho.app~（App）与 ~dev.herdr.core~（Core，两方案均保留）属于签名/TCC 身份，不在文案替换中改名；Core 的 ~CFBundleName~/~CFBundleDisplayName~ 若从 ~Herdr Core~ 改为 ~Torcho Core~，必须同步 TCC 权限文案与 ~task-graph-design-wiki~ 的安装路径契约，避免签名有效但 Wiki active core 路径检查失败。
+
+** 核验流程与证据链**
+
+- 阶段 A（源码静态核验）：运行只读品牌审计脚本，按三层分类输出 JSON 报告；新增测试断言“必须展示 Torcho”集合中不再出现非豁免 ~Herdr~，且“技术标识不变量”集合中所有协议常量、标签键、环境变量名和 mod 导入仍存在。脚本先对正例（人为放入一条 ~Herdr Desktop~ 品牌标题）与反例（放入合法 ~herdr.launch~ 标签）自检，证明检查器不是永远通过的摆设。
+- 阶段 B（Core 安装产物核验）：只针对安装脚本实际安装的 Core 二进制执行，不在仓库里找另一份未安装二进制。覆盖：~hc --version~ 与 ~hc --help~、~torcho --help~（如安装）、离线 ~hc design-principles --json~（不连守护进程）输出版本一致性、Windows/macOS 错误提示与配置错误提示中的品牌词、macOS Info.plist 权限文案与 ~CFBundleName~。若 Core 包名/软链按 Q1 裁决变更，同时验证 Wiki 冻结 Change 引用的路径或其后继 delta 已对齐。
+- 阶段 C（App 安装版真实 GUI 核验）：把正式签名安装包安装到隔离目录，使用隔离 ~TORCHO_APP_CONFIG_DIR~ 启动，逐项遍历：主窗口标题/About、命令面板（~Ctrl/Cmd+Shift+P~ 搜索布局与命令，查看名称与关键词）、Settings -> Look（布局显示名与预览切换）、Settings -> Updates/Herd 页、Welcome 首次启动页、What's New、Win98 布局的欢迎/About/关机/任务栏/扫雷/纸牌对话框（若显示名裁决保留 Win98 字样也按裁决基线断言）、故意触发的安装/更新/命令错误 toast、CLI ~torcho-app --help~ 与 ~torcho-app --skill~。输出截图与采集到的字符串清单，逐项对照分类表。
+- 阶段 D（只认安装版结清）：记录 App 与 Core 的安装路径、二进制 SHA-256、版本输出、包 Info.plist/注册表版本；开发构建、target/debug、解压后未运行的 tar 包或历史原型（193/198 同理）均不能结清 188。~defaults/AGENTS.md~ 与 ~src/SKILL.md~ 中引用的品牌名和命令名同步核对。
+
+* 依赖、等待条件与未验场景
+
+依赖与等待条件由首个 ~WAITING~ 决策门承载：
+
+- owner 对 App 布局显示名（~Herdr~/~Herdr 98~）、Win98 皮肤字样、欢迎页迁移文案、~Herd~/~cloud.herdr.dev~ 给出 allowlist 裁决。
+- owner 与 Core 维护者裁决 Core ~torcho-debrand-herdr~ vs ~install-torcho-core-app~ vs 冻结 ~task-graph-design-wiki~ 的三方包名/路径/软链冲突，并为 Core 195 补齐可执行任务包或明确废弃其提案；若冻结 Wiki 的路径/软链假设需变，先走其正式后继 delta。
+- Core 侧 ~torcho-debrand-herdr~（当前全 ~TODO~）按裁决实施并合入 Core 主线后，双仓安装版联合核验才能解锁。
+
+未验场景：全部用户可见 GUI 表面截图核验、Windows Installed Apps 与开始菜单项实查、macOS Info.plist 与 codesign 身份实查、Core 权限弹窗文案实查（macOS TCC 提示需在隔离测试应用或明确不触发系统授权的受控环境验证）、技术标识不变量与跨机配对不受影响验证、最终安装版联合验收。本轮均未执行。
+
+* Open Questions
+
+与 proposal.org 三项一致，特别强调：布局显示名裁决只改 UI 字符串映射（如 ~LOOKS~ 的值），不改布局 ID ~main~/~win98~ 和持久化配置键；Core bundle id ~dev.herdr.core~ 在两个方案中都保留，真正冲突的是外层显示名、活动路径与 ~$bin/herdr-core~ 软链存在性。

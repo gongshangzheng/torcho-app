@@ -1,0 +1,43 @@
+#+TITLE: 侧栏右键菜单目标终端 ID 与精确复制
+
+* Why
+
+本 Change 复用候选提交 ~57c019f088f909c222c1ae4d49373c21d0220eda~（分支 ~gongshangzheng/sidebar-subagents~，未合入 ~origin/master~）中的同名 Change、规格增量与任务 UUID（~d650d4ea-db82-4895-8def-4bb0d8d815b8~、~f2c2ce19-1297-4a6a-a468-479fa993e046~）。候选原目录缺少 ~design.org~，由本次补缺。规格既有 Requirement 与 Scenario 保留候选原文，新增中文 Requirement 补充目标绑定和安装版验收。
+
+原问题：用户或 Agent 右键某个侧栏行时需要拿到该行对应的 Core 终端地址（如 ~t1~、~remote/t7~）以便用 Core 工具检查或寻址。若从当前聚焦终端、父行或行显示名推断，右键非聚焦 helper 或兄弟行时会复制到错误目标。
+
+* What Changes
+
+- 默认侧栏 ~sheet-side-roles~ 的行右键菜单（~row-menu.js~）在菜单内容最上方、颜色色板 ~agent-colors~ 之上渲染 ~agent-terminal-id~ 头部：包含标签（候选文案 ~Herdr Core Terminal ID~，与 188 品牌核验的命名冲突见 Open Questions）、目标原始 ~terminalId~（~agent-terminal-value~，视觉截断但 tooltip 显示完整 ID）和复制按钮 ~agent-terminal-copy~。
+- agent 行与 helper 行在右键 overlay props 中传自己的 Core 地址 ~terminalId: a.address~ / ~terminalId: k.address~，并在该地址存在时把弹窗高度增加 42 以容纳头部和分隔线。
+- 点击复制按钮仅通过 ~cx.write_to_clipboard~ 写入该行 ~terminalId~，调用 ~cx.stop_propagation()~，保持菜单打开，图标从 ~workspace-chrome/files.svg~ 切换为 ~check.svg~、tooltip 变为 ~Copied~。关闭菜单重开后重置复制反馈状态。
+- ~terminalId~ 缺失、~null~、非字符串、空串或纯空白时不渲染头部与复制按钮，不回退到 ~address~ 之外的聚焦终端、父行、Agent UUID 或 pane UUID（行调用方传入的 ~terminalId~ 本身就是该行的 Core 终端地址；候选拒绝从其它字段二次猜测）。
+- finished helper 行（210 合入后）同样允许右键打开菜单并显示/复制其自身的 ~terminalId~，左键规则仍按 210 禁止 peek/focus。
+
+* Non-Goals
+
+- 不复制内部数字索引、Agent UUID、pane ID、~torcho.role~ 标签或行显示标题。
+- 不新增持久剪贴板历史、全局快捷键或通用终端选择器；不改动既有颜色、角色、重命名、嵌套、独立、park 与 auto-park 行为及 helper 菜单裁剪规则。
+- 本 Change 不直接执行 GUI 或剪贴板验收，全部实跑留在未完成验收任务中。
+
+* Capabilities
+
+** New Capabilities
+
+- ~sidebar/agent-terminal-id~
+
+** Modified Capabilities
+
+无。
+
+* Impact
+
+- 文件：~defaults/mods/sheet-side-roles/agents.js~、~row-menu.js~，由 ~main.js:16~ 在 ~options.roles~ 为真时实例化。
+- 复用 API/资产：~mods/workspace-chrome/files.svg~、~mods/workspace-chrome/check.svg~、~cx.write_to_clipboard~、~cx.stop_propagation~；无 mod API 声明签名变更。
+- 测试：~scripts/sheet-side-roles.test.ts~、~src/mods/render_tests.rs~，以及隔离安装版的真实剪贴板读回与位置验收。
+
+* Open Questions
+
+- 标签文案与 188 品牌核验冲突：候选写死英文 ~Herdr Core Terminal ID~，而 188 要求用户可见品牌为 Torcho；但 Core 内部产品名/协议名又允许保留 Herdr（~torcho-debrand-herdr~ 保留 ~herdr-core~ 与 mod ~herdr~）。需 owner 与 188 品牌 allowlist 一起在首个 ~WAITING~ 决策门裁决标签是 ~Torcho Terminal ID~ / ~Terminal ID~ 还是作为协议名豁免保留。本轮按独立复核要求已把规格中的硬编码标签字面量改为参数化断言；裁决前所有实现任务依赖该 ~WAITING~ 门，不再以 ready 绕过。
+- 非空白包裹字符串策略：候选 ~row-menu.js~ 构造时用 ~trim()~ 判非空却保存原始字符串，因此 ~" t1 "~ 会原样复制带空格值。规格写“无 surrounding whitespace”既可解释为不额外添加空白，也可解释为应 trim。生产调用方传 Core ~address~（不含空白），故不影响正常路径；自定义调用方传带空格值时是 trim 后保存还是原样复制，待 owner 确认后用测试锁定。
+- 菜单弹层在小窗口底部右对齐打开时的定位与高度 42 增量是否足够容纳标签+长 ID 截断：需在真实 GUI 截图中核对，不能只凭高度常量断言。

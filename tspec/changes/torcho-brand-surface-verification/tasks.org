@@ -1,0 +1,38 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+* WAITING 裁决双仓品牌 allowlist 与 Core 包路径/软链唯一基线
+:PROPERTIES:
+:ID: 3f18a59e-b936-438a-819c-24655bf086f4
+:KIND: decision
+:OPTIONS: approve, revise, defer
+:REASON: 布局显示名与 Core 包名/软链三方冲突未裁决
+:END:
+外部裁决门：owner 裁决 App 布局显示名 Herdr/Herdr 98 与 Win98 内字样、欢迎页 Coming from herdr? 迁移文案、Herd/cloud.herdr.dev 的 allowlist；owner 与 Core 维护者裁决 torcho-debrand-herdr（Herdr Core.app）vs install-torcho-core-app（Torcho Core.app 且无 $bin/herdr-core 软链，主线缺 tasks/design/spec）vs 冻结 task-graph-design-wiki（Torcho Core.app 但保留 $bin/herdr-core 软链）三方冲突；若影响冻结 Wiki 路径/软链则批准后继 delta；Core torcho-debrand-herdr 相关实现合入 Core 主线。
+** Acceptance Criteria
+书面 allowlist 与 Core 包/路径/软链唯一结论齐全，Core 实施合入 SHA 及冻结 Wiki 后继 delta（如需）可查证；覆盖 Scenario: Core 三方命名冲突未裁决时阻断联合品牌验收。
+* TODO 实现双仓上下文白名单静态品牌审计与技术标识不变量测试
+:PROPERTIES:
+:ID: 77d7b289-f2cc-40aa-ad78-fce5bccb30d3
+:DEPENDS_ON: 3f18a59e-b936-438a-819c-24655bf086f4
+:END:
+实现只读静态审计规则与自检夹具，把每个 herdr/Herdr 命中分为必须 Torcho、精确技术豁免与待裁决；锁定 App 布局 ID、标签键 herdr.*、HERDR_*/HC_* 环境变量、mod herdr 导入、d.ts 文件名、bundle id、crate 与协议名不变量；按裁决落地 App 侧获批文案收口（若允许执行）。
+** Acceptance Criteria
+正例/反例夹具自检有效；Scenario: 技术标签不误报而品牌标题不放过、Scenario: 未裁决的 Herdr 布局显示名保持待决、Scenario: 标签键与 mod API 保持不变量测试通过 全部通过。
+* TODO 核验 App 与 Core 安装包元数据、脚本前缀与同步文档
+:PROPERTIES:
+:ID: ecf2e340-cc79-438e-a2ce-e4955cce7533
+:DEPENDS_ON: 77d7b289-f2cc-40aa-ad78-fce5bccb30d3
+:END:
+核对 scripts/package 的 Torcho.app/dev.torcho.app、Windows 归档内 torcho-app.exe 与 uninstall.ps1、Install/Register-TorchoUninstall 的 DisplayName/快捷方式/图标路径及 install.ps1/install.sh 的 torcho: 错误前缀；同步 README、defaults/AGENTS.md、src/SKILL.md 品牌说明。
+** Acceptance Criteria
+Scenario: Windows 安装与卸载元数据品牌核验 与 Scenario: macOS 包元数据与 Core 权限说明核验 在静态/打包测试中通过（GUI 部分留到后续实跑任务）。
+* TODO 在双仓最终安装产物上执行 GUI、CLI 与系统项品牌实走查
+:PROPERTIES:
+:ID: 2f1ecb2e-47c9-46e8-89ed-8d47f777bc49
+:DEPENDS_ON: ecf2e340-cc79-438e-a2ce-e4955cce7533
+:END:
+仅在隔离环境用安装脚本安装的最终 App 与 Core 版本执行：遍历 App 全部品牌表面并保存截图与字符串快照、CLI --help/--skill、Windows 开始菜单与 HKCU Uninstall 项、macOS codesign/Info.plist 与 Core 权限说明（受控环境）、Core hc 帮助与离线设计原则版本一致性及跨机配对不回归。
+** Acceptance Criteria
+Scenario: 安装版双仓 GUI 与 CLI 表面全量走查 通过，零非豁免用户品牌残留、零技术标识误改；记录安装路径、版本与二进制哈希，不使用开发构建或解压未安装归档。

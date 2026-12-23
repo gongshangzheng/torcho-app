@@ -1,0 +1,46 @@
+#+TITLE: 侧栏原生子代理可见性、结束状态与父行归组
+
+* Why
+
+本 Change 复用候选提交 ~57c019f088f909c222c1ae4d49373c21d0220eda~（分支 ~gongshangzheng/sidebar-subagents~，工作树 ~sidebar-subagents~，未合入 ~origin/master~）中的同名 Change、规格增量与既有任务 UUID，并补充独立复核发现的旁路回归和本基线代码证据。规格文件中的既有 Requirement 与 Scenario 逐字保留候选版本，新增中文 Requirement 记录补缺。
+
+原问题：侧栏在子代理 Core 状态变为 ~finished~ 后把它从列表消失，因为窗口只向 mod 发布 ~EventLines::live_for()~。Core 在 ~events.subscribe~ 中保留已结束记录（含 ~parent~、~exit_code~、~finished_ms~）直到自己的保留策略过期（~removed~ 事件或 ~missed~ 快照替换）。
+
+* What Changes
+
+- 窗口向 mod 的 ~terminals()~ 快照发布 live 与 retained finished 记录（统一走 ~listed_for()~ 规范化 ~parent~ 地址）；窗口自身可 attach/peek/kill 的 ~self.live~ 仍严格只含 ~state == "live"~（候选在 ~src/window.rs~ ~terminals_listed~ 中已加 ~state == "live"~ 判断），~mods::terminal_address~ 文本链接忽略 finished。
+- 默认 ~sheet-side-roles~ 侧栏在真实显示的父 agent 行下保留 live 与 finished helper：finished 行暗色显示 ~Finished~，左键不触发 ~pane.focus~ 或 ~terminal.peek~，右键仍打开以该 helper 为目标的菜单；不生成顶层 agent 行或独立 finished 分区，不抬高父聚合状态、Background 或 park 状态。rail 模式同样不显示已结束 agent 为可操作 live 行。
+- 无父 finished、普通终端子项、父不在已显示 agent 列表的项不虚构父行或顶层行；多级后代归入最近已显示祖先并带环保护。
+- 历史保留与清理完全跟随 Core 的 ~events.subscribe~（~removed~ 删除、~missed~ 全量替换），App 不另建子代理历史持久化。
+- 补缺修复候选的三类旁路与聚合漏判：右键菜单父项查找、Win98 About 运行终端计数、peek 对已结束记录的兜底渲染，以及 ~finished~ 事件保留旧 OSC ~status~ 时 ~summarize~ 未按 ~ended~ 归零的问题。
+
+* Non-Goals
+
+- 不修改 Core 保留策略（父代理已读后的按天清理、~MAX_FINISHED~、~removed~ 事件）。
+- 不让 finished 终端重新可 attach/peek 或重开 pane，不给用户恢复已结束进程的能力。
+- 默认不改变独立 ~main~ 布局的 ~sheet-side~ 或 ~agents~ mod 外观（但必须保证它们消费扩展后的 ~terminals()~ 时不把 finished 当 live 展示；候选中这两个 mod 的树已过滤 ~state === "live"~）。
+- 211 权限角色徽章与切换属于独立 Change ~sidebar-permission-role-badge~，保持等待。
+
+* Capabilities
+
+** New Capabilities
+
+- ~sidebar/subagent-visibility~
+
+** Modified Capabilities
+
+无（本仓无主规格清单）。
+
+* Impact
+
+- Rust：~src/hc.rs~（~listed~、~listed_for~、~normalized~）、~src/window.rs~（订阅循环与 ~terminals_listed~）、~src/mods.rs~（~terminal_address~ 过滤 finished）。
+- 默认侧栏与旁路 mod：~defaults/mods/sheet-side-roles/agent-status.js~、~agents.js~；补缺涉及 ~defaults/mods/menu/main.js~、~defaults/mods/win98/dialog.js~，并按验证结果处理 ~defaults/mods/peek/main.js~。
+- 文档与测试：~defaults/AGENTS.md~、~src/SKILL.md~、~defaults/herdr.d.ts~ 中 ~terminals()~ 注释（无函数签名变更）；~scripts/sheet-side-roles.test.ts~、~src/mods/render_tests.rs~、~src/hc.rs~、~src/mods.rs~。若后续确需改 mod API 签名，须先经 Can 审批并运行 ~just api-update~。
+
+* Open Questions
+
+以下 owner 决策统一由首个 ~WAITING~ 决策门阻断，门未批准前所有实现/测试任务均保持 TODO 且直接依赖该门（~task next~ 返回 ~decision_pending~）：
+
+- ~defaults/mods/peek/main.js:24~ 用 ~terminals().find(...)~ 会找到 finished 记录：对已经打开的 peek overlay 在子代理结束后是自动关闭，还是显示明确的“已结束”只读提示并禁用操作按钮？由 owner/设计复核确认，验收禁止其对 finished 发起成功 attach/keep。
+- 候选右键菜单动作是否对所有 finished helper 禁用“更改角色/颜色以外的管理动作”？本 Change 保持候选允许右键打开菜单与颜色/角色入口的行为，涉及写标签的菜单项由 Core 对 finished 目标的拒绝结果兜底并显示错误，不静默假装成功。
+- 非默认布局（~main~、~terminals~）的侧栏是否也需要展示 finished helper？候选明确不做，保持待 owner 后续另提需求。

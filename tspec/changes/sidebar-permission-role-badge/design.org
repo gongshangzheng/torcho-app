@@ -1,0 +1,63 @@
+#+TITLE: 权限角色徽章、宿主桥切换与通知结果设计
+
+* Context
+
+基准为本仓 ~origin/master~ ~e80f974b98ce3b52df127b22cb9348af0205702a~。当前默认侧栏角色徽章来自 ~torcho.role~ 或名称前缀，切换只执行 ~hc label~ 写 ~torcho.role~，并不改变 Core 有效权限。本 Change 的文档来自 2026-12-23 未跟踪草案，依赖协调者 2026-12-23 的安全裁决：徽章只读 Core 的 ~torcho.permission_role~ 标签，角色目录来自 Core 合并目录，切换只能经过 App 宿主原生桥走宿主专属 IPC，Agent 与终端子进程不能凭 coordinator token、CLI 或普通 RPC 自行切角色。跨仓关联 Core 已合入 Change ~torcho-authority-and-permissions~（其权限授权模型为上游基础，但 ~role_switch_managed~ 宿主桥接口仍待 Core 交付确认）。
+
+按共享 Plan 权限语义，Core 的 ~role_switch_managed~ 必须完成真实有效权限切换与旧权限撤销（含受管 Shell 与 OS 沙箱按 Core 权限变化规则收敛，旧权限不残留），~torcho.permission_role~ 标签只是切换结果投影，App 绝不把标签写入或标签已变单独当成权限已生效。切换后的通知由 Core 通知目标 Agent 自查权限，App 不自行伪造权限生效通知，也不在 App 侧写死 Core 的沙箱处置细节；Core 契约须明确权限撤销完成、~labels~ 广播与通知触发的先后关系。
+
+* Architecture & Module Breakdown
+
+** 模块分层与依赖注入
+
+纯逻辑放在 ~defaults/mods/sheet-side-roles/permission-roles.js~，通过参数注入外部副作用函数（命令执行器 ~run~、宿主桥函数 ~bridge~、用户通知函数 ~notifyUser~），不直接读写模块全局状态，也不修改标签或主动给 Agent 发消息。测试（~scripts/permission-roles.test.ts~）使用真实子进程夹具（模拟真实 ~torcho role catalog --json~ 可执行文件的退出码与 stdout/stderr JSON）与注入的真实桥服务端函数，不用模块全局 mock。实施与测试仍然被 ~WAITING~ 审批门阻断，本轮不执行。
+
+** 徽章读取与标签事件刷新
+
+- 唯一读取键为 ~labels["torcho.permission_role"]~；非空字符串时显示该角色名并置 ~isSet: true~，缺失、空白或非字符串时显示 ~未设置~、~isSet: false~、~roleName: null~。
+- 不从 ~torcho.role~（work role）、~torcho.perm~（权限档位）、程序名或 Agent 类型推导权限角色；旧记录没有该标签时直接显示 ~未设置~，是否由 Core 做旧标签迁移由 Open Questions 跟踪，App 不做本地回填写标签。
+- 刷新跟随 Core 的 ~labels~ 事件流进入窗口后发布的终端记录标签；切换请求返回期间不做乐观徽章更新（避免 Core 拒绝或部分失败时短暂显示错误权限）。只有 Core 写入标签并广播 ~labels~ 后才改变徽章文本。
+
+** 角色目录加载
+
+角色菜单项由 ~torcho role catalog --json~ 提供，该命令查询 Core ~authority.roles_list~（builtin 与 ~roles.json~ 来源的合并目录）：
+
+- 校验返回的 ~roles~ 数组中每项名称是非空字符串且无重复；空数组/空白名/重名/非 JSON/非零退出均视为失败并给出可见错误提示，绝不把失败显示为空的成功目录。
+- 出错时优先解析 stderr 或 stdout 中符合 ~{error:{kind,message,hint}}~ 的 JSON 错误信封；退出码 2 无错误信封时归为 ~usage_error~，其余非零归为命令失败，spawn 失败归为不可用错误。
+- mod 不硬编码角色列表，不直接打开或解析 ~roles.json~，因此不会与 Core 的合并/覆盖规则不一致。
+
+** 宿主原生桥与 Core 对端认证边界
+
+- mod 只调用注入的 ~bridge~，载荷严格为 ~{ target: { terminal: "..." } | { agent: "..." }, role_name: "..." }~；~roleSwitchRequest~ 在同时给出 terminal 与 agent、或两者都缺、或 ~role_name~ 非有效非空字符串时在边界抛错，绝不发出桥请求。
+- 载荷中禁止出现 ~coordinator.token~、~actor~、~parent_grant_id~、~scope~、grant ID 列表或任意通用 RPC method 名；mod 不读取 token 文件，不调用角色切换 CLI 子命令，也不直接连接 Core 通用控制 socket。
+- App Rust 原生桥（尚待 Can 批准）是唯一客户端到宿主专属 Core IPC 的代理。Core 在该宿主专属通道上必须通过操作系统对端凭证校验（peer PID/可执行路径/签名或 bundle 标识等内核可验证身份）确认调用者确实是受信任的 Torcho App 宿主进程，不能把“知道 method 名”当授权。普通 agent 子进程即使能连到公开 control/RPC socket，调用 ~role_switch_managed~ 也必须被拒。
+- Can 审批需覆盖 AGENTS.md 三问题（App 自身执行权限代理与授权转发；无 mod 监听时也涉及宿主身份与权限变化；mod 用现有公开 API 无法以宿主受信身份正确完成）以及 ~just api-update~（若新增 mod API 声明）；若属破坏性 API 变更还需 Can 明确批准 ~just api-bless~。
+
+** 结果分类与通知代理诚实呈现
+
+- 失败或拒绝：Core/桥返回非 ~needs_authority~ 错误或结果不可验证（包括 ~permission_denied~、~role_denied~、~ambiguous_target_grant~、桥抛错/超时/响应 envelope 无法验证）归类为 ~status: "failed"~，不返回伪造的已更新 labels，按 kind 显示错误/警告通知（~permission_denied~/~role_denied~ 标题为权限不允许；~ambiguous_target_grant~ 标题为授权歧义拒绝）。
+- 待授权暂停（不是失败也不是成功）：Core 契约（~torcho-authority-and-permissions~ 的 ask 规则）在需要授权时把 Node 置为 ~Waiting~ 并记录 ~needs_authority~ 与 ~waitOwner~，批准后才恢复执行。因此桥客户端遇到 Core 标识的 ~needs_authority~（错误/暂停 envelope 的 ~kind == "needs_authority"~ 或 Core 批准契约规定的等价结构化标识，字段名以 Core 获批契约为准）时归类为 ~status: "pending_authority"~，携带 Core 提供的 ~waitOwner~ 与上下文引用，显示“等待授权审批”的非终态提示；它不归入 ~failed~，也不显示 ~switched~，徽章保持 Core 原标签不做乐观更新。暂停期间 App 绝不重复发送 ~role_switch_managed~、不写标签、不给目标 Agent 发消息；批准或拒绝后由 Core 在原请求上恢复并写标签广播 ~labels~（或给出 Core 权威拒绝终态），App 只根据 Core ~labels~ 事件和权威恢复结果显示最终徽章与通知。
+- 完整成功：Core 返回切换成功且 ~notification_delivered: true~ 时归类为 ~status: "switched"~，携带 Core 返回的 ~role_name~ 与 ~labels~ 并显示成功提示；徽章仍以随后/同时到达的 Core ~labels~ 事件为准核对。
+- 部分成功（标签已切但通知未送达）：返回 ~notification_delivered: false~ 时归类为 ~status: "switched_delivery_failed"~，携带 ~deliveryError~（来自 Core ~notification_error~）并发出警告通知，正文明确说明权限角色已切换但目标 Agent 通知失败、不得呈现为完整成功；mod 不擅自重发消息。用户可见的后续恢复（例如重新通知）若需要，走 Core 授权命令的另一次显式操作，而非本模块后台自动重试。
+
+上述部分成功规则同样适用于 ~PendingAuthority~ 经批准恢复的原请求：Core 批准后在原请求上恢复执行、写入 ~torcho.permission_role~ 并广播 ~labels~，若随后通知目标 Agent 失败（~notification_delivered: false~，携带 ~notification_error~），宿主把恢复结果事件映射为 ~core_resumed_and_labels_observed_notification_failed~，FSM 走 ~PendingAuthority -> DeliveryWarning~；App 返回 ~status: "switched_delivery_failed"~ 与 ~deliveryError~，徽章只从 Core ~labels~ 更新并显示通知失败警告（绝不进 ~Applied~ 完整成功、不归为权限未切换的 ~failed~、也不滞留 ~PendingAuthority~）。此路径与直接切换返回 ~notification_delivered: false~ 的 ~switched_delivery_failed~ 契约完全一致，全程零重复桥请求、零写标签、零主动发消息。
+
+上述请求展示结果的状态转换见 ~fsms/permission-switch-outcome.mmd~（状态 ~Idle~、~InFlight~、~PendingAuthority~、~Applied~、~DeliveryWarning~、~Failed~，完整 Mermaid 图保存在本 Change 内）。该 FSM 只是 App 对单次请求展示结果的生命周期投影：权限 Node 的 ~Waiting~/恢复/终态真源在 Core，App 不保存第二份权限状态。侧栏关闭释放路径为 ~InFlight --> [*]~ 与 ~PendingAuthority --> [*]~ 的 ~sidebar_closed~（以及原有 ~Idle --> [*]~）：只释放 App 侧投影、订阅与本地提示视图，不取消 Core 原请求、不改变 Core Node ~Waiting~ 或 ~waitOwner~、不重发请求、不写标签也不发消息；用户之后重开侧栏时从 Core ~labels~ 与权威状态重新读取当前徽章，不重新发起切换。
+
+* 等待条件与未验场景
+
+** 外部等待条件（首个 ~WAITING~ 决策门全部满足前不解锁）
+
+1. Can 书面批准 App Rust/mod API 原生桥最小接口及 api 声明变更范围。
+2. Core 实现并通过独立验收：宿主专属 IPC 上的 ~authority.role_switch_managed~（含内核级对端身份校验、多授权歧义 ~ambiguous_target_grant~ 拒绝、~role_name~ 返回字段），在写入 ~torcho.permission_role~ 后发送 ~labels~ 事件，以及明确成功/部分送达/失败/~needs_authority~ 待授权暂停（含 ~waitOwner~）的响应字段与恢复后事件契约。
+3. 可在隔离 Core socket 与隔离 ~HOME~ 中运行具备上述接口的 Core 构建；不得拿当前已安装的 0.1.23 Core 冒充支持。
+
+** 未验场景
+
+全部未验：自定义 roles.json 合并目录、目录错误信封解析、按 terminal 与按 agent 两种 target 互斥校验、普通子进程直连 RPC 伪造 ~role_switch_managed~ 被拒、多 grant 歧义拒绝、~needs_authority~ 进入 ~pending_authority~ 不判失败/成功且零重发、批准后 ~labels~ 刷新与拒绝后权威终态、~PendingAuthority~ 批准后 ~notification_delivered: false~ 进入 ~DeliveryWarning~ 与 ~switched_delivery_failed~、~InFlight~ 与 ~PendingAuthority~ 的 ~sidebar_closed~ 只释放 UI 投影且不影响 Core ~Waiting~、~labels~ 事件驱动徽章刷新与乐观更新缺失、~notification_delivered: false~ 警告而非成功、真实侧栏菜单接线和最终安装版 GUI 验收。GUI 验收仅设计，需在隔离 App home 与隔离 Core 上执行。
+
+* Open Questions
+
+- 宿主桥在 App 侧的注册形态与命名（mod API 方法、受限 host command 还是受控响应通道）待 Can 批准 diff 时确定；模块通过注入 ~bridge~ 隔离命名变化。
+- 旧记录缺少 ~torcho.permission_role~ 时 Core 是否回填默认值、回填什么值以及回填时是否发 ~labels~ 事件，由 Core Change 决定；App 在 Core 给出标签前一律显示 ~未设置~。
+- ~notification_delivered: false~ 后是否需要 Core 提供“重发切换通知”的幂等接口，还是用户重新选择角色即可，由 Core 权限设计决定。

@@ -1,0 +1,54 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+* WAITING 确认冻结 Wiki 上游实现完成与宿主入口冲突裁决
+:PROPERTIES:
+:ID: 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a
+:KIND: decision
+:OPTIONS: approve, revise, defer
+:REASON: 冻结 task-graph-design-wiki 全部任务未实施且 task_graph.* 删除提案、wiki-core-boundary 草案与冻结契约冲突
+:END:
+外部裁决门：确认 torcho-spec 冻结 Change task-graph-design-wiki 的 Core（c7be87d4/1469ef27/e7fdd66f）、App active core 固定（8a61232c-cec6-42d2-8c69-2bc11ca47ab7）与 tspec（f7db223f/b820f36b/3cdbfd82/8b293cf3/36ed519d）任务均已实现、独立验收并合入主线；owner/Can 裁决 gpui-native-diagram-panel 删除 task_graph.* 与冻结任务 c67bc4de 的冲突，以及 wiki-core-boundary 草案冲突；决定新入口是否只到页面工具栏还是需要上游深链后继 delta。
+** Acceptance Criteria
+核对上游合入 SHA、冻结任务仍为 DONE（在 torcho-spec 仓核实）及 owner/Can 对 task_graph.open 兼容路径与 wiki-core-boundary 处置的书面结论；覆盖 Scenario: 未获批删除旧命令时阻断集成验收。
+* TODO 让 App 会话启动链统一消费冻结的启动期 active core 结果
+:PROPERTIES:
+:ID: fce621cc-4e40-46fd-bdac-49868e9f1557
+:DEPENDS_ON: 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a
+:END:
+核对并衔接冻结任务 8a61232c 在 src/core_bin.rs、src/main.rs、src/extensions/task_graph_host.rs 的产物，保证所有 App 托管 tspec graph 会话（含多视图或 React Flow 入口复用的会话）走同一成功/失败互斥参数分支，重开会话不重新发现 core。
+** Acceptance Criteria
+隔离子进程参数/环境捕获验证成功只有 --torcho-core 与 TORCHO_TASK_GRAPH_CORE_MODE=app、失败只有模式和五个原因码之一；覆盖 Scenario: 切换入口重开会话不重选 core 及冻结场景 app 成功启动只传路径且不传状态、app 失败启动只传原因码且不传路径。
+* TODO 实现多视图与 React Flow/菜单入口到冻结 Wiki 承载页的可达路由
+:PROPERTIES:
+:ID: 9a74fe41-e704-498c-8b05-5ade4deb267d
+:DEPENDS_ON: fce621cc-4e40-46fd-bdac-49868e9f1557
+:END:
+在 task_graph.open、torcho-viewer（若获准）和 209 React Flow/菜单动作中接入统一 Wiki 承载会话打开逻辑，遵循 wiki-host-session FSM，不复制 Wiki 渲染器、不注入私有 DOM 点击脚本；同步 defaults/AGENTS.md 与 src/SKILL.md（若新增命令）。
+** Acceptance Criteria
+覆盖 Scenario: 从任务图 overlay 进入冻结 Wiki、Scenario: 从多视图与 React Flow 入口打开同一 Wiki 承载会话，并保持旧任务图筛选/缩放/主题行为。
+* TODO 实现宿主层只读保护、会话失败面板与无残留回收
+:PROPERTIES:
+:ID: ad776ff2-f9a9-48a4-bf42-1d177f777e23
+:DEPENDS_ON: fce621cc-4e40-46fd-bdac-49868e9f1557
+:END:
+实现会话 10s 超时、子进程早退/退出、非支持平台等宿主错误面板与重试（沿用启动期固定 core 结果），确保 App 不缓存 Wiki 正文、不放宽 CSP、关闭最后视图回收子进程与端口。
+** Acceptance Criteria
+覆盖 Scenario: tspec 服务启动超时时显示宿主错误、Scenario: 会话进程退出后不保留旧正文、Scenario: 页面不可编辑且重启 App 无离线正文副本、Scenario: 冻结页面的不可用与版本不匹配保持原样。
+* TODO 在隔离 WKWebView 中执行三入口 GUI 与失败矩阵验收
+:PROPERTIES:
+:ID: aed4a267-4dd6-49f0-a10f-bde0e94a8a09
+:DEPENDS_ON: 9a74fe41-e704-498c-8b05-5ade4deb267d, ad776ff2-f9a9-48a4-bf42-1d177f777e23
+:END:
+用安装脚本安装的 tspec 与已安装 torcho-core，在隔离 App home 与临时 PATH/Git worktree 夹具中打开 WKWebView，逐项验证入口可达、目录/版本/完整摘要、刷新更新、五种原因码、版本不匹配、断网且无守护进程与返回任务图状态保留。
+** Acceptance Criteria
+引用并满足冻结任务 c67bc4de-ad3d-49ab-be91-32cefdf17aed 的全部 App 内嵌场景以及本规格全部场景；不干扰生产 App 或 core。
+* TODO 在最终目标安装版联动冻结任务验收并结清 App 侧交付
+:PROPERTIES:
+:ID: f268c2ab-9922-46a3-979e-6887e158ab15
+:DEPENDS_ON: aed4a267-4dd6-49f0-a10f-bde0e94a8a09
+:END:
+使用最终安装的 Torcho App 版本、安装脚本实际安装的 tspec 与 torcho-core（区分 macOS 应用包/独立二进制分支与批准的 Windows 范围）完成真实运行验收，并核对上游 cd8b0c87 与 c67bc4de 独立验收结论。
+** Acceptance Criteria
+最终安装版实跑记录版本、安装路径、contentSha256、coreVersion 与证据齐全；冻结上游未验收通过时不得结清 205。

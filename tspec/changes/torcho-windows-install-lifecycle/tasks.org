@@ -1,0 +1,54 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+* WAITING 裁决 Windows 发布通道、卸载入口失败策略与暂存归属兼容规则
+:PROPERTIES:
+:ID: 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:KIND: decision
+:OPTIONS: approve, revise, defer
+:REASON: HERDR_APP_RELEASE 发布通道、卸载注册失败策略与历史暂存归属规则待 owner/Can 裁决
+:END:
+外部裁决门（只解锁后续实现任务，不代表已授权执行 Windows 部署）：1) owner/Can 裁决正式包启用 HERDR_APP_RELEASE 应用内更新并配匹配的 app/latest.json，还是仅交付脚本升级并修正 README 与脚本注释；2) 裁决归档缺 uninstall.ps1 或 -RegisterVersion 失败时安装是否整体失败并回滚；3) 裁决暂存归属标记格式与历史无归属标记 .old/.new 目录的一次性兼容清理规则。
+** Acceptance Criteria
+有 owner/Can 书面裁决记录且三项策略无歧义；覆盖 Scenario: 通道未启用时文档如实描述脚本升级、Scenario: 启用通道后的暂存回执校验与单次重启替换 的前置契约裁决。
+* TODO 实现 install.ps1 原子提交回滚、归档与路径安全及注册验收
+:PROPERTIES:
+:ID: 801c92e3-6bab-45d8-8587-331abf169e75
+:DEPENDS_ON: 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:END:
+修改 distribution/install.ps1：暂存阶段验证归档顶层相对路径无绝对路径/.. 逃逸、SHA-256 匹配、torcho-app/torcho-app.exe 与 uninstall.ps1 存在；提交阶段进入 RollingBack 补偿恢复原 $dir、旧快捷方式与已改动的 DisplayVersion（校验有效后落回 Installed，不进 Partial），首次安装无旧根且清洁清理时落回 Absent，仅残余且保留恢复入口时进 Partial，并向调用方抛 torcho: 前缀非零错误。保留 DoNotExpandEnvironmentNames 的 PATH 类型保护、大小写/尾斜杠去重、同源纯 URL 才加 src=install|reinstall 查询参数，以及已有 Core 时不下载/覆盖 Core、Core 安装失败不回滚 App。按 WAITING 门裁决落实缺 uninstall.ps1 与 RegisterVersion 失败策略。
+** Acceptance Criteria
+覆盖 Scenario: 干净非管理员环境全新安装、Scenario: 非 x64 或损坏归档不产生半安装、Scenario: 重命名后 Move 失败自动回滚旧安装、Scenario: 首次安装提交失败清洁回退到未安装态、Scenario: 旧版运行中重装或升级，并在隔离 PowerShell 5.1 与 7 测试夹具通过；本阶段任务保持 TODO 直到实跑。
+* TODO 收窄暂存与 .old/.new 清理归属规则并补诱饵目录回归
+:PROPERTIES:
+:ID: 9f437837-55dd-4a61-87bd-f5b60f17f6e5
+:DEPENDS_ON: 801c92e3-6bab-45d8-8587-331abf169e75, 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:END:
+修改 distribution/install.ps1 与 distribution/uninstall.ps1 的附属物识别：移除无归属限制的 $name.old*、$name.new* 通配，只处理精确 $name.old/$name.new 或带可验证安装根与产品归属标记的暂存目录；路径比较使用规范化完整路径并拒绝空路径/盘根，无法确认归属时只警告保留。与 src/update.rs 创建的 .new/.old 命名及标记策略对齐。
+** Acceptance Criteria
+Scenario: 同名前缀诱饵目录与外部同名进程不受损 中 torcho-app.old-backup 与 torcho-app.newton 字节完整保留，而合法 .old 与归属暂存目录被清理；覆盖历史无标记目录裁决策略。
+* TODO 加固卸载进程边界、失败可重试顺序与 Core/配置保护
+:PROPERTIES:
+:ID: 8ae5a46d-ee4e-46be-96a7-ad4056dc75b2
+:DEPENDS_ON: 9f437837-55dd-4a61-87bd-f5b60f17f6e5, 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:END:
+修改 distribution/uninstall.ps1：只匹配可执行文件父目录位于安装根或已确认归属暂存目录内的 torcho-app 进程；先 CloseMainWindow 等最多 3s、再必要时 Kill 并等 5s，仍不退出则抛错中止；关闭后重枚举附属物覆盖退出时落盘的更新。调整文件清理、脚本自删除（或 TEMP 卸载副本接管）与 HKCU 注册表删除顺序，使最后删 $dir 因外部 CWD/文件句柄锁定失败时仍保留可用 Installed Apps 或等价恢复入口与明确残余路径提示。全程不停止 Core/Core 托管终端、不删 Core 目录、$HOME\.config\torcho-app 或 TORCHO_APP_CONFIG_DIR 目录。
+** Acceptance Criteria
+覆盖 Scenario: 同名前缀诱饵目录与外部同名进程不受损、Scenario: 清理中途文件锁定失败保留重试入口、Scenario: 完全卸载清理系统痕迹但保留终端与配置 的全部 THEN/AND 断言；隔离测试中外部开发版 torcho-app.exe 进程未被 CloseMainWindow 或 Kill。
+* TODO 按 owner 裁决统一 HERDR_APP_RELEASE 更新通道、文档与替换保护
+:PROPERTIES:
+:ID: 0c54b3c0-47ff-4010-97a2-b5cc94638957
+:DEPENDS_ON: 801c92e3-6bab-45d8-8587-331abf169e75, 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:END:
+依据 proposal Open Questions 的 owner/Can 裁决执行二选一：路线 A 在 scripts/package 或发布流水线设置与发布源一致的 HERDR_APP_RELEASE 并发布匹配的 app/latest.json（url/sha256），保留 checks_app 通道验证；路线 B 保持正式包应用内更新关闭并同步修改 README.md Updates 章节与 install.ps1/scripts/package 注释，明确脚本升级语义。核对 src/update.rs 的 .new.json receipt 与暂存 --version 一致性、swap 失败 .old->root 回滚、子终端 cd 锁安装目录时错误可恢复且不死循环、leave_install_folder、HERDR_APP_UPDATE_EXPECTED 启动即移除不传给子终端、register_windows_install 更新 DisplayVersion。
+** Acceptance Criteria
+Scenario: 通道未启用时文档如实描述脚本升级 与 Scenario: 启用通道后的暂存回执校验与单次重启替换 中对应已选路线场景全部通过（路线 B 验证后台不自动下载交换且无 .new 半包）；README 与脚本注释无“每小时自动更新”虚假承诺。
+* TODO 在隔离 Windows x64 VM 对正式安装版执行全流程验收（仅设计）
+:PROPERTIES:
+:ID: 4273881a-ed00-4551-9aac-aeaa0dcfb185
+:DEPENDS_ON: 8ae5a46d-ee4e-46be-96a7-ad4056dc75b2, 0c54b3c0-47ff-4010-97a2-b5cc94638957, 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:END:
+在一次性干净 Windows 10(1803+)/11 x64 VM 的普通非管理员账户中，使用正式打包并记录 SHA-256 的安装包及指向本地隔离镜像的 HERDR_RELEASES_URL/TORCHO_RELEASES_URL，在 Windows PowerShell 5.1 与 PowerShell 7、irm|iex 与 -File 两种方式下跑完整矩阵：无 Core 首装（隔离 Core 镜像）/已有 Core 重装不覆盖 Core、运行中 v1 升级 v2、Move 注入失败回滚、ARM64 模拟拒绝、签名/带 query URL 原样使用、诱饵目录保护、外部同名进程保护、文件锁/CWD 锁失败保留重试入口、完全卸载后无 PATH/快捷方式/注册表/目录残留且重装重连原 Core 终端、按已裁决路线跑应用内更新或确认关闭。本任务本轮不执行。
+** Acceptance Criteria
+Scenario: 隔离 Windows 实机全流程矩阵验收 以及 FSM ~fsms/windows-install.mmd~ 全部状态与迁移路径均有 VM 实跑记录（Windows 版本、PowerShell 版本、包 SHA-256、路径与注册表前后快照、终端 PID 存活、截图）才可将 219 判为可结清；193 原型、198 GPUI 设计或未签名开发构建通过不得替代。

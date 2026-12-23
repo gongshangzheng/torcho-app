@@ -1,0 +1,113 @@
+#+TITLE: Torcho 工作区任务图设计
+
+* Context
+
+- 规划基准：本仓 ~origin/master~ 提交 ~e80f974b98ce3b52df127b22cb9348af0205702a~；本文件与规格、FSM 复用并扩展候选提交 ~82ba5309181698e181b4a26f8138231f22af1234~ 的同名 Change，候选未合入主线。
+- 候选 ~82ba5309~ 中的契约类型摘自 torcho-spec 提交 ~173f2f4e27f3cd681efddf8d1a4c6d7a0e8f311e~（Change ~browser-task-graph-compute~ 的 ~spec-viz-webview-bundle~ 分支），该提交也未合入 torcho-spec 主线。
+- 当前主线已有 193 MVP-A（~00effe48ea7ed587d187aa55820a57cd88248e80~）的 overlay 链路：~src/extensions/task_graph_host.rs~ 拉起外部 ~tspec graph --no-open~（~START_TIMEOUT~ 为 10 秒，Drop 杀子进程，按 ~TORCHO_TASK_GRAPH_TSPEC~、PATH、登录 shell、~/.local/bin/tspec~ 顺序查找 tspec）；~src/window.rs:633~ 与 ~src/window.rs:4243~ 维护单例 ~task_graph~ 与 ~task_graph.open/close/status~；~src/window.rs:5756~ 附近渲染 overlay；~src/extensions/webview.rs:80~ 对非 macOS 平台返回不支持。
+- Core ~gpui-native-diagram-panel~（已合入 Core ~origin/master~ 但任务全为 ~TODO~）计划把 Core Web 宿主改为 ~web/torcho-viewer~、删除 App ~task_graph.*~ 且无别名。该提案与本 Change 保留或迁移旧入口的兼容性要求冲突，列为待 Can 裁决事项。
+- 198 是 GPUI 原生示意图面板设计（Core ~gpui-native-diagram-panel~），不是已交付安装版；193 是已合入的原型实现，也不等于最终安装版验收通过。
+- 术语对齐：本文的 ~workspace layout~ 或“工作区布局”只指 App 窗口 Space/tab 布局；Core 实体层按统一 Worktree 决策没有独立 Workspace 实体，主检出也是受保护 Worktree。~WorktreeGraphRegistry~ 只是 App 本地服务注册表命名，不代表 Core 存在 Workspace 实体。
+
+* Architecture & Module Breakdown
+
+** 三入口隔离与导航关系
+
+1. 顶层 ~tspec graph [change]~：由用户在终端或外部工具启动，拥有自己的回环 HTTP 服务（默认 4317）和 HTML 页面；App 不接管其生命周期，也不把它当作内嵌 React Flow 资源。
+2. 旧 App ~task_graph.*~：当前主线的 overlay 命令与单例会话。未经 Can 书面批准兼容性处理前保持现有行为；若批准迁移到工作区 block，迁移层只做参数映射（~change~ 与解析后的本地根目录）和状态回执，不复制第二套图状态。若未来按 ~gpui-native-diagram-panel~ 删除，需同步处理已冻结 ~task-graph-design-wiki~ 中引用 ~task_graph.open~ 的验收任务 ~c67bc4de-ad3d-49ab-be91-32cefdf17aed~。
+3. 新工作区 React Flow block：默认入口为 ~pane.split~ 或 ~tab.new~ 传入 ~mod: "task-graph"~ 与 ~props: { root, change }~，产生 ~Content::Mod { name: "task-graph", props }~，复用机器级 ~fresh_id_on("p", machine)~ 分配 block ID。~src/model.rs~ 继续拥有分栏树；~src/window.rs~ 仅在 Can 批准后识别该内置 mod 并挂载原生视图。任务图前端只读，不提供编辑 ~tasks.org~ 的交互。
+
+** 每 worktree 独立会话与最后一个视图回收
+
+在 canonical worktree 根目录（不是单个 change 目录）维度维护 ~WorktreeGraphRegistry~。每个注册项包含：规范化根路径、授权上下文标识、视图引用集合（元素为 ~{blockId, sessionIncarnation}~）、watcher 集合、可选的计算/服务实例句柄与当前 generation。
+
+- 按需打开：第一个授权视图请求某 worktree 时创建该 worktree 的读取/计算会话；若最终裁决采用候选 B 或回环服务形态，则同时按需启动该 worktree 专属的 ~tspec graph~（或契约选定服务）实例，绑定独立空闲回环端口、显式 ~--cwd <worktree>~，并禁止跨 worktree 共享未过滤缓存。候选 A 下不启动任何 HTTP 服务或子进程，“实例”是本地受限 reader/watcher 会话。
+- 多视图共享边界：同一 worktree 内多个 block 可共享底层文件 watcher 与规范化缓存版本号，但各自持有独立 WebView、选中 change、缩放/折叠视图状态、generation 与页面握手。不同 worktree 永不共享 reader、watcher、端口或页面会话。
+- 非最后关闭计数路径：worktree 服务 FSM 明确建模两次打开 -> 关闭其一 -> 最后关闭序列。当 ~view_count > 1~ 收到宿主 ~close_view~ 事件时走 ~close_view_or_open_view~ 自迁移的 close 分支（~[live_entry_and_resulting_count_positive]~）将计数减一、只销毁该视图自身的页面/incarnation 与待处理回调，绝不进入 ~Releasing~；宿主 ~open_view~ 在已存活实例上走同一自迁移的 open 分支加一（因 strict FSM 检查器拒绝同一 (source,target) 并行边，故两个宿主事件映射到带明确分支说明的单一自迁移标签）。只有关闭使计数从 1 变为 0 才发出 ~last_view_closed~ 进入 ~Releasing~。
+- 回收条件：关闭 pane、tab 或 Space 时从布局树差集找出被移除的 block ID，先从视图引用集合移除并失效其 incarnation/generation；只有集合为空（最后一个视图关闭，包括隐藏 tab/Space 被关闭的情形）才进入 ~Releasing~，销毁 WebView、注销 script message handler、取消未完成读取、丢弃 watcher、清空该 worktree 内存缓存，并在采用子进程服务的分支中终止自有子进程、等待退出并确认端口释放。迟到的 ready、response 或子进程 stdout 行在 ~Releasing~/关闭后一律丢弃。
+- 失败清理：打开超时、子进程提前退出或页面协议握手失败进入 ~Failed~，向当前 block 显示可操作错误；若之后最后一个视图关闭，仍必须执行 ~Releasing~ 清理残留资源。状态转换见 ~fsms/graph-block.mmd~ 与 ~fsms/worktree-graph-service.mmd~，未列出的状态×事件组合无效果拒绝。
+- 页面导航/重载重新握手：在 ~graph-block.mmd~ 中，~Ready~ 与 ~Refreshing~ 收到 ~page_navigated_or_reloaded~ 均显式迁回 ~Opening~，执行 ~bump_generation_cancel_old_requests_and_rehandshake~：递增 generation、取消或作废旧 generation 未完成请求、清除旧主 frame 的 ready 标记，只有新主 frame 发出匹配版本的新 ~ready~ 后才允许下发 ~compute~ 请求；旧 generation 迟到的 ~response~ 或 ~load_ok~ 一律丢弃。
+
+** 受限根目录读取与授权过滤
+
+- 用户显式选择本地 planning root 与 change；聚焦本地工作区文件夹只能提供初始候选，存在多个候选时必须要求用户选择，不得静默挑第一个。UI 同时显示解析后的 root 与 change。远程路径没有受支持的本地映射时显式报错。
+- Rust 一次性 canonicalize 选定根并要求其为现存目录；所有读取相对路径拒绝绝对路径、~..~ 穿越与符号链接组件，使用目录相对 no-follow 打开，并在打开前后核对文件身份与根目录内包含关系。文件替换、权限变化或逃逸竞争返回显式错误或重试，绝不读取根外文件。
+- 授权过滤发生在数据进入页面前：只有当前 App 会话获准访问的 worktree、change 与任务字段才能进入 ~orgText~ 请求和快照；未授权 change 不返回部分节点或边，而是返回授权失败状态并在页面显示缺失权限。跨 worktree 跳转必须重新走目标 worktree 的授权检查，不能因源页面已打开而继承权限（与 torcho-spec ~specviz-research-graphs~ 的授权跨图引用原则一致）。
+- 文件监听使用 ~notify~ 监听相关父目录，原子替换、rename、创建、删除均触发重新解析与完整重读。读取前后核对文件身份与元数据；不一致则取消本次 generation。读取失败显示可见错误，若保留上一次成功图必须明确标注 ~stale~，不得显示为最新成功结果。
+
+** 候选 A 桥协议与共享纯计算（仅在裁决选 A 后生效）
+
+本地 ~file://~ 页面只加载随签名包分发的资产目录，WKWebView 读权限限制在该目录，不监听端口。桥消息协议版本为 1：
+
+- 页面到宿主：~{version:1,type:"ready"}~。
+- 宿主到页面：~{version:1,type:"compute",blockId,incarnation,generation,request}~。
+- 页面到宿主：~{version:1,type:"response",blockId,incarnation,generation,response}~。
+
+~blockId~ 与 incarnation 由原生侧绑定到具体 WebView，拒绝页面伪造其他 block ID。每次导航递增 generation 并要求重新完成主 frame ~ready~ 握手；原生侧用 JSON 序列化调用 WKWebView JavaScript API，绝不拼接未转义可执行代码。只接受当前 incarnation 与当前 generation 的响应。
+
+候选 A 的请求形状如下（候选契约，冻结前不作为实现依据）：
+
+#+BEGIN_SRC typescript
+import type { GraphSnapshot } from 'spec-viz';
+
+type ComputeRequestV1 = {
+  apiVersion: 1;
+  changeId: string;
+  orgText: string;
+  platform: 'darwin' | 'linux' | 'win32';
+};
+
+type ComputeResponseV1 =
+  | { status: 'ready'; apiVersion: 1; snapshot: GraphSnapshot; layout: unknown; diagnostics: readonly unknown[] }
+  | { status: 'empty'; apiVersion: 1; reason: 'no_tasks'; diagnostics: readonly unknown[] }
+  | { status: 'error'; apiVersion: 1; error: { code: string; message: string }; diagnostics: readonly unknown[] };
+
+declare function computeSnapshot(request: ComputeRequestV1): Promise<ComputeResponseV1>;
+#+END_SRC
+
+~ComputeResponseV1~ 的精确 ~layout~ 与 ~diagnostics~ 类型以最终上游冻结定义为准；本文件不放宽 ~82ba5309~ 中的严格类型要求。候选 A 的关键语义：
+
+- ~revision~ 为原始 UTF-8 ~orgText~ 字节的 SHA-256 小写十六进制（保留 BOM 与换行）；criteria digest 先按 ~normalizeOrgTaskCriteria~ 归一化（CRLF/CR 转 LF、去行尾空格与 tab、trim）再哈希。
+- 边方向：Org ~depends_on~ 中 ~fromTaskId~ 是依赖方、~toTaskId~ 是被依赖的前置方；转为 SpecViz 边时 ~from = toTaskId~（前置提供方）、~to = fromTaskId~（依赖方）、~kind: "dependency"~、~status: "resolved"~。缺失端点不产生边，前置 ID 放入 ~data.unresolvedDependencies~ 并产生 ~unresolved_dependency~ 诊断。归属只用 ~parentId~，不发 ~parent~ 或 ~revisits~ 边。
+- tspec 权威 waves 与 SpecViz 展示 waves 分别对照各自基线验收；浏览器计算路径不得引用 ~process~、~Buffer~、~node:crypto~、~fs~、~os~、~path~ 或 Node-only 的 ~org-task-graph-changes~。平台路径策略显式传入：~darwin~ 与 ~win32~ 大小写不敏感、~linux~ 大小写敏感，Windows 拒绝以空格或点结尾的路径段。
+- ~decisions.yaml~ 不属于 v1 计算输入；~empty~（~no_tasks~）与 ~error~ 独立呈现，不能伪装成成功 ready 图。
+
+** 候选 B 快照适配分支（仅在裁决选 B 后生效）
+
+若 owner 与 tspec 作者选定候选 B，则 tspec 侧计算并导出带版本/内容哈希的快照（节点、边、状态、波次、诊断），浏览器只做 React Flow 适配与只读展示，UI 选中/缩放/筛选不写回任务事实。App 侧若仍走 ~tspec graph~ 子进程，则需把按 worktree 启动的服务参数固定为 ~--no-open --cwd <worktree>~，并为外部 ~tspec~ 可执行文件与 Node 运行时依赖给出显式预检和可见错误；App 包内仍不包含 Node 二进制。该分支与 ~82ba5309~ 的“无端口、页面内纯计算”不能混写为同一实现，规格中的分支专属要求以裁决结果启用。
+
+** 资产、签名与运行时依赖
+
+- 采用候选 A 时，Torcho 独立构建页面并固定 SpecViz 与共享计算包版本。~scripts/package~ 在调用 ~scripts/mac-sign~ 之前把资产目录和 manifest 放入 ~Contents/Resources/task-graph~（或 Windows 对应资源目录）；manifest 记录格式版本、入口、SpecViz 与 compute 源码修订、API 与快照 schema 版本、lockfile 摘要、构建工具版本、许可证以及每个相对资产的 SHA-256 与字节长度。
+- 打包校验拒绝缺失、多余、重复、绝对路径、逃逸、哈希/长度不符或引用外部 URL 的资产；签名后执行 ~codesign --verify --deep --strict~ 与离线哈希复核。Node 与 Bun 只允许作为构建期工具，不得进入运行时包，也不得被候选 A 页面拉起。
+- 任何面向 agent/用户的命令或 mod 行为变化必须同步 ~defaults/AGENTS.md~、~src/SKILL.md~，涉及 mod API 声明时更新 ~api/~ 并运行 ~just api-update~。
+
+* Technical Trade-offs
+
+候选 A 无回环端口和子进程，攻击面与外部运行时依赖最小，但需要页面内纯计算产物与原生 mod block 宿主支持；候选 B 与 tspec 权威计算及 ~tspec graph~ 页面更一致，却引入跨仓快照 schema、增量失效协议以及运行外部 tspec/Node 的问题。两者均需先冻结上游契约并经 Can 审批 app-core 边界。按 worktree 引用计数回收保证多 block 复用同一份底层监听而不泄漏后台进程或 watcher。
+
+* Risks & Boundaries
+
+- 共享契约未冻结：torcho-spec 提交 ~173f2f4e~ 与 ~design-233-spec~ 当前草案方向不一致；用 ~WAITING~ 决策节点阻断实现与 App 集成。
+- 宿主兼容性：Core ~gpui-native-diagram-panel~ 计划无别名删除 ~task_graph.*~，与旧命令保留及 Wiki 冻结验收冲突；本 Change 不自行选择删除或保留。
+- 安全边界：原生桥只接受绑定 WebView 的当前 incarnation/generation 消息；任何来源校验失败只拒绝当前消息，不扩大根目录权限。
+- 原型/设计不等于交付：~82ba5309~ 文档、~00effe4~ MVP-A、~173f2f4e~ 和 GPUI 面板设计均不构成安装版验收。
+
+* 未验场景与验收环境
+
+以下场景全部未执行，本阶段只写验收设计；GUI 验收在隔离 App home（~TORCHO_APP_CONFIG_DIR~ 指向临时目录）与隔离 core session 中进行，禁止触碰用户日常 App：
+
+1. 三入口区分与旧命令兼容（见规格场景 ~三入口互不混称~、~旧命令兼容性受控~）。
+2. 同一 worktree 多 block 共享底层会话、跨 worktree 完全隔离、最后一个视图（含隐藏 tab）关闭后回收全部资源（~同 worktree 多视图共享~、~最后一个视图关闭回收~、~跨 worktree 不串话~）。
+3. 未授权 change/worktree 过滤与不泄露部分节点（~未授权来源不渲染~）。
+4. 真实文件修改与原子替换后的图更新（~真实任务文件更新验收~），非测试替身数据。
+5. 无 Node/Bun 环境下候选 A 离线加载、资产哈希/签名验证、macOS WKWebView 真实 GUI 验收。
+6. Windows WebView2（若批准）或显式不支持提示验收；仅在最终安装到隔离目录的正式签名构建上实跑后才允许关闭事项 209。
+
+* Open Questions
+
+- Q1 上游契约：候选 A ~173f2f4e~ 纯函数契约 vs 候选 B tspec 侧共享快照；裁决者：owner + torcho-spec 维护者；未决前所有实现任务被首个 ~WAITING~ 决策节点阻断。
+- Q2 worktree 服务形态：无端口本地会话（候选 A）还是每 worktree 独立回环服务实例（候选 B）；若选 B，外部 tspec/Node 依赖如何与用户机器环境解耦？
+- Q3 宿主与兼容：Can 对 ~task-graph~ 原生 block 挂载的三问题结论、~task_graph.*~ 去留/别名策略、~gpui-native-diagram-panel~ 的无别名删除提案及 Wiki 任务 ~c67bc4de-...~ 的协调。
+- Q4 Windows 范围：WebView2 同构实现 vs 显式不支持且保留现有安装/升级行为；未决前禁止声明 Windows 支持。
+- Q5 授权粒度：本地单用户 App 中跨 worktree“授权”来自现有 workspace/machine 可见范围还是未来 Core 权限令牌投影？裁决前按最小可见范围与拒绝未授权 root 测试设计。

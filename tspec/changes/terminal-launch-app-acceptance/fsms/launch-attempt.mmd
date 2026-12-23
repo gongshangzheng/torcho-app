@@ -1,0 +1,39 @@
+%% tspec-fsm: mode=full target=launch-attempt
+stateDiagram-v2
+    state "Prepared" as Prepared
+    state "Spawning" as Spawning
+    state "Reconciling" as Reconciling
+    state "ObservedPlaced" as ObservedPlaced
+    state "ObservedUnplaced" as ObservedUnplaced
+    state "RequestUnknown" as RequestUnknown
+    state "Failed" as Failed
+    note right of Prepared
+        This state machine tracks App observation and placement only, never rewrites Core launch-request result.
+        coreRequestResult records Core's immutable launch-request outcome (launched, timeout, failed, or unknown) separately from appObservation.
+        One App launch attempt has one unique attempt_id and target snapshot.
+        Core owns terminal processes; App never kills a started process for placement failure.
+        Any state and event pair not listed is rejected without effects.
+    end note
+    note right of RequestUnknown
+        Core request already terminated as timeout or unknown and observation window found no confirmed terminal.
+        Core request result remains timeout or unknown (not Failed and not launched); later label queries never re-run terminal.run.
+    end note
+    note right of ObservedPlaced
+        App placed a subsequently observed terminal. If Core request result was timeout, UI shows Core timeout plus observed placement, never rewriting Core result to launched.
+    end note
+    [*] --> Prepared : prepare_request [valid_document] / snapshot_target_and_folder_intent
+    Prepared --> Spawning : start_attempt [target_still_valid] / send_terminal_run_with_attempt_label
+    Prepared --> Failed : target_invalid_before_send [no_process_possible] / report_target_error
+    Spawning --> ObservedPlaced : run_reply_and_commit_ok [core_result_launched_and_target_valid] / record_core_launched_and_place_once
+    Spawning --> Reconciling : core_timeout_or_unknown [core_terminal_result_preserved] / store_immutable_core_result_and_query_label
+    Spawning --> Failed : confirmed_pre_spawn_failure [core_proves_no_process] / record_core_failed_and_show_error
+    Spawning --> ObservedUnplaced : started_but_target_unavailable [process_started] / keep_process_and_surface_address
+    Reconciling --> ObservedPlaced : observation_started_and_placed [observed_terminal_and_target_valid] / place_once_without_rewriting_core_result
+    Reconciling --> ObservedUnplaced : observation_unplaceable [process_observed_started] / keep_process_and_surface_addresses
+    Reconciling --> Failed : core_authoritatively_confirms_no_process [explicit_core_terminal_no_process] / show_core_no_process_result
+    Reconciling --> RequestUnknown : reconcile_window_elapsed [core_timeout_or_unknown_unresolved] / show_core_timeout_and_unconfirmed_observation
+    RequestUnknown --> Reconciling : later_event_or_manual_query [tracking_alive] / query_label_only
+    ObservedPlaced --> [*] : dispose_tracking [terminal_owned_by_core] / release_launch_tracking
+    ObservedUnplaced --> [*] : acknowledge_or_adopt [user_informed] / release_launch_tracking
+    Failed --> [*] : dismiss [failure_reported] / finish
+    RequestUnknown --> [*] : stop_tracking [user_acknowledged_unknown] / stop_tracking_without_kill_or_rerun

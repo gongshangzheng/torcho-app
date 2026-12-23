@@ -1,0 +1,63 @@
+#+TITLE: Wiki 前端入口可达性与宿主衔接设计
+
+* Context
+
+- 本仓基准：~origin/master~ ~e80f974b98ce3b52df127b22cb9348af0205702a~。当前已有 193 MVP-A 的 ~task_graph.open/close/status~（~src/window.rs:4243~ 起）与 ~TaskGraphSession~（~src/extensions/task_graph_host.rs~，10 秒启动超时），页面来自外部 ~tspec graph --no-open~ 进程，WebView 为 macOS WKWebView（~src/extensions/webview.rs~ 非 macOS 报错）。
+- 上游冻结来源：torcho-spec 仓 Change ~task-graph-design-wiki~，已在 torcho-spec ~origin/main~ ~094182b1~ 的 ~tspec/changes/task-graph-design-wiki/~ 合入并标明“设计已冻结”；当前所有任务 ~TODO~。
+- 上游任务依赖（仅在正文引用，跨仓 UUID 不写入本仓 ~:DEPENDS_ON:~，避免悬空任务图边）：
+  - Core：父任务 ~c7be87d4-98a3-4a8f-b5cb-6066dcde51b0~，子任务 ~1469ef27-ee7b-45af-b138-2e091a6fc116~（嵌入与离线 ~hc design-principles --json~）、~e7fdd66f-78f6-47e1-907c-e1b0d5639b22~（发布归档与安装产物核验）。
+  - App active core 固定（冻结原任务）：~8a61232c-cec6-42d2-8c69-2bc11ca47ab7~（修改 ~src/core_bin.rs~、~src/main.rs~、~src/extensions/task_graph_host.rs~）。
+  - tspec：父任务 ~f7db223f-40ea-4bf4-9b36-5d8b09f234b3~，子任务 ~b820f36b-8bf6-4589-b9b7-44e4546a05e6~（读取/校验模块）、~3cdbfd82-fc2a-4a5b-ba73-b3d7a974fe24~（~GET /api/wiki~）、~8b293cf3-ed6f-423c-92f6-1d3a4b8dd46e~（页面模板工具栏入口与视图）、~36ed519d-dd98-4006-a01e-9174c12098a8~（测试）。
+  - 安装版验收：~cd8b0c87-e70d-4ebd-93a6-7adf905da352~（安装版 tspec+Core、真实浏览器）与 ~c67bc4de-ad3d-49ab-be91-32cefdf17aed~（App 内嵌 WKWebView，依赖前三项中的 App 与 tspec 任务）。
+
+* Architecture & Module Breakdown
+
+** 权威边界与单一事实源
+
+本 Change 把冻结契约视为唯一权威，把 App 侧工作限制为两件事：
+
+1. 消费冻结任务 ~8a61232c-...~ 产生的“启动期固定一次 active core”结果（本 Change 不重定义候选顺序、路径检查或原因码语义，只验证所有 Wiki 承载会话都使用同一份启动期固定结果，不在打开 Wiki 时重算或二次探测）。
+2. 把 App 各前端入口路由到承载冻结 Wiki 的 ~tspec graph~ 页面会话，保证只读、无副本缓存、失败可见和旧任务图行为保留。
+
+任何关于 Wiki 正文来源、~contentSha256~、版本一致性、目录生成、CSP、~GET /api/wiki~ 安全头或 active core 五个原因码映射的行为断言，验收时直接引用冻结规格的场景名，不在本 Change 另写可能漂移的变体定义。若发现冻结契约无法满足新入口需求，必须向 torcho-spec 提后继 delta，不能在 App 私有实现里绕过。
+
+** 三个 App 前端入口的路由
+
+1. 既有 ~task_graph.open~（~src/window.rs:4243~）：冻结验收指定的路径。在冻结任务 ~8a61232c-...~ 完成后，~TaskGraphSession~ 启动外部 ~tspec graph~ 时已按互斥规则携带 active core 参数/环境；本 Change 只确保从入口打开后页面加载成功且工具栏“设计原则”可见、可点击、可返回任务图，不要求修改冻结页面工具栏。
+2. ~torcho-viewer~ 多视图入口（若 Core ~gpui-native-diagram-panel~ 获准实施）：在 ~torcho-viewer~ 导航中提供“设计原则 / Wiki”动作时，宿主 SHALL 打开一个由 App 托管的 ~tspec graph~ 会话（或复用已满足同一 worktree/cwd 与同一 active core 固定值的 App ~TaskGraphSession~），加载其回环 URL 到 WKWebView；SHALL NOT 从 ~torcho-viewer~ 静态前端调用 ~/api/wiki~（~tspec graph~ 的端点不在 ~torcho-viewer~ 服务上），也 SHALL NOT 在 ~web/torcho-viewer~ 中另写 Wiki 页面。若未来要把 Wiki 直接做进 ~torcho-viewer~ 原生页面，必须先经冻结 Change 的后继 delta 正式修订。
+3. 209 工作区 ~task-graph~ block 或 App 菜单入口：提供“查看设计原则”动作，打开上述 App 托管的 ~tspec graph~ 会话视图（在隔离 overlay 或经 Can 批准的专用 tab/页面中），并显示提示“在页面工具栏选择‘设计原则’”。这样无需修改冻结页面 URL 参数契约，也不依赖私有 DOM 选择器。若用户要求一键直达 Wiki 视图，则作为 Open Question 交由上游补充公开深链契约后再实现。
+
+多入口共享底层会话时，会话复用键必须包含 ~{canonicalCwd, activeCoreResultFingerprint, appInstanceId}~，避免把 worktree A 启动的页面与 active core 固定值错误复用给 worktree B。若关闭最后一个承载该 ~tspec graph~ 会话的 App 视图，沿用 ~src/extensions/task_graph_host.rs~ 的子进程回收语义释放子进程与监听端口；重新打开时仍使用同一 App 启动期固定的 active core 结果（App 未重启），新会话若复用同一 App 进程只重新拉起只读服务而不重新选择 core 二进制。
+
+** 只读与无缓存保证
+
+- Wiki 视图只读：App 宿主不提供编辑、保存、导出覆盖源文件或批注写入功能，不向页面注入任何写文件桥。
+- App 不缓存 Wiki 正文：WKWebView 配置与宿主导航处理不预取 ~/api/wiki~ 到本地存储、不把上次正文写入磁盘或内存全局缓存供下一 App 会话使用。页面内 ~/api/wiki~ 的 ~no-store~ 与刷新清旧正文行为完全由冻结 tspec 实现负责。
+- 文档中的 HTML、脚本、链接与外部资源按冻结模板安全转义；App 侧不得为显示 Wiki 放宽 CSP、关闭 WKWebView 导航限制或允许外网资源加载。点击外部链接若由宿主接管，默认不自动打开，除非用户显式确认且该行为符合系统浏览器策略。
+
+** 失败分层与提示呈现
+
+必须区分两层失败，不能互相伪造：
+
+- Wiki 读取层失败（由冻结 tspec 页面与 ~GET /api/wiki~ 处理）：~unavailable~（含 app 模式五个固定原因码对应的稳定文案）和 ~version-mismatch~（列出已安装 Core 版本、收到的契约或 coreVersion、支持的契约版本；不显示正文/目录）。刷新失败时清除旧正文与旧目录，任务图视图仍可用。App 验收断言直接核对冻结场景 ~app 未安装或无法固定本机 core~、~刷新读取失败时清除旧正文~、~收到不支持的契约版本~ 等。
+- App 宿主会话层失败（由本 Change 定义呈现）：外部 tspec 缺失、~tspec graph~ 10 秒未报告 serving URL、子进程提前退出、WKWebView 平台不支持或端口绑定失败。此时 Wiki 页面根本未加载，App 在宿主 WebView 容器内显示原生宿主错误面板，说明失败阶段、tspec/Core 可修复动作（例如安装或配置 tspec、检查平台支持）与“重试会话”按钮；重试会话只重启 ~tspec graph~ 子进程，仍复用启动期固定的 active core 结果，绝不重新发现 core。若已有旧会话页面打开且刷新会话失败，关闭旧 WebView 并展示宿主错误，不保留看似可用的旧正文。
+- 防并发双实例重试约束：活动页（~PageReady~）只提供同一 server 上的 ~navigate_or_refresh~ 与关闭入口，FSM 不提供 ~PageReady -> Starting~ 直达重试边；~Starting~ 中的取消/重试请求经 ~close_or_retry~ 进入 ~Closing~ 并等到 ~child_reaped~ 回 ~Idle~ 后才能重新打开。~PageReady~ 子进程死亡时先确认退出并回收句柄再进入 ~HostError~，“重试会话”只在 ~HostError~（或回收完成的 ~Idle~）触发新的 ~spawn_tspec_graph~，保证任一时刻至多一个自有 ~tspec graph~ 子进程。
+
+状态转换见 ~fsms/wiki-host-session.mmd~。未列出的状态×事件对无效果拒绝，迟到子进程 ready 或旧 generation 事件不影响新会话。
+
+** 与已冻结设计和待实施边界的核对清单
+
+- 不改冻结文件；不声称任何冻结任务已完成；不用本 Change 任务替代或勾销上游 ~8a61232c-...~、~cd8b0c87-...~、~c67bc4de-...~。
+- 若上游未来批准以 ~torcho_viewer.open~ 替代 ~task_graph.open~，必须先取得 owner 对冻结 Change 后继 delta 的批准并同步更新 ~c67bc4de-...~ 的命令前提，再让 App 删除旧命令；否则本 Change 验收仍以冻结任务要求的命令路径为准。
+- 205 的最终产品关闭只能在安装脚本实际安装的 tspec 与已安装 torcho-core（含对应内嵌文档）以及目标安装版 App 共同实跑通过后执行，且与 ~task-graph-design-wiki~ 的归档验收联动。
+
+* 未验场景与等待条件
+
+全部场景未实跑。外部等待条件（写入首个 ~WAITING~ 决策门）：上游 ~task-graph-design-wiki~ 的 Core、App 固定、tspec 三组任务已实现并合入各自主线；owner/Can 裁决 ~task_graph.*~ 去留冲突和 ~wiki-core-boundary~ 冲突；决定新前端入口是否需要上游深链扩展。GUI 验收只用隔离 App home 与隔离 Core/临时 PATH 夹具，不触碰生产安装或守护进程。
+
+* Open Questions
+
+- Q1 旧命令与冻结验收一致性：~task_graph.open~ 保留、别名还是迁移？裁决者：owner + Can；阻塞本 Change 所有实现任务。
+- Q2 ~wiki-core-boundary~ 冲突草案处置：建议协调者关闭或转为仅讨论变更冻结契约的独立提案，不能并行实施两套 Wiki。
+- Q3 一键直达 vs 工具栏两次点击：若需求方要求从 React Flow 或 ~torcho-viewer~ 一键直达 Wiki 正文，需要上游在 ~task-graph-design-wiki~ 后继 delta 中定义受支持的 URL/命令契约（如 ~wiki=1~ 查询参数，当前冻结契约尚未定义，不能擅自假定有效）。
+- Q4 Windows 内嵌宿主：Windows 无 WKWebView，若用户要求 Windows App 内查看 Wiki，需要单独批准 WebView2 宿主并扩 Windows 验收；独立 ~tspec graph~ + 真实浏览器验收不受此阻塞但同样未实施。

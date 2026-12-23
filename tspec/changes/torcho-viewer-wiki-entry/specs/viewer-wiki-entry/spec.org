@@ -1,0 +1,66 @@
+#+TITLE: Wiki 前端入口可达性规格
+
+* Purpose
+
+定义 Torcho App 各前端入口到已冻结 ~task-graph-design-wiki~ 页面的可达路径、会话级 active core 固定结果复用、只读无副本边界以及宿主会话失败与页面 Wiki 失败的区分呈现。
+
+* ADDED Requirements
+
+** Requirement: 三个 App 前端入口均路由到冻结的 tspec 页面 Wiki
+App SHALL 保证既有 ~task_graph.open~ overlay（或经批准后继 delta 指定的新宿主命令）、~torcho-viewer~ 多视图的 Wiki 动作、以及 209 工作区 React Flow 页面/App 菜单的“设计原则”动作，最终加载由 ~tspec graph~ 提供的任务图页面并展示其始终可见的“设计原则”工具栏入口。App SHALL NOT 在 ~packages/spec-viz~、~torcho-viewer~ 静态前端或自有 HTML 中复制 Wiki 内容或页面渲染器。
+
+*** Scenario: 从任务图 overlay 进入冻结 Wiki
+- *GIVEN* 已安装支持契约 v1 的 ~torcho-core~ 和已安装 ~tspec~，App 启动时已固定有效 active core
+- *WHEN* 用户在隔离 App 实例中执行 ~task_graph.open~ 并在内嵌 WebView 中点击“设计原则”
+- *THEN* 页面显示冻结契约的 Wiki 视图，包含对应版本与完整 64 位 ~contentSha256~ 以及正文目录，并可返回原任务图视图
+
+*** Scenario: 从多视图与 React Flow 入口打开同一 Wiki 承载会话
+- *GIVEN* 用户在 ~torcho-viewer~ 多视图或新 React Flow 工作区页面触发“设计原则”入口
+- *WHEN* App 创建或复用符合同 worktree/cwd 与同一启动期 active core 固定值的 ~tspec graph~ 会话
+- *THEN* 宿主加载该 ~tspec graph~ 页面并引导或展示其工具栏“设计原则”入口
+- *AND* 不从 ~torcho-viewer~ 自有服务调用 ~/api/wiki~，也不以 DOM 选择器注入绕过页面交互
+
+** Requirement: Wiki 会话只复用启动期固定 active core 结果
+本 Change 的所有 App 托管 ~tspec graph~ 会话 SHALL 复用冻结 Change 在 App 启动期固定一次的结果（成功绝对路径加互斥模式，或失败原因码加模式）；在打开 Wiki、刷新 Wiki、关闭后重开会话或切换前端入口时，App SHALL NOT 重新发现或重选 core 可执行文件。跨 worktree 会话复用不得混用不同工作目录的固定上下文。
+
+*** Scenario: 切换入口重开会话不重选 core
+- *GIVEN* App 启动时固定了路径 A 对应的 active core，启动后 PATH 中新增路径 B 的合法 core
+- *WHEN* 用户先关闭承载 Wiki 的任务图会话，再从另一个 App 入口重新打开
+- *THEN* 新拉起的 ~tspec graph~ 子进程仍收到与启动期一致的 ~--torcho-core~（或失败原因码）与互斥环境变量
+- *AND* App 未重新执行 core 候选发现或 ~--version~ 探测
+
+** Requirement: Wiki 只读呈现且 App 不保存正文副本
+App 承载 Wiki 时 SHALL 只提供只读页面视图与返回操作；SHALL NOT 提供编辑或写源文件功能、SHALL NOT 把 Wiki 正文或目录持久化到本地文件/数据库、SHALL NOT 跨请求缓存正文供后续打开直接显示，且 SHALL NOT 放宽页面 CSP 或允许文档内外部资源自动加载。
+
+*** Scenario: 页面不可编辑且重启 App 无离线正文副本
+- *WHEN* 用户在 Wiki 视图中查找编辑控件，或在退出 App 后断网且移除 Core 二进制再启动检查本地存储
+- *THEN* Wiki 视图不存在可写控件，App 配置目录与本地存储中没有缓存的设计原则正文或副本文件
+- *AND* 承载页面保持既有 CSP 与 Host/GET 安全边界
+
+** Requirement: 宿主会话失败与冻结 Wiki 状态分层显示
+当 ~tspec graph~ 页面成功加载后出现的 ~unavailable~、~version-mismatch~ 或刷新失败清空旧正文，SHALL 由冻结页面按其契约渲染。当外部 tspec 缺失、服务 10 秒启动超时、子进程异常退出或 WebView 平台不支持导致 Wiki 页面未加载时，App 宿主 SHALL 显示原生会话错误面板与重试入口，SHALL NOT 伪造 Wiki JSON 或保留看似最新的旧正文；重试只重启服务会话并继续使用启动期固定 active core 结果。
+
+*** Scenario: tspec 服务启动超时时显示宿主错误
+- *GIVEN* 隔离环境中 tspec 可执行文件缺失或启动 10 秒未给出服务 URL
+- *WHEN* 用户触发任一 Wiki 前端入口
+- *THEN* App 在承载区域显示明确的会话启动失败原因、处理建议和重试按钮，其余 App 窗口功能继续可用
+- *AND* 页面不显示伪造的设计原则正文，也不把该错误写入 ~TORCHO_TASK_GRAPH_CORE_STATUS~
+
+*** Scenario: 会话进程退出后不保留旧正文
+- *GIVEN* 内嵌页面之前曾显示有效 Wiki 正文
+- *WHEN* 承载该页面的 ~tspec graph~ 子进程异常退出导致页面失效
+- *THEN* App 移除失效旧页面并显示会话中断错误与重试入口，不以截图或缓存继续展示旧正文冒充在线内容
+- *AND* FSM 只经 ~PageReady -> HostError~ 进入错误态（先完成旧子进程退出确认与句柄回收），重试仅从 ~HostError~ 或 ~Idle~ 重新启动一个自有实例，~PageReady~ 不提供直达 ~Starting~ 的并发重试迁移
+
+*** Scenario: 冻结页面的不可用与版本不匹配保持原样
+- *WHEN* 页面已加载但收到 app 模式固定失败原因码、Core 输出摘要错误或契约版本不受支持
+- *THEN* App 保留冻结页面原生的 ~unavailable~ 或 ~version-mismatch~ 提示且不遮挡、不改写其原因文案
+- *AND* 正文与目录按冻结契约不显示或清除，现有任务图视图仍可返回使用
+
+** Requirement: 冻结契约修订只能走后继 Change
+任何把 ~task_graph.open~ 迁移到 ~torcho_viewer.open~、改变冻结 Wiki 所在页面宿主（例如改放 ~torcho-viewer~ 或 App 自绘）或新增一键直达 URL 契约的实现，SHALL 先有经 owner 批准的冻结上游后继 delta 并更新冻结验收任务 ~c67bc4de-ad3d-49ab-be91-32cefdf17aed~ 的前提；未获批准前不得无别名删除旧入口。
+
+*** Scenario: 未获批删除旧命令时阻断集成验收
+- *GIVEN* ~task_graph.*~ 迁移后继 delta 尚未获 owner 批准
+- *WHEN* 集成检查发现 ~task_graph.open~ 已被无别名删除
+- *THEN* 本变更的入口集成验收判定为失败并阻止关闭产品事项

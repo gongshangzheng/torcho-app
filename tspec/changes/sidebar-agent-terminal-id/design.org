@@ -1,0 +1,41 @@
+#+TITLE: 侧栏右键终端 ID 菜单设计
+
+* Context
+
+- 基准：~origin/master~ ~e80f974b98ce3b52df127b22cb9348af0205702a~。复用候选 ~57c019f088f909c222c1ae4d49373c21d0220eda~ 的规格与两个任务 UUID，保留未合入状态说明。未在本轮运行任何代码测试或 GUI。
+- 菜单实例化链：~defaults/mods/sheet-side-roles/main.js:16~ 在 ~options?.roles~ 为真时创建 ~new RowMenu(options, cx)~。因此只有传入 ~roles: true~ 的 agent 行和 helper 行会走本菜单；行右键处理同时调用 ~cx.stop_propagation()~，避免冒泡到 pane 的通用右键菜单（~defaults/mods/menu/main.js~）。
+
+* Architecture & Module Breakdown
+
+** 目标地址绑定
+
+~agents.js~ 中两个右键入口负责把“被右键的行”绑定为唯一来源：
+
+- Agent 行（包括顶层无父行与 live 嵌套 agent 行；210 live-parent-only 下 finished 父行不作为侧栏 agent 父行保留嵌套）：在 ~openMenu~ 的 ~props~ 中传 ~address: a.address~、~terminalId: a.address~；当 ~a.address~ 非空时弹窗高度在原值 ~389~（有父）或 ~358~（无父）上加 ~42~。
+- Helper 行（live 或 210 finished）：传 ~address: k.address~、~terminalId: k.address~；当 ~k.address~ 非空时高度由 ~224~ 加 ~42~ 变为 ~266~。helper 的 ~helper: true~ 标志继续让 ~RowMenu~ 省略 tab 重命名、嵌套、独立和 park 控件。
+
+~RowMenu~ 构造函数只消费 ~options.terminalId~（~typeof options.terminalId === "string" && options.terminalId.trim() ? options.terminalId : null~），从不读取聚焦状态、父行 props 或行名。这样右键非聚焦行 ~t1~ 时即使当前聚焦终端是 ~t2~，菜单展示与复制的都仍是 ~t1~。对远程地址（如 ~remote/t7~）按原字符串处理，不拆机器前缀、不查本地映射。
+
+** 头部布局、复制反馈与菜单保持
+
+~RowMenu.render~ 返回的根容器为 ~v_flex().id("agent-row-menu")~，候选在其子元素序列最前面（色板 ~swatches(t)~ 之前）插入 ~this.terminalHeader(t)~ 和一条 1px 分隔线（~.when(Boolean(this.terminalId), ...)~ 同时控制两者显隐）：
+
+- 头部 ~h_flex().id("agent-terminal-id").h(30).px(7).gap(6)~ 三段式：参数化标签（文案常量来自首个 ~WAITING~ 决策门按 188 白名单裁决后的注入值，不在规格或代码中提前写死品牌串；样式 ~text_size(10.5)~、~t.muted~）、~flex_1().min_w(0).truncate()~ 的 ~agent-terminal-value~（显示与 tooltip 均为 ~this.terminalId~）以及固定 22×22 的 ~agent-terminal-copy~ 按钮。
+- 初始图标为 ~files.svg~、tooltip 为 ~Copy terminal ID~。点击回调顺序：~cx.stop_propagation()~ -> ~cx.write_to_clipboard(this.terminalId)~ -> ~this.copied = true~ -> ~cx.notify()~。不调用关闭 overlay 的 API，因此菜单保持打开，用户可以核对反馈或继续点其它动作。
+- 复制成功后按钮图标变为 ~check.svg~（复用既有 ~icon(name)~ 帮助函数拼 ~mods/workspace-chrome/check.svg~）、文字色用 ~t.done~、tooltip 变为 ~Copied~。~copied~ 是 ~RowMenu~ 实例字段：新打开一个菜单实例必须重新为 ~false~；若未来改为复用同一个菜单实例换 props，宿主必须在 props 变更时重置 ~copied~，本设计通过“重开菜单重置状态”场景验收。
+
+** 与 210、188 和 host 的边界
+
+- 与 210 联合：210 在 helper 行左键加了 finished 直接 return、agent 行加了 ended 不 focus，并改变菜单高度表达式；213 与 210 修改同一批 ~agents.js~ 行函数和 ~row-menu.js~。合并后必须同时满足“finished 左键不发命令、右键仍出菜单且复制 ID”与“无 parent 的顶层行菜单项完整”。
+- 与 ~menu/main.js~ 通用 pane 菜单无关：本头部只在 ~RowMenu~（侧栏行菜单）内渲染；不给 pane 空白右键菜单加终端 ID 头，避免误读用户意图。如果后续用户要求 pane 菜单也加，另开 Change。
+- 剪贴板能力使用既有宿主 API ~cx.write_to_clipboard~；验收须读真实 OS 剪贴板（或 GPUI 测试 App 的剪贴板后端 + 真实系统 GUI 双验证），不能只在 JS 变量里记录被调用次数。
+- 品牌文案：候选字面量 ~Herdr Core Terminal ID~ 仅作为历史候选值保留在出处说明中，本轮已把 ~spec.org~ 中原硬编码断言改为参数化标签断言。最终文案与首尾空白策略由首个 ~WAITING~ 决策门锁定后写入实现常量与测试；门未通过前首任务 ~task next~ 为 ~decision_pending~，不允许开始实现。
+
+* 未验场景与依赖
+
+未验场景包括：非聚焦行/远程地址/无父顶层行/finished helper 行的显示与精确剪贴板读回、超长远程 ID 的视觉截断与 tooltip 完整值、无效 ~terminalId~（~undefined~、~null~、~""~、~"\t "~、数字、对象）不渲染头部也不触发复制、连续两次复制不串值、重开菜单图标复位、既有菜单项顺序与 helper 裁剪、小窗口边缘位置。依赖 210 合并顺序协调与 owner 对标签文案和空白字符串策略的结论；最终验收必须在目标安装版真实 GUI 执行。
+
+* Open Questions
+
+- 头部标签文案与 188 去 Herdr 用户可见品牌的取舍（见 proposal.org），由 owner/Can 裁决。
+- 带首尾空白的非生产输入字符串是 trim 后显示/复制还是保持原样；若决定拒绝含首尾空白字符串也可纳入同一裁决，需在实现任务完成前写进测试。

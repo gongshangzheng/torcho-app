@@ -1,0 +1,69 @@
+#+TITLE: Windows 安装升级、替换卸载与会话保护设计
+
+* Context
+
+基准为本仓 ~origin/master~ ~e80f974b98ce3b52df127b22cb9348af0205702a~。本文件中的 PowerShell 与 Rust 行为均来自只读源码核对；本轮未在 Windows 执行脚本、未编译 Rust、未修改安装目录。所有后续 Windows 执行测试都必须在一次性虚拟机或专用 Windows 测试账户下进行，不能触碰开发者的真实日常安装或 Core 会话。
+
+* Architecture & Module Breakdown
+
+** 安装器：先完整暂存验证，再原子切换，失败可回滚
+
+安装顺序遵循两阶段（staged -> commit）：
+
+1. 暂存阶段（不改动 ~$dir~）：架构检查（~AMD64~）、依赖检查（~curl.exe~、~System32\\tar.exe~）、下载 ~latest.json~ 与归档到独立 ~$tmp~、流式 SHA-256 比对（保留现有 ~.NET~ 写法以兼容 PowerShell 5.1 与 7 混用）、用 ~System32\\tar.exe~ 解压并检查 ~torcho-app\\torcho-app.exe~ 与 ~uninstall.ps1~ 存在且可执行。归档内文件结构必须验证顶层只有预期的 ~torcho-app/...~ 相对路径，拒绝绝对路径或 ~..~ 逃逸条目（~System32\\tar.exe~ 自身防护之外，安装后检查文件落点都在 ~$tmp\\torcho-app~ 内）。
+2. 提交阶段（带补偿）：现有逻辑将 ~$dir~ 改名为 ~$dir.old~ 再 Move 新目录，但缺异常补偿。补缺设计：进入提交阶段后，已有旧安装时任一步骤失败都进入 ~RollingBack~，把新放入的不完整 ~$dir~ 移走或清理、把 ~$dir.old~ 改回 ~$dir~，并把已覆盖的 ~Torcho.lnk~ 或已写入的 Installed Apps ~DisplayVersion~ 恢复为旧版有效值；校验旧根、快捷方式与注册项有效后经 ~old_restored~ 落回 ~Installed~（绝不因一次已完全恢复的失败进入 ~Partial~），随后向调用方抛 ~torcho: ...~ 非零错误。若安装前 ~$dir~ 不存在（首次安装）且失败已清洁清理所有安装根/快捷方式/注册痕迹，则经 ~Replacing -> Absent~ 落回 ~Absent~。只有旧版回滚本身失败（如锁死无法改回）或卸载清理中途失败、仍残留文件且已保留 Installed Apps 或等价恢复入口时，才进入 ~Partial~。若旧版本当时正在运行，~$dir.old~ 中 exe 仍由原进程使用；只有新版本完整就位且可执行后才覆盖快捷方式并执行 ~-RegisterVersion~（若注册提前执行，失败补偿必须包含旧 DisplayVersion 回写）。
+3. 快捷方式、PATH 与 Installed Apps：~Torcho.lnk~ 的 TargetPath 指向 ~$dir\\torcho-app.exe~、WorkingDirectory 为 ~$env:USERPROFILE~；用户 PATH 以 ~DoNotExpandEnvironmentNames~ 读取原始值、保留原 RegistryValueKind（如 ~ExpandString~）且不重复追加（大小写不敏感、忽略末尾反斜杠比较），变更通知仅用于让 Explorer 刷新环境；卸载/重复安装不覆盖用户其它 PATH 项。~Register-TorchoUninstall~ 注册的 ~DisplayName~ 为 ~Torcho~（~uninstall.ps1:11~ 当前代码已是 ~'Torcho'~）、~DisplayVersion~ 与归档版本一致，~UninstallString~ 使用系统 ~WindowsPowerShell\\v1.0\\powershell.exe~ 绝对路径并带 ~-NoProfile -NonInteractive -ExecutionPolicy Bypass -File~。
+
+** 暂存与附属物清理的所有权边界
+
+~uninstall.ps1~ 的 ~Get-TorchoInstallArtifacts~ 和 ~install.ps1~ 清理 ~$dir.old~ 的逻辑必须采用同一套“可识别归属”规则，不能再用裸前缀通配：
+
+- 首选方案：安装器与更新器在创建暂存目录（如 ~.install-<guid>~、~.new~）时写入或伴随唯一归属标记（含安装根绝对路径规范化值与产品标识 ~torcho-app~），清理时只处理“规范化父目录等于安装根的父目录、名称匹配严格集合（如精确 ~$name.old~、~$name.new~ 或带有效归属标记的暂存目录）”的目录。
+- 对历史已存在的 ~$dir.old~ 和 ~$dir.new~（精确名字，不带任意后缀）可在明确属于安装目录回滚/替换链时清理；但对 ~$name.old*~、~$name.new*~ 这类会命中 ~torcho-app.old-backup~、~torcho-app.newton~ 的通配必须收窄。无法确认归属的目录只报告警告并保留，不递归删除。
+- 所有路径比较使用规范化后的完整路径（解析尾部反斜杠，拒绝空路径或父目录为根盘），确保任何情况下删除目标位于 ~Programs\\torcho-app*~ 预期边界内。
+
+** 卸载器：进程范围、重枚举、失败保留重试入口与顺序
+
+~Remove-TorchoApp~ 现有流程（关闭匹配进程 -> 关闭后重新枚举附属物 -> 清理文件 -> 删快捷方式/PATH/注册表 -> 删空目录）按下述契约加固：
+
+- 进程匹配范围：只匹配可执行文件路径规范化后父目录在“安装根或已确认归属的暂存目录”内的 ~torcho-app~ 进程。必须加反例测试：另一目录（如源码 ~target\\release~ 或临时拷贝目录）中运行的同名 ~torcho-app.exe~ 不被 CloseMainWindow、不被 Kill。
+- 关闭顺序与超时：先 ~CloseMainWindow()~ 并等待最多 3 秒正常退出（允许 ~after_update~ 或退出时落盘执行更新替换），再重枚举附属物；对未退出进程执行 Kill 后等 5 秒仍不退出则抛错中止清理，且因为尚未删除文件与注册表，Installed Apps 入口和 ~uninstall.ps1~ 完整保留供重试。所有清理 PowerShell 脚本与测试都兼容 Windows PowerShell 5.1（系统自带执行入口）与 pwsh 7（用户终端直接调用函数）。
+- 外部目录句柄/CWD 锁：卸载脚本开头切到 ~$env:TEMP~（现有做法保留），但若其它外部进程（如用户 cmd 正 cd 在安装目录）锁定文件导致 ~Remove-Item~ 抛错，catch/控制流 SHALL 保留 Installed Apps 注册项与 ~$dir\\uninstall.ps1~（不在 catch 中删入口），并输出可读的占用文件/重试指引。文件清理与目录清理顺序确保注册表删除放在“除脚本自删除外所有目标均已成功移除或已被明确接管”之后：最后一步目录删除失败时若已无注册项，则通过预先保留/重建可运行的卸载入口或外部卸载器副本（例如运行 %TEMP% 下的卸载副本，由副本删除 ~$dir\\uninstall.ps1~ 后最后删除注册表）避免“无入口残留目录”。设计验收对“最后一次删除失败”注入故障验证入口或明确恢复路径仍存在。
+- 退出后残余：卸载成功后不残留 ~Torcho.lnk~、用户 PATH 中该精确安装目录项、HKCU Uninstall ~Torcho~ 键，也不残留 ~$dir~、~$dir.old~、有效归属暂存目录（临时下载目录 ~$tmp~ 由安装器 finally 清理）。
+
+** 应用内更新替换契约（src/update.rs）与发布通道落差
+
+~src/update.rs~ 已有替换机制：
+
+- 下载校验后暂存在安装根旁 ~<install>.new~，通过 ~version_of(&staged)~（执行暂存 ~torcho-app.exe --version~）与 ~.new.json~ receipt 的 version 一致后才认为就绪（~staged_version~，~src/update.rs:629~）；receipt 只在归档与可执行文件校验后写入。版本不比当前新时不自动交换。
+- ~swap~（~src/update.rs:738~）先把现有 ~root~ 重命名为 ~.old~，再把 ~.new~ 重命名为 ~root~；第二步失败时尝试把 ~.old~ 改回 ~root~ 回滚。成功后删除 ~.new.json~，~.old~ 留给后续启动清理。~leave_install_folder~（~src/main.rs:167~ 启动调用）在 Windows 启动时若当前目录在安装根内则切到用户 home，避免 App 自身锁目录；测试仍须覆盖“子终端 cwd 后来在安装目录内”导致重命名失败的错误处理路径。
+- ~HERDR_APP_UPDATE_EXPECTED~ 单次重启保护（~apply_on_startup~，~src/update.rs:673~）启动时先读出并立即从环境移除，因此后续 App 拉起的 Core 与终端子进程不会继承该 guard；重启动版本不匹配时只记警告不再自动重试，防止无限重启循环。
+- ~register_windows_install~（~src/update.rs:~762 附近）在 ~$LOCALAPPDATA\\Programs\\torcho-app~ 下运行安装内 ~uninstall.ps1 -RegisterVersion <CARGO_PKG_VERSION>~ 更新 Installed Apps 的版本号；验收时核对升级后控制面板显示版本与新 exe 的 ~--version~ 一致。
+
+发布通道外部条件：由于 ~scripts/package~ 明确注释更新与遥测在 Torcho 发布通道就绪前保持关闭（~shortcut:~ 注释），当前正式归档不满足 ~README.md~ 描述的应用内更新。本 Change 把“发布通道与 ~HERDR_APP_RELEASE~ 决策”列为独立任务：若 owner 决定启用，需在 ~scripts/package~ 或发布流水线构建前设置与发布基础设施一致的 ~HERDR_APP_RELEASE~ 值并部署匹配的 ~app/latest.json~ 索引；若决定 219 只交付安装器升级而不启用应用内更新，则必须修改 README 和安装器顶部注释以准确说明“运行中的旧版保持运行直到退出；通过重跑安装脚本升级”，并让 ~README.md~ 的 Updates 章节与真实渠道状态一致。两种路线都通过同一套显式安装器验收，只有第一条路线额外跑应用内自动更新实机验收（第二条路线验证默认应用内更新关闭且不产生半下载文件）。
+
+** 会话与数据保护跨全流程不变量
+
+安装、重装、安装器升级、应用内更新、卸载五个动作全程满足：
+
+- 已有的 Core 进程与由其托管的终端进程不被停止（卸载只针对安装目录下的 ~torcho-app~ GUI/壳进程）；卸载后运行中的终端仍能由 Core 服务（重新安装 App 或通过 ~hc attach~ 可重新连接）。
+- 若 Core 已存在（本地标准路径存在或 PATH 可找到），~install.ps1~ 不下载/执行 Core 安装器、不覆盖 Core 二进制与配置；只有无 Core 时才尝试拉取 Core 安装脚本，且 Core 安装失败只提示 App 打开后可再安装，不回滚已经装好的 App。
+- 不删除用户 App 配置目录（Windows 上同样为 ~$HOME\\.config\\torcho-app~，除非设置了 ~TORCHO_APP_CONFIG_DIR~）、不删除 Core 配置/数据目录（~.config\\herdr-core~ 等）、不删除 ~%LOCALAPPDATA%\\Programs\\herdr-core~；卸载完成提示文案如实告知 Core 与终端保留及其路径。
+- 持久化布局、~keys.json~ 编辑与 mod 个人副本在 App 更新/重装后按 AGENTS.md 规则保留（shipped 布局替换规则属于 App 启动行为，验收验证用户个人副本与配置目录字节未被安装器改动）。
+
+状态转换见 ~fsms/windows-install.mmd~，建模安装根目录与卸载注册入口的联合生命周期。未列出的状态×事件对无效果拒绝。
+
+* 未验场景与验收环境要求
+
+全部未执行。Windows 实机验收要求（本阶段只设计）：
+
+- 干净的 Windows 10（1803+）或 Windows 11 x64 一次性虚拟机，普通非管理员测试账户；同时测试 Windows PowerShell 5.1 与 PowerShell 7 调用，以及 ~irm ... | iex~（隔离本地 HTTP/HTTPS 测试镜像）和下载后 ~-File~ 两种运行方式。
+- 用本地测试镜像服务器托管可控的 ~app/latest.json~ 与多个版本归档（v1 安装、v2 合法升级、坏 SHA-256 包、缺 ~torcho-app.exe~ 的不完整包、模拟 Move 失败的权限/锁定环境），通过 ~HERDR_RELEASES_URL~ 指向隔离镜像；Core 测试镜像同样隔离（~TORCHO_RELEASES_URL~），禁止脚本默认拉取或修改远程真实系统。
+- 覆盖场景：全新安装（无 Core / 已有 Core）、重复安装（不重复加 PATH、~src=reinstall~ 查询参数只在同源纯 URL 上加而带 query/fragment 的签名 URL 原样使用）、升级时旧 App 正在运行（重命名为 ~.old~ 后旧进程继续跑直到退出，再清理 ~.old~）、Move 注入失败回滚旧版、更新在退出时落盘触发卸载器重枚举、通配同名诱饵目录保护、外部开发版同名进程不被关闭、目录被外部进程 CWD 锁定导致失败时保留重试入口、注册表删除/最后目录删除失败时的恢复入口、x64-only 拒绝（ARM64 模拟架构变量）、应用内更新启用或明确关闭两种路线、Core/终端/用户配置全程存活。
+- 最终只有正式签名安装包在干净 VM 安装并跑通后，且对目标安装版实际运行的 App 版本/路径/注册表/进程存活完成核验，才可结清 219。
+
+* Open Questions
+
+- 发布通道与 ~HERDR_APP_RELEASE~ 启用决策（见 proposal Open Questions 与本文“发布通道外部条件”）。
+- Installed Apps 注册失败或旧归档缺 ~uninstall.ps1~ 时安装脚本是否应判失败而非仅警告（本设计默认正式版必须有有效卸载入口）。
+- 归属标记格式与历史无标记 ~.old~/~.new~ 目录的一次性兼容清理策略：需保证升级自旧版安装器时不误删任何非本安装目录，又能在卸载时清理旧版遗留的 ~.old~ 目录（精确名 ~.old~ 与带安装归属标记目录可覆盖）。

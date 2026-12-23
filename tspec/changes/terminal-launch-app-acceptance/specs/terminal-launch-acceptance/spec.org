@@ -1,0 +1,101 @@
+#+TITLE: 新建终端落位、超时与外盘 App 验收规格
+
+* Purpose
+
+定义 Torcho App 发起新建终端请求时落位参数与目标固定、无回复/超时对账不盲重试、已启动未落位进程不被静默杀死、外盘/cwd/EINTR 不盲目回退以及最终安装版实跑验收的契约。
+
+* ADDED Requirements
+
+** Requirement: 落位参数明确且目标 pane 与 machine 在准备期一次固定
+App 对 ~terminal.open~ 的 ~place~ 参数 SHALL 明确处理 ~tab~（默认）、~right~、~down~；非法显式 ~place~ 的处理（报错还是兼容回退）SHALL 按 owner 裁决结果统一并有测试锁定，不得无文档静默分叉。分栏目标 pane、axis、space、tab 与 machine SHALL 在准备期固定到启动请求快照中，异步完成时 SHALL NOT 改用当时最新聚焦 pane。目标 pane 或 machine 失效后的处理遵守不杀已启动进程规则。本参数变更若超出旧行为兼容范围须先经 owner/Can 批准。
+
+*** Scenario: right 与 down 分栏落在发起时的目标 pane 而非完成时焦点
+- *GIVEN* 窗口中 pane P1 与 P2 同属一台机器，发起请求时焦点在 P1
+- *WHEN* 请求以 ~place: "right"~（及另一例 ~"down"~）分栏启动一个延迟 500ms 才返回的终端，且在返回前用户把焦点移到 P2
+- *THEN* 新终端作为 P1 的水平（或垂直）分栏一次落位，不与 P2 合并也不成为无关位置的新 tab
+- *AND* 目标 Space 与 machine 与 P1 一致，视图未切走时不报错
+
+*** Scenario: 分栏保持目标 pane 的机器边界
+- *GIVEN* 目标 pane 位于远端机器 M 的 Space 中
+- *WHEN* 通过该目标发起分栏新建终端且 Core 正常启动
+- *THEN* 启动请求发往机器 M（~on~ 参数为 M），落位 pane 的 machine 与 Space machine 均为 M，不被静默落到本地机器
+
+*** Scenario: 非法 place 的处理有明确契约依据
+- *WHEN* 调用方传入 ~place: "diagonal"~ 等非支持字符串
+- *THEN* 若裁决为严格模式则返回明确参数错误且不创建终端；若裁决保留兼容 tab 回退，则行为与文档一致并有显式测试说明
+
+** Requirement: 超时或无回复进入标签对账且绝不盲目重跑 terminal.run
+App SHALL 类型化识别 RPC 超时/无回复并进入按唯一 attempt 标签对账，绝不重发 ~terminal.run~。Core 启动请求的有限终态（~launched~/~timeout~/~failed~/~unknown~）保存在不可变 ~coreRequestResult~ 中不被迟到证据改写；App 后续查到的落位/退出事实另存于 ~appObservation~，UI 组合呈现两者而不把 Core ~timeout~ 重算为成功请求。仅 Core 明确确认未创建进程才报确定未启动失败。
+
+*** Scenario: Core 在 App 超时后迟到启动但 App 只运行一次
+- *GIVEN* Core 收到 ~terminal.run~ 后延迟 T 才完成 spawn，T 超过 App 的初始等待阈值
+- *WHEN* App 初始等待超时进入对账，并在随后的宽限窗口内通过 attempt 标签查到该终端
+- *THEN* App 全程只向 Core 发送一次 ~terminal.run~，把找到的终端按目标完成一次落位
+- *AND* 返回与 UI 同时保留原始 Core 请求结果 ~coreRequestResult: "timeout"~（或 Core 原终态）和 App 后续观测 ~appObservation: "placed"~ 及 address，提示“Core 请求已超时、后发现终端并落位”，不把 Core 的 timeout 改写为 launched/成功
+- *AND* 查询请求只读，不创建第二个进程，也不写回 Core 启动结果字段
+
+*** Scenario: 对账宽限耗尽仍未知时不伪装确定失败也不重跑
+- *GIVEN* ~terminal.run~ 无回复且宽限窗口内的标签查询与事件都未确认终端是否已创建
+- *WHEN* 对账窗口到期
+- *THEN* App 进入追踪状态 ~RequestUnknown~，Core 的 ~coreRequestResult~ 保持 ~timeout~ 或 ~unknown~（不进入确定失败 ~Failed~），显示“Core 请求已超时/结果未知，尚不能确认是否已在后台运行”并保留按标签后续核对能力
+- *AND* 不自动再次执行 ~terminal.run~，也不向任何猜测地址发送 kill；仅当 Core 后续权威确认未创建进程时才转为确定失败
+
+*** Scenario: 启动后迅速退出的进程不被误报为从未启动
+- *WHEN* 超时对账命中的匹配记录已是 ~finished~ 状态但 ~attempt~ 标签与启动时间吻合
+- *THEN* App 在 ~appObservation~ 中记录“已启动后结束”及对应 address，同时保留原 ~coreRequestResult~（如 ~timeout~）不变，而不是报“从未启动”或改写 Core 超时终态
+
+** Requirement: 已启动但未完成原定落位的进程不被 App 静默杀死
+当 Core 已经启动终端（正常返回或标签对账确认），但因目标 pane 被关闭/移动、Space machine 变化、连接代际变化或窗口 draining 导致原定分栏提交失败时，App SHALL NOT 调用 ~terminal.kill~ 或窗口 ~kill~ 终止该进程。App SHALL 将其安置到明确且非破坏性的可见位置（如原 Space 新 tab）或通过正常列表收养并向用户给出含准确 address 的可点击提示；所有分支对“保留不杀”的处理一致，注释与代码行为不得矛盾。
+
+*** Scenario: 启动期间关闭目标 pane 后进程仍存活
+- *GIVEN* 一次分栏启动已在 Core 侧启动进程 P（address A），但完成落位前用户关闭了目标 pane
+- *WHEN* App 执行落位提交与失败处置
+- *THEN* App 未向 Core 发送针对 A 的 kill，进程 P 继续运行
+- *AND* 用户在可见 pane/标签或明确提示中能定位到地址 A，提示内容与 Core 中 A 的真实状态一致
+
+*** Scenario: 元数据或文档暂缺时已启动终端保留
+- *GIVEN* 启动请求已在 Core 侧创建终端进程 P（address A），但启动元数据、窗口文档或 cwd 回报暂缺或延迟到达
+- *WHEN* App 完成本轮启动响应处理或宽限对账
+- *THEN* App 不调用 kill 终止 P，也不伪报“进程不存在”或把该次启动标记为可清理失败
+- *AND* App 通过终端列表或后续事件继续对账并把 A 保留在可见或可定位位置，元数据补齐后更新真实 cwd 与落位状态
+
+*** Scenario: Core 连接代际变化或导航切换不丢进程也不抢焦点
+- *GIVEN* 启动请求发出后用户切换了 tab/视图但目标 pane 仍有效
+- *WHEN* Core 返回启动成功并完成提交
+- *THEN* 新终端落到准备期记录的目标位置且不抢走当前焦点
+- *AND* 若 Core 连接代际已变化或窗口 draining，则不杀死可能已在旧 Core 启动的进程，而是报告连接变化并按标签/重连对账
+
+** Requirement: 外盘与 cwd 回退只限确定的启动前目录失败
+只有用户未显式指定 ~folder~（继承/follow 模式）且 Core 以结构化信息确认失败发生在进程创建前、原因是 cwd 不存在或卷不可访问时，App 才允许回退一次到本地 home 或远端默认目录；回退后 UI、返回值与 ~cwds~ 初始记录 SHALL 反映实际回退目录。显式 ~folder~、程序不存在（缺可执行文件）、EINTR/系统调用中断、holder 未应答或 RPC 超时 SHALL NOT 触发换目录回退或第二次启动。外盘故障测试不得操作用户真实外接卷。
+
+*** Scenario: 继承外盘目录不可用时回退一次 home 并显示真实 cwd
+- *GIVEN* 用户未显式传 ~folder~，继承 cwd 为隔离测试模拟的已失效挂载路径 /tmp/fixture-volumes/missing
+- *WHEN* Core 返回明确的启动前目录不存在错误且保证未创建进程
+- *THEN* App 在本机 home 重试恰好一次并启动成功
+- *AND* 落位 pane 的初始 cwd、~self.cwds~ 记录与界面显示的目录均为实际 home 目录，不是失效外盘路径
+
+*** Scenario: 显式外盘目录失败不静默换目录
+- *GIVEN* 用户显式传入 ~folder: "/tmp/fixture-volumes/missing"~
+- *WHEN* Core 返回目录不存在或不可访问错误
+- *THEN* App 直接报告该目录错误，不自动在 home 启动替代终端，也不把 pane cwd 改成 home
+
+*** Scenario: 缺程序、EINTR 或 holder 超时不触发目录回退重试
+- *GIVEN* 启动请求的 cwd 有效但在模拟外盘路径上，Core 分别返回程序不存在（即使 kind 为 spawn_failed）、EINTR/中断或 holder 超时/未应答
+- *WHEN* App 处理这些错误
+- *THEN* 除有明确无进程保证的 PowerShell shell 替换规则外，不在 home 发起第二次目录回退启动
+- *AND* 用户看到的错误区分程序缺失、I/O 中断和启动超时/无回复，而不是把原因全部归为目录问题
+
+*** Scenario: 远端不可达与请求状态不明分开诊断
+- *GIVEN* 远端机器启动请求分别处于两种情形：Core 明确证明请求未执行且目标机器不可达；请求可能已送达但响应超时或状态不明
+- *WHEN* App 展示诊断并决定是否进入对账
+- *THEN* 前一种情形显示准确的目标机器不可达与未执行原因，不换目录重跑也不报本地 cwd 缺失
+- *AND* 后一种情形按 launch-attempt FSM 进入 Reconciling/RequestUnknown 只读对账，不显示机器不可达终态也不盲重跑
+
+** Requirement: 只有最终安装版在隔离环境的实跑可结清 222
+222 的 App 侧关闭验收 SHALL 在目标安装版 Torcho App 与实际安装版 Core 上执行，使用隔离 App 配置目录和隔离 Core socket；纯单元测试、开发 target 二进制、未提交工作树补丁或旧原型运行均不得作为最终结清依据。
+
+*** Scenario: 安装版端到端启动故障矩阵验收
+- *GIVEN* 隔离目录安装的正式 App 版本与安装的 Core，以及可编程控制回复延迟和错误分类的隔离测试环境
+- *WHEN* 运行落位、迟到启动、目标 pane 消失、视图切换、外盘回退/EINTR/超时/缺程序场景
+- *THEN* 所有场景结果与本规格一致，且实测证明无第二次盲重跑、无静默 kill、无残留后台启动子进程或错误 cwd 显示
+- *AND* 证据记录 App/Core 安装路径、版本、进程存活检查与 UI 截图

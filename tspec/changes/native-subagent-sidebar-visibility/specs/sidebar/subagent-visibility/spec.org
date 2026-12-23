@@ -1,0 +1,140 @@
+#+TITLE: Spec Delta
+
+* Purpose
+
+Define how Torcho's default native sidebar displays live and finished sub-agents under their real parent rows using core-owned history and cleanup semantics.
+
+* ADDED Requirements
+
+** Requirement: Retained finished terminals reach mods without becoming attach targets
+
+The application SHALL publish Core-described ~live~ and ~finished~ records to mod ~terminals()~ with normalized ~parent~, without subscribing to extra Core streams or expanding Core permissions. Window ~self.live~ and ~mods::terminal_address~ SHALL accept only ~state == "live"~; missing or non-live ~state~ never resolves as a link/attach target.
+
+*** Scenario: Child process finishes while its parent keeps running
+
+- *GIVEN* a parent terminal ~t1~ with ~state: "live"~ and a child ~t3~ with ~parent: "t1"~
+- *WHEN* the core emits a ~finished~ event for ~t3~
+- *THEN* the mod ~terminals()~ snapshot contains ~t3~ with ~state: "finished"~ and ~parent: "t1"~
+- *AND* ~self.live~ does not contain ~t3~, so ~terminal.peek~ and ~terminal.kill~ still reject it
+
+*** Scenario: Remote and local host prefixes normalize identically for finished children
+
+- *GIVEN* a finished terminal whose core ~parent~ uses a local host name or a known machine ID or host name
+- *WHEN* the sidebar list is computed for the connected core and machine list
+- *THEN* its ~parent~ is normalized with the same rules as ~live_for~
+- *AND* ~live_for~ still returns only ~state == "live"~ records
+
+*** Scenario: 缺少 state 的记录不作为链接目标解析
+- *GIVEN* mod 快照中存在 ~{"address": "t8"}~ 缺少 ~state~ 字段的记录，以及 ~state~ 为 ~finished~ 或空串的记录，另有显式 ~state: "live"~ 的远程地址 ~peer.test/t7~
+- *WHEN* ~mods::terminal_address~ 解析这些地址
+- *THEN* 只有 ~state === "live"~ 的地址被返回，缺 ~state~ 与 finished 记录均返回 ~None~（失败关闭）
+- *AND* 候选测试夹具中的远程 live 样本显式带 ~state: "live"~，不再断言无 ~state~ 记录可链接
+
+** Requirement: Finished sub-agents render under their parent and are visually distinct
+
+In ~sheet-side-roles~, a ~finished~ sub-agent renders dimmed as ~Finished~ under a displayed live parent only (live-parent-only). Every visible parent row in the helper tree SHALL have ~state === "live"~; finished rows render as leaves with no nested child rows, and helpers under a finished parent agent row are not rendered beneath it or promoted to top level. Left-click on a finished row SHALL NOT call ~terminal.peek~ or ~pane.focus~; right-click opens its row menu targeting that helper.
+
+*** Scenario: Live parent has both live and finished helpers
+
+- *GIVEN* a live agent row ~t1~ in ~Working~ with live helper ~t2~ and finished helper ~t3~
+- *WHEN* the sidebar agents list renders in priority or grouped-by-space mode
+- *THEN* rows ~helper-t1-t2~ and ~helper-t1-t3~ both appear under ~agent-t1~
+- *AND* ~t3~ displays ~Finished~ in dim colour while ~t2~ keeps its live status mark
+- *AND* left-clicking ~t3~ emits no command, while right-clicking ~t3~ opens a menu with ~address~ and ~terminalId~ equal to ~t3~
+
+*** Scenario: finished 父节点不作为嵌套子行的挂载父行
+- *GIVEN* 原父代理行 ~t1~ 及其下子代理已收到 Core ~finished~ 事件变为 ~state: "finished"~（或中间 helper 节点变为 finished），且某子项仍保留指向该 finished 记录的 ~parent~ 引用
+- *WHEN* 侧栏按 live-parent-only 构建可见树
+- *THEN* 侧栏不把 finished 父代理保留为带嵌套子行的 agent 父行，也不在 finished 父节点下渲染嵌套子行，finished 行只作为叶子出现
+- *AND* 不把这些子项提级为顶层 agent 行、不虚构改挂到无关 live 祖先；父恢复为 live 或 Core 发送 ~removed~ 前按既有不可见非显示父规则处理
+
+** Requirement: Parentless, ordinary, and missing-parent terminals do not fabricate hierarchy
+
+The sidebar SHALL attach sub-agent rows only beneath an existing displayed agent row (using core ~parent~ or the user's existing link mapping). A finished terminal with no ~parent~, or whose ~parent~ is not a displayed agent row, SHALL NOT create a top-level agent row or attach to an unrelated agent. Ordinary non-agent terminals without an agent row SHALL NOT appear as top-level agent rows. Multi-level descendants SHALL stay under their nearest displayed ancestor row with cycle protection.
+
+*** Scenario: Parentless finished terminal is not promoted to top level
+
+- *GIVEN* a finished terminal ~t9~ with ~parent: null~
+- *WHEN* the sidebar builds its agent model and rows
+- *THEN* no top-level row ~agent-t9~ and no ~Finished~ section are rendered
+
+*** Scenario: Child of a non-displayed ordinary terminal is not given a fake parent
+
+- *GIVEN* a finished terminal ~t5~ whose core ~parent~ is an ordinary terminal ~t0~ that is not in the agent list
+- *WHEN* the sidebar renders
+- *THEN* ~t5~ is not attached under any other agent row and does not get a top-level row
+
+*** Scenario: Multi-level finished descendants stay in tree order under the live ancestor
+
+- *GIVEN* live agent ~t1~ with live helper ~t2~ and finished descendant ~t3~ whose ~parent~ is ~t2~
+- *WHEN* the sidebar builds the helper tree
+- *THEN* ~t3~ appears in ~t2~'s helper rows beneath ~t1~ with the appropriate tree line
+- *AND* neither ~t2~ nor ~t3~ is added as a separate top-level row
+
+** Requirement: Finished sub-agents do not distort parent status or background grouping
+
+A finished helper's status SHALL be treated as ~finished~ for tree and ~below~ reporting, excluded from the parent's aggregate status urgency reduction, and excluded from Background liveness checks. Only live descendants, live Background-labelled terminals, or non-finished child status SHALL raise a parent's aggregate or place an idle parent in ~Background~. A parent whose only descendants are finished SHALL keep its own status and ~parkState~.
+
+*** Scenario: Idle parent with only finished children stays idle and parkable
+
+- *GIVEN* a live agent ~t1~ with status ~idle~ and only finished children
+- *WHEN* the model computes status, section, and ~parkState~ for ~t1~
+- *THEN* ~status~ and ~sectionOf~ return ~idle~, ~below.background~ is ~false~, and ~parkState~ is ~idle~
+
+** Requirement: History retention and cleanup follow core events
+
+The application SHALL NOT persist finished sub-agent lists separately. It SHALL keep a terminal in the published list while core events keep it described and remove it on a core ~removed~ event. On a core ~missed~ message the application SHALL replace its entire terminal list with the fresh core snapshot. Existing user link cleanup (~pruneLinks~) SHALL continue to use its existing time-based retention once an address is absent from the snapshot.
+
+*** Scenario: Core removes an expired finished record
+
+- *GIVEN* a finished record ~t1~ is currently in ~EventLines~
+- *WHEN* core emits ~removed~ for ~t1~
+- *THEN* subsequent ~listed()~ and ~terminals()~ snapshots no longer contain ~t1~
+
+*** Scenario: Core missed-event resync replaces the list
+
+- *GIVEN* an existing terminal list containing finished and live records
+- *WHEN* a ~missed~ notification arrives with a fresh snapshot
+- *THEN* the published list equals the new snapshot and old absent records are dropped
+
+** Requirement: 结束事件保留旧 OSC status 时不污染父聚合与 worst
+Core ~finished~ 事件保留终端最后的 ~status~ 报告字段。侧栏模型判断 ~ended~ 与聚合时 SHALL 以 Core ~state === "finished"~ 为准，SHALL NOT 直接用该记录残留的状态字（如 ~working~ 或 ~blocked~）提升父聚合、父 section 或父 park 状态；折叠态徽标颜色与 ~below.worst~ SHALL NOT 因 ~finished~ 项获得高于 live 状态的优先级。
+
+*** Scenario: 子项以 working 状态结束后父仍保持 idle
+- *GIVEN* live 父代理 ~t1~ 自身状态为 ~idle~，子代理 ~t3~ 最后一次 OSC 上报为 ~working~，随后 Core 发出 ~finished~ 事件使 ~t3.state == "finished"~ 但 ~t3.status~ 仍为 working 报告
+- *WHEN* ~buildAgentModel~ 计算 ~t1~ 的 ~status~、~sectionOf~、~parkState~、~below.background~ 与 ~below.worst~
+- *THEN* 前三者保持 ~idle~（或 ~t1~ 自身原状态），~below.background~ 为 false，~below.worst~ 不是 ~finished~ 或 ~working~
+- *AND* ~t3~ 行显示 ~Finished~ 而不是 ~working~ 标记
+
+** Requirement: 发布全量列表后旁路 mod 不得把 finished 当运行或可归位父行
+当窗口向所有 mod 的 ~terminals()~ 发布 live 与 finished 记录时，所有读取 ~terminals()~ 的内置调用方 SHALL 显式区分 finished：pane 右键菜单查找可执行 ~terminal.park~ 的父行时 SHALL 只匹配 ~state === "live"~ 的父记录；Win98 About 的“Terminals running”计数 SHALL 排除 ~state === "finished"~ 的记录并与任务列表口径一致；已打开的 peek overlay 在目标结束后 SHALL NOT 提供成功执行 attach/keep 的假象。
+
+*** Scenario: live kept 子代理的父已结束时右键菜单不提供 Send back
+- *GIVEN* live kept 子代理 ~t2~ 的 ~parent~ 为 ~t1~，而 ~t1~ 的 Core 状态已为 ~finished~ 且仍在 ~terminals()~ 中
+- *WHEN* 用户在 ~t2~ 的 pane 上打开右键菜单
+- *THEN* 菜单不包含 “Send back to ...” 项，也不因该项调用 ~terminal.park~
+- *AND* 其它适用于 live 子代理的 pane 菜单项保持可用
+
+*** Scenario: Win98 About 与任务管理器计数排除已结束终端
+- *GIVEN* Core 当前描述 3 个终端，其中 1 个 live、2 个 finished
+- *WHEN* 打开 Win98 About 对话框查看 “Terminals running”
+- *THEN* 计数为 1（与 ~tasks()~ 非 finished 口径一致），而不是 3
+
+*** Scenario: peek 目标结束后不保留可执行 attach 假象
+- *GIVEN* 一个针对子代理 ~t3~ 的 peek overlay 已打开，随后 ~t3~ 收到 ~finished~ 事件
+- *WHEN* 用户查看或点击 peek overlay 中的操作按钮
+- *THEN* overlay 按裁决结果关闭或显示明确的 ~Finished~ 只读提示，且不会成功调用针对 finished 终端的 attach/keep 操作
+
+*** Scenario: 非默认 agents 与 sheet-side 列表不混入 finished
+- *GIVEN* 某 agent 既有 live helper 也有 finished helper
+- *WHEN* 使用非默认 ~agents~ mod 或 ~main~ 布局的 ~sheet-side~ 列表
+- *THEN* 这两处树只把 ~state === "live"~ 的 helper 作为运行子项渲染与计数
+
+** Requirement: 最终安装版 GUI 验收确认状态与交互
+210 的最终交付验收 SHALL 在目标安装版 Torcho App 与隔离 Core 上通过真实 GUI 执行，使用真实 ~events.subscribe~ 事件流驱动父子代理从 live 到 finished、removed 与 missed 的完整过程，不以纯 JS 函数测试或开发原型替代。
+
+*** Scenario: 安装版侧栏端到端交互验收
+- *GIVEN* 在隔离环境安装的最终版本 App 连接隔离 Core，存在真实父 agent 与多个子代理
+- *WHEN* 子代理分别正常退出、报错退出，部分记录被 Core 过期移除，并模拟断线后 ~missed~ 重同步
+- *THEN* 侧栏实时出现/更新暗色 ~Finished~ 行，左键无副作用、右键菜单目标 ID 正确，父状态与 Background/park 不受已结束子项干扰
+- *AND* 每次 Core 删除或重同步后侧栏与 Core 当前描述集合一致

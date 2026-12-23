@@ -1,0 +1,28 @@
+%% tspec-fsm: mode=full target=wiki-host-session
+stateDiagram-v2
+    state "Idle" as Idle
+    state "Starting" as Starting
+    state "PageReady" as PageReady
+    state "HostError" as HostError
+    state "Closing" as Closing
+    note right of Idle
+        Uses startup-pinned active core result only; never re-discovers core.
+        Any state and event pair not listed is rejected without effects.
+    end note
+    note right of PageReady
+        Toolbar Wiki view and Wiki endpoint remain owned by frozen tspec page.
+        PageReady offers navigate_or_refresh on the same session and close, never a direct retry to Starting.
+        Retry is only offered from HostError after the previous child exit has been reaped, or after Starting close_or_retry reaches Idle through Closing child_reaped.
+    end note
+    [*] --> Idle : create_entry [live_host] / bind_startup_core_result
+    Idle --> Starting : open_wiki_entry [authorized_root] / spawn_tspec_graph
+    Starting --> PageReady : server_url_ready [current_generation] / load_embedded_page
+    Starting --> HostError : server_start_failed [current_generation] / show_host_error
+    Starting --> Closing : close_or_retry [live_host] / cancel_child_start
+    PageReady --> PageReady : navigate_or_refresh [live_session] / reload_same_session_page
+    PageReady --> HostError : session_process_died [live_session] / close_stale_view_and_report
+    PageReady --> Closing : last_view_closed [no_views] / stop_owned_server
+    HostError --> Starting : retry_session [host_action] / new_session_generation
+    HostError --> Closing : close_entry [live_host] / release_handles
+    Closing --> Idle : cleanup_done [child_reaped] / reset_session
+    Idle --> [*] : destroy_entry [host_disposed] / finish

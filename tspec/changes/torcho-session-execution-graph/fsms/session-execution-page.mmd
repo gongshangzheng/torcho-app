@@ -1,0 +1,39 @@
+%% tspec-fsm: mode=full target=session-execution-page
+stateDiagram-v2
+    state "Loading" as Loading
+    state "Ready" as Ready
+    state "Refreshing" as Refreshing
+    state "Stale" as Stale
+    state "Error" as Error
+    state "Closed" as Closed
+    note right of Loading
+        Identity is page instance plus generation and root node UUID.
+        Frontend never computes runtime or permission state.
+        Any state and event pair not listed is rejected without effects.
+    end note
+    note right of Stale
+        Prior snapshot is explicitly labelled stale until a full snapshot succeeds.
+        Ready disconnect with a retained snapshot enters Stale; Ready with no usable snapshot enters Error.
+        Reconnect is initiated only from Stale or Error through Refreshing for a full snapshot load before returning to Ready.
+    end note
+    note right of Closed
+        Subscriptions and pending callbacks are disposed; late replies are ignored.
+    end note
+    [*] --> Loading : open_page [valid_scope] / begin_full_load
+    Loading --> Ready : snapshot_ok [current_generation] / render_core_snapshot
+    Loading --> Error : load_failed [current_generation] / show_projection_error
+    Loading --> Closed : close_page [live_page] / cancel_and_dispose
+    Ready --> Refreshing : scope_or_graph_changed [live_page] / start_new_generation
+    Ready --> Stale : connection_lost_with_snapshot [has_snapshot] / mark_stale_and_keep_snapshot
+    Ready --> Error : connection_lost_without_snapshot [no_usable_snapshot] / clear_and_report_connection_error
+    Ready --> Closed : close_page [live_page] / dispose_subscriptions
+    Refreshing --> Ready : snapshot_ok [current_generation] / replace_snapshot
+    Refreshing --> Stale : refresh_failed [has_prior_snapshot] / mark_stale_and_report
+    Refreshing --> Error : refresh_failed [no_prior_snapshot] / clear_and_report
+    Refreshing --> Refreshing : scope_or_graph_changed [live_page] / supersede_generation
+    Refreshing --> Closed : close_page [live_page] / cancel_and_dispose
+    Stale --> Refreshing : reload_or_reconnect [live_page] / start_new_generation
+    Stale --> Closed : close_page [live_page] / dispose_subscriptions
+    Error --> Refreshing : retry_requested [live_page] / start_new_generation
+    Error --> Closed : close_page [live_page] / dispose_subscriptions
+    Closed --> [*] : dispose [resources_released] / finish

@@ -1,0 +1,41 @@
+#+TITLE: Torcho App 与 Core 双仓品牌核验
+
+* Why
+
+事项 188 是双仓品牌核验。App 提交 ~dcd0ed829694b40b95d3be6f4c9dd2ec5a5468a3~ 已合入 ~origin/master~（已用 ~git merge-base --is-ancestor~ 核实），但它只改了三行字符串：~defaults/frame/palette/main.js:44~ 的调色板搜索关键词、~distribution/install.ps1~ 的 ~Fail~ 前缀（~torcho: ~）与 ~distribution/install.sh~ 的 ~fail~ 前缀（~torcho: ~）。主线仍有大量用户可见的 ~Herdr~ / ~Herdr 98~ 字样，同时 Core 两个安装/品牌方案与冻结 Wiki 对 Core macOS 应用包名和入口链接的说法互相冲突。品牌核验必须先定义“用户可见品牌”与“技术标识/迁移来源/上游致谢豁免”的精确边界，再对最终安装产物实跑验证，不能用一次宽泛 grep 或三行补丁结案。
+
+* What Changes
+
+- 在 App 侧建立带分类豁免清单的品牌核验契约：明确哪些用户可见位置必须显示 Torcho、哪些技术名/协议名/环境变量/路径/上游致谢/迁移来源允许保留 herdr 字样、哪些条目属于待 owner 裁决项。
+- 核验 Core 已合入 ~torcho-debrand-herdr~ 品牌契约与用户可见安装产物的实际一致性，并暴露它与 Core ~install-torcho-core-app~（事项 195，主线只有 ~proposal.org~ 和元数据）以及冻结 ~task-graph-design-wiki~ 的三方命名冲突。
+- 规定真实安装版核验方法：App 在 macOS（~Torcho.app~，~dev.torcho.app~）和 Windows（安装目录、开始菜单快捷方式、Installed Apps 注册表项）真实安装后遍历 GUI 表面与 CLI 输出；Core 对安装后的 ~hc~ / ~herdr-core~ / ~torcho~ 实际二进制做帮助、提示、权限说明与品牌展示核验，同时验证内部协议与配对标识未被误改。
+- 所有核对与安装验收任务保持未完成，冲突裁决用 ~WAITING~ 决策门阻断。
+
+* Non-Goals
+
+- 不在本 Change 重写 Core 代码、脚本、Info.plist、crate 名或二进制名；Core 侧文案修改归属 Core 的 ~torcho-debrand-herdr~（若涉及安装产物路径则归属 Core 事项 195 的完整 Change）。
+- 不修改 App 布局 ID（如 ~main~、~win98~、~torcho~）或用户已保存布局引用，不把布局显示名与布局 ID 混为一谈。
+- 不盲目替换技术 URL、环境变量或标签键；不把开发构建或未安装归档当作已交付品牌版本。
+
+* Capabilities
+
+** New Capabilities
+
+- ~brand-surface-verification~：双仓品牌分类豁免清单、用户可见文案核验、内部契约不变量保护与最终安装版品牌实跑验收。
+
+** Modified Capabilities
+
+无。
+
+* Impact
+
+若后续执行文案收口，涉及 ~defaults/frame/settings/pages/look.js~、~defaults/frame/palette/main.js~、~defaults/mods/win98/*~、~defaults/frame/welcome/main.js~、~defaults/frame/settings/pages/herd.js~、~README.md~ 等用户可见文案及测试；Core 侧涉及 ~torcho-debrand-herdr~ 列出的文档、macOS 权限用途说明与 12 处源文件提示语。任何 UI 默认显示名变更需确认不改变存储的布局 ID 与用户配置；内部协议、环境变量和 mod 模块名 ~herdr~（~herdr.d.ts~）保持不变。
+
+* Open Questions
+
+- Core macOS 包名与入口三方冲突（必须 owner 裁决，裁决前不得声称双仓品牌一致）：
+  1. Core ~torcho-debrand-herdr~（Core ~origin/master~ 有完整包、6 个任务全 ~TODO~）明确要求保留 ~Herdr Core.app~（bundle id ~dev.herdr.core~）以及 ~$HOME/.local/share/herdr-core/...~，二进制 ~herdr-core~、~hc~ 不变。
+  2. Core ~install-torcho-core-app~（item 195，Core ~origin/master~ 只有 ~proposal.org~，无 ~design.org~、spec 或 ~tasks.org~）要求改为 ~$HOME/.local/share/torcho-core/active/Torcho Core.app~、显示名 ~Torcho Core~、移除 ~$HOME/.local/bin/herdr-core~ 兼容软链，bundle id 保留 ~dev.herdr.core~、包内可执行文件保留 ~herdr-core~。
+  3. 已冻结的 torcho-spec Change ~task-graph-design-wiki~（已合入 ~origin/main~）在正文采用 ~$HOME/.local/share/torcho-core/active/Torcho Core.app~ 路径，却又写明安装脚本在 ~$bin/herdr-core~ 不存在时创建指向 ~current/Contents/MacOS/herdr-core~ 的软链——与 ~install-torcho-core-app~“不保留 ~$bin/herdr-core~ 软链”直接矛盾，与 ~torcho-debrand-herdr~ 的 ~Herdr Core.app~ 也矛盾。
+- App 布局显示名与 Win98 皮肤字样：~look.js:7~ 与 ~palette/main.js:157~ 的 ~LOOKS~ 把布局 ID ~main~ 显示为 ~Herdr~、~win98~ 显示为 ~Herdr 98~（~README.md:89~ 亦如此描述），~defaults/mods/win98/~ 内 About、欢迎、任务栏、游戏菜单等十余处用户可见标题写 ~Herdr 98~。owner 需要决定：布局 ID 保持 ~main~/~win98~ 不变的同时，显示名是否改为如 ~Classic~ / ~Torcho Classic~ 与 ~Win98~ / ~Torcho 98~，还是作为布局主题专名豁免。~install-torcho-core-app~ 之外 App 既有布局分支 ~0ea4aa5~ 已合入主线，不能当作未合入候选忽略。
+- 迁移来源与外部域名文案：欢迎页 ~defaults/frame/welcome/main.js:320,322~ 的 “Coming from herdr?”、“Your herdr workspaces stay where they are” 属于指向旧产品的迁移说明还是需改写的品牌露出？~defaults/frame/settings/pages/herd.js:401-402~ 的 ~https://cloud.herdr.dev~ 和显示文案 ~cloud.herdr.dev ↗~ 是否为仍有效的外部服务域名（未在本轮联网核验，不应改写成未确认的域名）？“Herd status”等 ~Herd~ 字样是否属于产品品牌展示？

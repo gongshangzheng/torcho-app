@@ -1,0 +1,44 @@
+#+TITLE: Session 执行树独立页面
+
+* Why
+
+当前主线的任务图能力（209）围绕 tspec Change 的 ~tasks.org~ 任务依赖展开，Core 的 Agent/Run 组织树与运行执行图又不是同一概念。用户需要一个独立的 Session 执行树页面：以当前 Session 对应的 Core runtime 节点为视图根、限定在明确 worktree 范围内，展示真实运行节点、派发/复用/重试/接管关系和无悬空拓扑，并支持受权跨 worktree 跳转。
+
+上游已有两份对齐目标，但都未实现完成：
+
+- torcho-core Change ~runtime-node-graph~（已合入 Core ~origin/master~ 但全部任务 ~TODO~）：定义 ~node_kind~（~root~、~task~、~prompt~、~verify~、~command~、~decision~）、只读 ~node.graph~ RPC 与 ~torcho get <node_uuid> --graph~；由 Core 派生 ~spawned~、~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~ 边。当前 Core 契约仅在 command Node 视图定义结果字段 ~termination_reason~（~succeeded~、~failed~、~timeout~、~canceled~）与 ~exit_code~（及 ~worktree_uuid~（若有））；非 command 节点的通用 ~worktree_uuid~ 与结果字段属于 App 等待门要求 Core 明确交付的扩展，App 不预推定。
+- torcho-spec Change ~specviz-research-graphs~（当前仅在 ~design-233-research~ 工作树未跟踪草案中，~#+STATUS: draft-awaiting-owner-review~，基线提交 ~094182b160824bbe03ca05d6614ba14bb14ebc26~）：定义问题图、知识推理图和执行图三图分离，执行图复用 Core ~runtime-node-graph~，跨图跳转与折叠经授权且不在前端复制运行状态。
+
+* What Changes
+
+- 新增 App 的 Session 执行树独立页面能力 ~session-execution-graph~：独立页面身份、当前 Session 视图根、显式 worktree 范围、无悬空节点/边、Core 运行边语义渲染、受权跨 worktree 导航与失败关闭提示。
+- 衔接 torcho-core ~gpui-native-diagram-panel~ 的 ~torcho-viewer~ 多视图宿主（Core 宿主 ~web/torcho-viewer~、API 前缀 ~/api/viewer/v1~、App 命令 ~torcho_viewer.open/close/status~ 与 ~torcho_viewer.native_*~）：Session 页拥有独立页面路由与入口，同时允许从 ~torcho-viewer~ 多视图导航打开同一 Session 页面，不复制 Change/Spec/FSM 视图。
+- 与 ~specviz-research-graphs~ 的问题/知识/执行三图通过显式跨图引用对齐，Session 页只负责执行投影，不重算研究结论或权限。
+- 消费 Core 按主体授权过滤后的 ~node.graph~ 投影，并明确区分当前任务图（~tasks.org~ waves）、冻结 Wiki（只读设计原则，不覆盖）、独立 Session 执行图和 Research 三图（问题、知识推理、Research 执行图）四个视图域；区分 ~spawned~ 主父链失败关闭与普通跨边越界隐藏计数。
+- 所有实现、GUI 与最终安装版验收任务保持未完成；上游 Core 投影可用性与页面宿主裁决通过 ~WAITING~ 决策节点阻断后继任务。
+
+* Non-Goals
+
+- 不实现 Core 调度、租约、节点状态机或边写入；客户端和 Agent 不直接写 ~edge_kind~ 或边端点。
+- 不把 Session 执行树画成 ~tasks.org~ 任务依赖图，也不与 ~parent_agent_uuid~ 组织树混为一图。
+- 不在前端推导权限、重试、接管、完成或交付状态，不修改冻结 Wiki 契约。
+
+* Capabilities
+
+** New Capabilities
+
+- ~session-execution-graph~：Session 视图根、worktree 范围、Core 执行投影渲染、无悬空过滤、受权跨 worktree 导航和 ~torcho-viewer~ 多视图衔接。
+
+** Modified Capabilities
+
+无。
+
+* Impact
+
+需要新增 App 页面入口与宿主桥（可能复用 ~torcho-viewer~ 的 Web 宿主与命令面，具体挂载方式待 Can/owner 裁决）、Core ~node.graph~ 客户端查询与事件刷新、跨 worktree 打开路由、~defaults/AGENTS.md~ 与 ~src/SKILL.md~ 更新；若新增共享 mod API 需 Can 批准并更新 ~api/~ 声明。
+
+* Open Questions
+
+- 独立页面与 ~torcho-viewer~ 宿主的组合形态：独立 App 页面路由复用 ~torcho-viewer~ 前端包，还是 ~torcho-viewer~ 中一个独立顶层页面标签（禁止塞进任务 waves 视图）？
+- 接管（takeover）在 Core 最终契约中对应 ~handed_off_to~、~supersedes~ 还是独立关系？复用 Agent 的跨 Run/跨 Node 标识在 ~node.graph~ JSON 中如何暴露？
+- Core ~runtime-node-graph~ 的按 worktree 按需服务、重启恢复和跨域授权查询最终 RPC 字段与事件名尚未实现定稿。

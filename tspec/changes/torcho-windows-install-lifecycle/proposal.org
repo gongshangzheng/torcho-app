@@ -1,0 +1,45 @@
+#+TITLE: Windows 安装升级、替换卸载与会话保护
+
+* Why
+
+本 Change 负责事项 219 的 Torcho App Windows 安装器、重装/升级、卸载与应用内更新通道及会话保护设计，所有验收仅设计不执行。基准为本仓 ~origin/master~ ~e80f974b98ce3b52df127b22cb9348af0205702a~。只读核对主线 ~distribution/install.ps1~、~distribution/uninstall.ps1~、~src/update.rs~、~src/main.rs~ 与 ~scripts/package~ 发现以下事实与缺陷：
+
+- ~distribution/install.ps1~ 仅支持 ~AMD64~，依赖 ~curl.exe~ 与 ~System32\tar.exe~；非管理员安装到 ~%LOCALAPPDATA%\Programs\torcho-app~，下载 ~$releases/app/latest.json~ 的 ~targets["windows-x86_64"]~ 归档并以 .NET 流式 SHA-256 校验（兼容 PowerShell 5.1 与 7）。下载 URL 只在同源且无 query/fragment 时追加 ~src=install~ 或 ~src=reinstall~。用户 PATH 以 ~DoNotExpandEnvironmentNames~ 保留原 RegistryValueKind 且不重复追加。仅当本地标准路径 ~%LOCALAPPDATA%\Programs\herdr-core\herdr-core.exe~ 与 PATH 都无 Core 时才拉取 Core 安装脚本，Core 安装失败只警告不回滚 App。
+- ~install.ps1~ 提交阶段先 ~Rename-Item $dir $dir.old~ 再 ~Move-Item~ 新目录，但没有异常补偿：Move 失败会留下旧版在 ~.old~、~$dir~ 缺失和快捷方式失效，重跑还会先删除 ~$dir.old~ 丢掉最后可用副本。归档完整性/顶层路径逃逸检查与 ~-RegisterVersion~ 仅 ~Write-Warning~ 的失败语义也未收紧。
+- ~distribution/uninstall.ps1~ 注册 HKCU ~...\Uninstall\Torcho~（~DisplayName='Torcho'~、~Publisher='Torcho, Inc.'~），但 ~Get-TorchoInstallArtifacts~ 使用 ~$name.old*~、~$name.new*~ 等裸前缀通配，会误删同级 ~torcho-app.old-backup~、~torcho-app.newton~ 等用户目录。~Remove-TorchoApp~ 只对可执行文件路径直接位于安装目录的进程做 CloseMainWindow(3s)/Kill(5s) 并在关闭后重枚举（方向正确），但文件清理与注册表/目录删除顺序在最后删 ~$dir~ 因外部进程 CWD 锁定失败时，会留下已删除 Installed Apps 入口和 ~uninstall.ps1~ 的残留目录。
+- ~src/update.rs~ 已有 ~.new.json~ receipt 与暂存 exe ~--version~ 一致性校验（~staged_version~，~:629~）、~swap~ 回滚（~:738~）、启动离开安装目录 CWD（~leave_install_folder~，~main.rs:167~ 调用）以及启动即移除 ~HERDR_APP_UPDATE_EXPECTED~ 防重复重启的机制；但 ~leave_install_folder~ 挡不住子终端之后 cd 进安装目录造成 rename 锁定失败，且正式包默认未启用更新。
+- ~scripts/package:51-53~ 注释说明在 Torcho 发布通道就绪前应用内更新与遥测关闭（Wave 4），cargo build 未设置 ~HERDR_APP_RELEASE~，因此 ~checks_app()~（~src/update.rs:108-114~）在正式归档默认关闭应用内更新；这与 ~README.md:106-112~ 所述“Automatic 每小时检查更新”不一致。
+- 安装/重装/更新/卸载全过程必须保护既有 Core 与托管终端会话、Core 安装目录、App 用户配置目录（Windows 同样为 ~$HOME\.config\torcho-app~，~src/mods.rs:64-74~）和 Core 配置目录。193（~00effe4~ 原型）与 198（GPUI 历史设计）均不作为本项交付证据，最终只有正式安装版在干净 Windows x64 隔离 VM 实跑通过才能结清 219。
+
+* What Changes
+
+- 补齐安装器两阶段提交补偿与回滚：暂存验证完整归档结构、SHA-256、必需可执行文件与卸载脚本；~$dir -> $dir.old~ 后任一步失败恢复原 ~$dir~、保留旧快捷方式可用并抛出 ~torcho: ~ 前缀非零错误。
+- 收窄 ~.old~/~.new~/安装暂存~ 清理所有权规则，禁止裸前缀通配误删同级目录；卸载器只操作安装根与已确认归属暂存目录内的进程，任何清理失败保留可重试入口，完全卸载清理所有安装痕迹但保留 Core、运行中的 Core 终端与用户配置。
+- 裁决并统一应用内更新发布通道与文档：要么接通 ~HERDR_APP_RELEASE~ 和匹配的 ~app/latest.json~ 索引并实机验证 receipt/swap 回滚/单次重启保护/Installed Apps 版本刷新，要么明确关闭应用内更新并修正 ~README.md~ 与安装器注释。
+- 所有 Windows 实机验收只在隔离 Windows x64 VM 与本地测试镜像源执行，使用 PowerShell 5.1 与 7 双运行时；所有任务保持 TODO，不设伪造完成。
+
+* Non-Goals
+
+- 本轮不修改安装器脚本、~src/update.rs~、打包脚本或测试，不启动 Windows、不部署、不运行安装/卸载、不访问远程发布系统。
+- 不负责 Core 自身安装包与可执行文件改名裁决（由 Core 188/195 相关 Change 处理，App 侧只验证检测到 Core 时不覆盖、不破坏现有 Core 与终端）。
+- 不把历史设计或原型（193/198）或未执行的 PowerShell 静态检查视为已交付。
+
+* Capabilities
+
+** New Capabilities
+
+- ~windows-install-lifecycle~：Windows x64 安装/重装升级原子提交与回滚、暂存清理归属、卸载可重试与系统痕迹清理、应用内更新通道一致性及 Core/终端/配置保护。
+
+** Modified Capabilities
+
+无。
+
+* Impact
+
+影响 ~distribution/install.ps1~、~distribution/uninstall.ps1~、~src/update.rs~、~scripts/package~、~README.md~ 与 Windows 隔离安装测试；不涉及 GPUI App core 布局或 mod API 扩展。若安装器行为或公开设置/环境变量说明改变，按仓规同步 ~defaults/AGENTS.md~ 与 CHANGELOG 发布说明。
+
+* Open Questions
+
+- 正式包是否启用 ~HERDR_APP_RELEASE~ 应用内自动更新通道，还是 219 仅交付安装器脚本升级并明确关闭/改写 README 自动更新描述？需 owner/Can 裁决。
+- 正式归档缺少 ~uninstall.ps1~ 或 Installed Apps 注册失败时，安装器是否必须从“仅 ~Write-Warning~”改为整体失败并回滚？本设计默认正式版必须提供有效卸载入口。
+- 升级自旧安装器时，对历史无归属标记的 ~$name.old~ 与 ~$name.new~ 目录采用何种一次性兼容识别规则，才能既不误删用户目录又清理旧版残留？归属标记格式待确认。

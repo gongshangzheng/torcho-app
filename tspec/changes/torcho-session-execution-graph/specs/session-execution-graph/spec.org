@@ -1,0 +1,111 @@
+#+TITLE: Session 执行树独立页面规格
+
+* Purpose
+
+定义以当前 Session 为根、按 worktree 范围渲染 Core runtime-node-graph 投影的独立执行树页面，包括无悬空拓扑、Core 边语义、受权跨 worktree 导航、Research 三图与 torcho-viewer 衔接以及失败关闭边界。
+
+* ADDED Requirements
+
+** Requirement: 独立页面以当前 Session 为视图根并显式限定 worktree 范围
+系统 SHALL 提供独立的 Session 执行树页面身份与入口，默认以当前 Session 的 Core runtime 根节点为视图根、以当前 Session 所属 worktree 为范围。页面 SHALL 显示当前根节点标识、worktree 范围与数据实时性状态；该页 SHALL NOT 用 ~tasks.org~ 任务依赖图或 Agent 组织树替代。
+
+*** Scenario: 打开当前 Session 独立执行页
+- *GIVEN* 当前 Session 在 worktree W 下包含一个 Core 根节点 R 和两个子节点
+- *WHEN* 用户打开 Session 执行树独立页面
+- *THEN* 页面以 R 为视图根并只渲染 scope 为 W 的授权执行节点与闭合边
+- *AND* 页面显示根标识与 worktree W，且不把任务 waves 或纯组织父子关系混入主树
+
+*** Scenario: 显式切换视图根保持根可见
+- *GIVEN* 页面当前展示以 R 为根的子树
+- *WHEN* 用户选择子节点 C 作为新的深入视图根
+- *THEN* 页面以 C 为新视图根加载并保留返回根 R 的面包屑导航
+- *AND* 若 C 不在新返回快照中则显示显式错误而非伪造根节点
+
+** Requirement: 拓扑闭合且无悬空节点或边
+页面 SHALL 只渲染有效唯一 UUID 节点。非 ~spawned~ 普通跨边端点被范围或权限过滤时 SHALL 隐藏并只显示计数诊断，不建幽灵节点；但当前根/焦点节点的 ~spawned~ 主父链缺失、伪造根、重复 UUID 或 ~spawned~ 主树端点缺失 SHALL 拒绝整图并进入 Error。
+
+*** Scenario: 过滤掉对端后不产生悬空边
+- *GIVEN* Core 返回的 ~spawned~ 主父链完整，且节点集合 {A, B} 之外有一条非 ~spawned~ 普通跨边（如 ~depends_on~ 或 ~retry_of~）指向被过滤的集合外 UUID X
+- *WHEN* 页面适配层构建可见图
+- *THEN* 可见边列表中不存在指向 X 的边，也不存在代表 X 的占位节点
+- *AND* 页面仅显示非敏感的隐藏边计数或权限提示
+
+*** Scenario: 节点身份损坏拒绝整图
+- *WHEN* 返回快照包含重复节点 UUID、空 UUID 或缺少当前请求的根节点
+- *THEN* 页面进入错误状态且不渲染部分猜测拓扑
+
+*** Scenario: 主父链缺失拒绝整图
+- *GIVEN* 当前深入视图根为子节点 C，Core 返回节点缺少 C 到 Session 根之间必要的 ~spawned~ 祖先链节点（或某条 ~spawned~ 边端点不在节点集合内），但普通跨边可隐藏
+- *WHEN* 页面适配层校验 ~spawned~ 主父链完整性
+- *THEN* 页面拒绝整份快照并进入错误状态，不按普通越界跨边仅计数跳过
+- *AND* 不伪造祖先节点、不把 C 提升为无来源的根或仅丢弃该 ~spawned~ 边继续渲染
+
+** Requirement: 忠实呈现 Core 运行边与结果语义
+主树 SHALL 仅由 ~spawned~（creator 到 created）构成并保持单主父无环；跨边按 Core 原义方向渲染。~node_kind~ 与 ~state~ 来自 Core；~termination_reason~ 与 ~exit_code~ 仅在 Core 结果视图已提供这些字段的节点类型（当前为 command Node 或 Core 后续明确扩展的类型）上展示，其它节点只显示 Core 状态。前端 SHALL NOT 重算运行、权限或复用状态。
+
+*** Scenario: 重试与接管关系不覆盖历史
+- *GIVEN* Core 结果视图节点 O（command Node）以 ~termination_reason: failed~ 结束，command 节点 N 通过 ~retry_of~ 指向 O，另有节点 S 经 ~handed_off_to~ 指向后继 T
+- *WHEN* 页面渲染并查看详情
+- *THEN* O 显示 Core 返回的 ~termination_reason: failed~ 且不被 N 覆盖，N 按自身 Core 状态/已提供结果字段展示，重试边方向为 N 到 O
+- *AND* 接管边方向为源到后继且两端 UUID 与 Core 一致，未观测退出码时不显示猜测的退出码
+
+*** Scenario: 非结果视图节点不臆造结果字段
+- *GIVEN* Core 返回一个非 command 且未带结果视图的 Agent/task 节点，仅有 ~state~、~node_kind~、~title~ 等字段
+- *WHEN* 页面适配器映射该节点详情与列表徽标
+- *THEN* 只展示 Core 提供的 ~state~ 等字段，~termination_reason~ 与 ~exit_code~ 留空不展示猜测值
+- *AND* 若产品要求展示该类节点的 ~termination_reason~，以 WAITING 门记录的 Core 契约扩展交付为准
+
+*** Scenario: 同名 Agent 复用需显式依据
+- *GIVEN* 两个不同 UUID 的节点具有相同显示名称但 Core 未返回复用关联标识
+- *WHEN* 页面构建图模型
+- *THEN* 两者保持为独立节点且不标注为已复用同一运行实体
+
+** Requirement: 跨 worktree 导航必须先授权且服务端复核
+从 Session 页发起跨 worktree 跳转或展开时，SHALL 由宿主先校验目标 worktree 访问权限，并由 Core/服务端在目标查询中再次执行权限过滤。未授权时 SHALL 失败关闭并仅显示缺失权限与裁决提示，不查询或渲染目标内部详情；授权后 SHALL 以目标 worktree 的新 scope 独立加载目标视图，不拼接源 worktree 缓存。
+
+*** Scenario: 未授权跨 worktree 跳转被拒
+- *GIVEN* 用户只有 worktree A 权限而对 worktree B 无运行图权限
+- *WHEN* 用户点击指向 worktree B 节点的跨域关系或链接
+- *THEN* 页面停留在当前 scope 并显示 ~authorization_missing~ 和权限提示
+- *AND* 不显示目标 B 的节点状态、日志、终端地址或内部子树
+
+*** Scenario: 授权后按目标 worktree 独立打开
+- *GIVEN* 用户对 worktree B 具有 ~runtime~ 读取权限且目标节点 UUID 为 T
+- *WHEN* 跨 worktree 导航获得批准
+- *THEN* 宿主在 worktree B scope 下打开或聚焦独立 Session 页并以授权查询加载 T 所在子树
+- *AND* 页面中不包含未经目标 scope 授权的源 worktree 节点
+
+** Requirement: 与 Research 三图和 torcho-viewer 衔接而不复制状态
+Session 页与 torcho-spec ~specviz-research-graphs~ 的执行图 SHALL 共享 Core ~runtime-node-graph~ 作为运行状态唯一来源。跨图跳转 SHALL 使用带 source/target UUID、关系类别、scope/version 与授权引用的显式引用；Core 投影不可用、版本不符或未授权时目标视图保持关闭并显示错误。页面 SHALL 能通过公开入口与 ~torcho-viewer~ 多视图互相打开，不读取其私有内部状态。
+
+*** Scenario: 研究图跳转执行页复用 Core 投影
+- *GIVEN* Specviz 知识图中一个 EXP 节点持有已授权的 ~EXP-runtime~ 引用指向 Core 节点 T
+- *WHEN* 用户触发该引用
+- *THEN* 宿主打开 Session 执行页并以 T 为聚焦目标渲染 Core 返回的状态
+- *AND* Specviz 与 Session 页都不改写研究实体状态，也不把运行完成解释为假设成立
+
+*** Scenario: Core 投影不可用保持失败关闭
+- *WHEN* ~node.graph~ 服务不可用、权限被拒绝、契约版本不受支持或 Core 连接/订阅断开
+- *THEN* 首次加载失败或 ~Ready~ 但无可用快照时进入 ~Error~；~Ready~ 或刷新中已有快照且断连时进入 ~Stale~ 保留旧图并显著标注非实时
+- *AND* 断连恢复只从 ~Stale~（~reload_or_reconnect~）或 ~Error~（~retry_requested~）经 ~Refreshing~ 发起全量 ~node.graph~ 拉取成功后才回 ~Ready~，不依赖断线增量补齐
+
+*** Scenario: 与 torcho-viewer 多视图互跳
+- *GIVEN* ~torcho-viewer~ 多视图宿主已打开一个 Change 视图
+- *WHEN* 用户从该宿主打开 Session 执行页，或从 Session 页请求打开公开支持的 ~torcho-viewer~ 视图
+- *THEN* 两次跳转均通过受支持的宿主入口完成并指向正确的稳定 ID
+- *AND* 不调用 ~task_graph.*~ 旧私有 overlay 来冒充本独立页面
+
+** Requirement: 消费 Core 授权投影并区分其它图与 Wiki 视图
+本页 SHALL 消费 Core 按认证主体有效权限过滤后返回的 ~node.graph~ 授权投影，宿主预检不替代 Core 过滤，前端也不自行拼接跨 worktree 节点。默认 ~worktreeScope~ 来自宿主已授权 Session 上下文并须由 Core 返回的 worktree 归属字段（一般节点 ~worktree_uuid~，属 Core 契约扩展）核对；缺失时失败关闭而不猜测。本页与当前任务图（~tasks.org~ waves）、冻结 Wiki（设计原则只读页）、Research 三图（问题、知识推理、Research 执行图）边界独立且不覆盖冻结 Wiki。
+
+*** Scenario: 四类视图边界清晰且不覆盖冻结 Wiki
+- *GIVEN* 用户可同时访问任务图、冻结 Wiki、本 Session 执行页和 Research 三图
+- *WHEN* 从各入口打开或互相跳转
+- *THEN* 当前任务图只展示 ~tasks.org~ 任务依赖，冻结 Wiki 只展示只读设计原则且不被本页替换或内嵌覆盖
+- *AND* 独立 Session 页只展示 Core runtime 执行投影；Research 问题/知识推理图保留研究实体语义，Research 执行图与本页共享同一 Core runtime 投影而非各自复制状态
+
+*** Scenario: worktree 归属缺失时不从前端猜测
+- *GIVEN* Core ~node.graph~ 响应中的非 command 节点没有通用 ~worktree_uuid~ 归属字段，或其归属不在已授权 worktree 集合内
+- *WHEN* 页面适配层构建默认 worktree 范围视图
+- *THEN* 页面拒绝把该节点按路径、终端名、~parent~ 或标题归入当前 worktree
+- *AND* 归属契约未由 Core 提供前相关实现保持被 WAITING 门阻断，或按 Core 已明确授权的单 worktree 响应范围整体显示而不逐节点猜归属

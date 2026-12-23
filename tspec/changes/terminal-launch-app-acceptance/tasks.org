@@ -1,0 +1,46 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+* WAITING 确认 Core 启动结果/错误细分契约与 owner/Can 落位兼容裁决
+:PROPERTIES:
+:ID: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
+:KIND: decision
+:OPTIONS: approve, revise, defer
+:REASON: Core 结构化启动结果与超时契约未定稿且 place 兼容与未落位呈现待裁决
+:END:
+外部裁决门：上游 Core terminal-launch-timeout-placement 等 Change 明确 launched/timeout/failed/unknown 终态不可被迟到证据覆盖的契约、cwd 缺失 vs 缺程序 vs EINTR 的结构化区分、无进程保证与超时默认；owner/Can 裁决 terminal.open 非法 place 是否报错、是否支持显式 pane 参数、已启动未落位进程的可见回退/收养呈现；协调者核对 Core 主索引（Core 侧修订）中 222 与 230 的编号映射（App 保持本事项 222 编号并保留依赖等待，不自行改号）。
+** Acceptance Criteria
+记录 Core 主线 commit 与结构化字段定义、owner/Can 对 place/pane/未落位呈现的批准结论及编号对齐说明；覆盖 Scenario: 非法 place 的处理有明确契约依据。
+* TODO 在 src/hc.rs 区分 NoReply/超时类型与按 attempt 标签只读对账
+:PROPERTIES:
+:ID: 1f9e9a41-a43a-4a22-af48-3175225868a8
+:DEPENDS_ON: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
+:END:
+实现类型化无回复/超时错误（不用消息子串比较），把 Core 启动请求结果 coreRequestResult（含 timeout/unknown）作为不可变字段保存，后续对账只写 appObservation，绝不把 timeout 重算为 launched；支持带超时的 terminal.run 与按唯一 herdr.launch attempt 标签只读查询 terminal.list（同时识别 live 与刚 finished 记录），设计宽限窗口内的事件+查询对账，绝不重新发送 terminal.run。
+** Acceptance Criteria
+真实 socket/RPC 夹具覆盖迟到回复、查询早于迟到 spawn、启动后立即退出、多匹配异常，并断言宽限内找到终端后 coreRequestResult 仍为 timeout/unknown 而 appObservation 独立更新；覆盖 Scenario: Core 在 App 超时后迟到启动但 App 只运行一次、Scenario: 对账宽限耗尽仍未知时不伪装确定失败也不重跑、Scenario: 启动后迅速退出的进程不被误报为从未启动。
+* TODO 重构 start_launch/commit_launch 为单次 complete_launch 并保护未落位进程
+:PROPERTIES:
+:ID: 08119d05-9aa6-49d3-9cc4-84f47c2c264d
+:DEPENDS_ON: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
+:END:
+实现准备期目标 pane/machine/space/cwd 意图固定、显式 pane/place 参数按裁决处理、唯一 complete_launch 路径，统一 same_view 不抢焦点、连接代际变化/draining 处理以及已启动未落位进程绝不 kill；按 launch-attempt FSM 使用 ObservedPlaced/ObservedUnplaced/RequestUnknown 观测状态并在 UI/返回值同时呈现原 Core 请求终态（timeout 不改写）与后续观测事实；删除与注释矛盾的 kill 分支，重写 run_following_folder 的严格目录回退条件。
+** Acceptance Criteria
+集成测试与隔离 Core 断言在目标关闭、视图切换、代际变化、外盘回退/EINTR/超时/缺程序下无 terminal.kill 误杀和零盲重跑；覆盖 launch-attempt FSM 全部迁移、Scenario: Core 连接代际变化或导航切换不丢进程也不抢焦点、Scenario: 元数据或文档暂缺时已启动终端保留、Scenario: 远端不可达与请求状态不明分开诊断 以及前四个 Requirement 的其余场景。
+* TODO 运行隔离真实 Core 的启动故障矩阵集成测试
+:PROPERTIES:
+:ID: a0d335ec-6545-40a1-80eb-6f15cd7a6283
+:DEPENDS_ON: 1f9e9a41-a43a-4a22-af48-3175225868a8, 08119d05-9aa6-49d3-9cc4-84f47c2c264d
+:END:
+启动真实隔离 Core 进程与可控延迟/故障夹具，在临时卷/模拟挂载点（不触碰真实外盘）与合成 Space 上跑全部超时、迟到 spawn、目标关闭、EINTR/目录/程序失败矩阵，检查 Core 进程存活与窗口 cwds/布局一致性。
+** Acceptance Criteria
+Scenario: right 与 down 分栏落在发起时的目标 pane 而非完成时焦点、Scenario: 分栏保持目标 pane 的机器边界、Scenario: 启动期间关闭目标 pane 后进程仍存活、Scenario: 元数据或文档暂缺时已启动终端保留、Scenario: 继承外盘目录不可用时回退一次 home 并显示真实 cwd、Scenario: 显式外盘目录失败不静默换目录、Scenario: 缺程序、EINTR 或 holder 超时不触发目录回退重试、Scenario: 远端不可达与请求状态不明分开诊断 全部实测通过并记录 Core 进程存活清单。
+* TODO 在最终目标安装版实跑完成 222 App 侧验收
+:PROPERTIES:
+:ID: 6ef785db-4ed3-4cdd-970e-1add1155d2ad
+:DEPENDS_ON: a0d335ec-6545-40a1-80eb-6f15cd7a6283
+:END:
+将正式签名 App 安装到隔离目录并使用实际安装的 Core 版本，在隔离 App home 下完成全部端到端启动与外盘场景，核对无生产进程干扰；区分未提交 launch-reconcile 候选、主线现状与最终安装版。
+** Acceptance Criteria
+Scenario: 安装版端到端启动故障矩阵验收 通过；保存安装路径、二进制版本/哈希、RPC 调用次数证明、进程存活检查和 UI 截图后才可提请关闭 222。

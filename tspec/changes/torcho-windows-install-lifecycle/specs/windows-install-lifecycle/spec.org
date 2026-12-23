@@ -1,0 +1,87 @@
+#+TITLE: Windows 安装生命周期规格
+
+* Purpose
+
+定义 Torcho App 在 Windows x64 上的全新安装、重装/升级、原子替换与回滚、附属物清理所有权、卸载失败可重试、应用内更新通道与替换契约、Core/终端/用户配置保护以及仅在隔离 Windows 实机最终安装版上结清的验收标准。
+
+* ADDED Requirements
+
+** Requirement: 全新安装非管理员可完成且包与路径完整受控
+安装器 SHALL 在 Windows x64（~AMD64~）普通用户权限下把应用安装到 ~%LOCALAPPDATA%\Programs\torcho-app~，在开始菜单创建指向安装内 ~torcho-app.exe~ 的 ~Torcho.lnk~，注册 HKCU Installed Apps（~DisplayName~ 为 ~Torcho~，版本与归档一致），并以保留原类型（如 ~ExpandString~）且不重复添加的方式更新用户 PATH。安装器 SHALL 使用系统 ~System32\tar.exe~ 与 SHA-256 校验归档，拒绝非 AMD64 平台并给出 ~torcho:~ 前缀错误；不得在 ARCH 非 AMD64 时写出半成品安装目录。
+
+*** Scenario: 干净非管理员环境全新安装
+- *WHEN* 在全新 Windows x64 测试账户中以 ~powershell -File install.ps1~ 或 ~irm | iex~（指向隔离测试镜像）执行安装
+- *THEN* ~$LOCALAPPDATA\Programs\torcho-app\torcho-app.exe~ 与 ~uninstall.ps1~ 存在且版本与镜像 ~latest.json~ 一致
+- *AND* ~Torcho.lnk~ 指向该 exe，HKCU ~...\\Uninstall\\Torcho~ 的 DisplayName 为 ~Torcho~、DisplayVersion 正确，用户 PATH 含该目录一次
+
+*** Scenario: 非 x64 或损坏归档不产生半安装
+- *GIVEN* 分别模拟进程架构非 ~AMD64~、SHA-256 不匹配、归档缺少 ~torcho-app\\torcho-app.exe~
+- *WHEN* 执行安装脚本
+- *THEN* 脚本以非零状态失败且错误以 ~torcho: ~ 开头（throw 文本前缀），原有 ~$dir~（若已存在）保持不变，PATH 与 Installed Apps 不被改坏
+
+** Requirement: 重装与升级原子替换且失败恢复原安装
+重复安装升级 SHALL 先暂存验证再替换安装根；替换中途失败时恢复原安装根、快捷方式与已改动的注册版本，返回 ~torcho:~ 非零错误且保留可用旧版。恢复旧版经 ~RollingBack -> Installed~ 回到 ~Installed~（不进 ~Partial~）；首次安装失败清洁回退经 ~Replacing -> Absent~ 回 ~Absent~；仅回滚本身失败或卸载清理残留且有恢复入口时进 ~Partial~。旧 App 运行中重装不中断旧进程，新安装就位后快捷方式指向新版本。
+
+*** Scenario: 重命名后 Move 失败自动回滚旧安装
+- *GIVEN* 已有一个可用的 v1 安装与指向它的 ~Torcho.lnk~，注入故障使 v2 在 ~$dir~ 改名为 ~$dir.old~ 后移动失败
+- *WHEN* 安装器执行提交阶段并处理异常
+- *THEN* ~$dir~ 恢复为原 v1 内容且 ~torcho-app.exe~ 可正常运行，快捷方式与 Installed Apps 版本指向恢复后的有效旧版（若注册版本已被改动则一并恢复）
+- *AND* FSM 经 ~Replacing -> RollingBack -> Installed~ 落回 ~Installed~ 而非 ~Partial~
+- *AND* 安装器返回非零且错误以 ~torcho:~ 开头，不遗留把 ~$dir~ 覆盖为半目录的状态
+
+*** Scenario: 首次安装提交失败清洁回退到未安装态
+- *GIVEN* 安装前安装根 ~$dir~ 原本不存在（首次安装），提交阶段注入故障或进入提交前失败且暂存目录可被清理
+- *WHEN* 安装器执行回退并清理暂存目录
+- *THEN* FSM 经 ~Replacing -> Absent~ 回到 ~Absent~，不进入 ~Installed~ 或 ~Partial~
+- *AND* 安装根、~Torcho.lnk~ 与 Installed Apps ~Torcho~ 键均保持不存在（或恢复安装前不存在状态），不遗留需要重试的卸载恢复入口，脚本返回 ~torcho:~ 非零错误
+
+*** Scenario: 旧版运行中重装或升级
+- *WHEN* v1 App 进程正在运行时执行 v2 安装器
+- *THEN* 新 v2 文件完整落到 ~$dir~ 且快捷方式/PATH/Installed Apps 指向或记录新版本，v1 运行进程未被强杀或立即中断
+- *AND* 用户退出 v1 后重新从开始菜单启动得到 v2，~.old~ 残留按可归属规则最终清理
+
+** Requirement: 暂存清理只删除有归属证明的目录
+安装器和卸载器清理 ~.old~、~.new~ 或安装暂存目录时 SHALL 只处理精确已知名称或带有可验证安装归属标记的目录，SHALL NOT 用无归属限制的 ~torcho-app.old*~、~torcho-app.new*~ 通配递归删除同级目录。位于其它目录中运行的同名 ~torcho-app~ 进程也不得被卸载器关闭或终止。
+
+*** Scenario: 同名前缀诱饵目录与外部同名进程不受损
+- *GIVEN* 安装根旁边存在用户目录 ~torcho-app.old-backup~ 与 ~torcho-app.newton~（内有重要测试文件），同时在另一非安装路径运行另一个名为 ~torcho-app.exe~ 的进程
+- *WHEN* 执行卸载器 ~Remove-TorchoApp~ 或重装清理逻辑
+- *THEN* 两个诱饵目录及其内容完整保留，外部路径的同名进程未被 CloseMainWindow 或 Kill
+- *AND* 安装根自身及确认归属的旧暂存目录被正确清理
+
+** Requirement: 卸载失败保留可重试入口且成功后彻底清理并保护会话
+卸载 SHALL 只关闭可执行文件位于安装根或已确认归属暂存目录内的 ~torcho-app~ 进程（先 CloseMainWindow 等最多 3 秒，再必要时 Kill 并等 5 秒），并在关闭后重新枚举附属物以覆盖退出时落盘的更新。任何清理中途失败（包括文件锁或外部进程 CWD 占用导致最后目录删除失败）SHALL 保留可用的重试入口（Installed Apps 注册项与 ~uninstall.ps1~ 或等价的已验证恢复副本）并向用户报告残余路径。完全卸载成功时 SHALL 移除安装目录及归属暂存目录、~Torcho.lnk~、精确匹配的用户 PATH 项和 ~...\\Uninstall\\Torcho~ 注册键，同时绝不删除 Core 安装、运行中的 Core 终端、App 用户配置目录或 Core 配置目录。
+
+*** Scenario: 清理中途文件锁定失败保留重试入口
+- *GIVEN* 卸载过程中安装目录内某文件被外部测试句柄锁定，或最后删除安装目录时因外部进程 CWD 锁定而失败
+- *WHEN* 卸载器抛错退出
+- *THEN* 用户仍能通过 Installed Apps 项或保留的卸载脚本再次发起卸载（或按明确给出的恢复入口完成清理），不会陷入无入口且 ~uninstall.ps1~ 已消失的半卸载状态
+- *AND* Core 进程与用户配置目录仍然存在
+
+*** Scenario: 完全卸载清理系统痕迹但保留终端与配置
+- *GIVEN* App 正在运行并托管 Core 中的活动终端，用户配置目录 ~$HOME\\.config\\torcho-app~ 中有自定义设置，且 Core 安装目录存在
+- *WHEN* 用户从 Windows Installed Apps 启动卸载并完成正常退出
+- *THEN* 安装根、~Torcho.lnk~、用户 PATH 中该精确目录项和 HKCU Uninstall ~Torcho~ 键均被移除（PATH 中其它目录和未展开的 ~%VAR%~ 值保持原样且类型不变）
+- *AND* Core 安装目录、原 Core 终端进程与 ~$HOME\\.config\\torcho-app~ 配置均保持存在；重新安装 App 后可重新连接到仍存活的终端
+
+** Requirement: 应用内更新通道与替换行为必须名实一致
+构建流水线与文档 SHALL 对应用内更新给出一致事实：若启用正式通道，发布构建 SHALL 在编译时设置正确的 ~HERDR_APP_RELEASE~ 并发布符合 ~app/latest.json~（含目标 ~url~ 与 ~sha256~）的索引，替换前通过 ~.new.json~ receipt 与暂存可执行文件 ~--version~ 校验并在 swap 失败时回滚 ~.old~；若不启用，README 与安装器注释 SHALL 明确说明应用内更新未开启及支持的脚本升级方式。替换完成 SHALL 更新 Installed Apps ~DisplayVersion~，且 ~HERDR_APP_UPDATE_EXPECTED~ 单次重开保护不泄漏给终端子进程。
+
+*** Scenario: 通道未启用时文档如实描述脚本升级
+- *GIVEN* 构建脚本未设置 ~HERDR_APP_RELEASE~ 且未设置运行时 ~HERDR_RELEASES_URL~
+- *WHEN* 检查 ~checks_app~ 结果、README Updates 章节与安装器注释
+- *THEN* 应用内检查不启动后台自动下载或交换，文档明确说明通过安装脚本升级，不宣称“每小时自动检查并应用”
+
+*** Scenario: 启用通道后的暂存回执校验与单次重启替换
+- *GIVEN* 按批准方案启用了 ~HERDR_APP_RELEASE~ 的正式包与隔离测试更新源
+- *WHEN* 下载 v2 到 ~.new~ 并写入 receipt 后执行显式应用/重启（分别构造 receipt 与二进制版本不符、swap 第二步失败回滚、正常替换三种情况）
+- *THEN* receipt 与暂存 exe 版本不一致时丢弃暂存且不替换；swap 失败恢复原根；正常替换后新版本运行一次且再次启动不重复自动交换，Installed Apps ~DisplayVersion~ 更新为 v2
+- *AND* App 新拉起的终端环境变量中不包含 ~HERDR_APP_UPDATE_EXPECTED~，原 Core 终端继续运行
+
+** Requirement: Windows 结清验收必须在隔离实机最终安装版执行
+219 的最终验收 SHALL 在干净 Windows x64 测试虚拟机/专用账户上，针对通过正式安装器安装的目标发布版本执行，覆盖 PowerShell 5.1 与 7、无管理员权限、隔离本地更新源以及 Core 真实进程与终端存活检查。PowerShell 语法静态检查或跨平台脚本片段测试只作为前置检查，不能替代安装版实跑结清。
+
+*** Scenario: 隔离 Windows 实机全流程矩阵验收
+- *WHEN* 在隔离 VM 中依次执行全新安装、已有 Core 下重装、运行中升级、注入回滚、诱饵目录保护、占用失败重试、完全卸载与卸载后重装重连终端
+- *THEN* 全部场景满足上述规格且无任何一次脚本访问真实生产发布源或改动 VM 外系统
+- *AND* 验收记录 Windows 版本、PowerShell 版本、安装包哈希、安装/注册表路径、终端 PID 存活与截图证据；本设计阶段不执行也不声称通过

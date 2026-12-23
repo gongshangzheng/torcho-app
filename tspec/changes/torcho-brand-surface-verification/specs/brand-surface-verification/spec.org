@@ -1,0 +1,60 @@
+#+TITLE: 双仓品牌核验规格
+
+* Purpose
+
+定义 Torcho App 与 Torcho Core 用户可见品牌为 Torcho、技术标识与上游归属白名单、待裁决项显式化、内部协议兼容不变量以及仅在最终安装产物上实跑结清的双仓品牌验收契约。
+
+* ADDED Requirements
+
+** Requirement: 品牌核验采用显式三层分类且白名单精确到上下文
+品牌核验 SHALL 将每个 herdr 字样命中分类为“必须改为 Torcho 的用户品牌”“允许保留的技术标识/路径/协议/标签/环境变量/上游归属”或“待 owner 裁决项”。豁免规则 SHALL 指定具体模式与上下文（例如标签键 ~herdr.launch~、环境变量 ~HERDR_*~、mod 导入 ~from "herdr"~、二进制名 ~herdr-core~），SHALL NOT 以整个目录或整个文件为理由豁免用户可见品牌文案。待裁决项在未获 owner 书面结论前 SHALL 使核验保持未完成，不被自动放行。
+
+*** Scenario: 技术标签不误报而品牌标题不放过
+- *GIVEN* 源码同时包含合法标签键 ~labels["herdr.launch"]~、环境变量 ~HERDR_APP_NO_UPDATE~ 以及一个产品标题字符串 ~"Herdr Desktop"~
+- *WHEN* 品牌静态核验器运行
+- *THEN* 前两项命中技术标识白名单而不报品牌违规，~Herdr Desktop~ 被报为必须修订的用户可见品牌
+- *AND* 检查器自身的正例自检能捕获人为植入的非豁免品牌词，不会因规则过宽而全绿
+
+*** Scenario: 未裁决的 Herdr 布局显示名保持待决
+- *GIVEN* 主线 ~look.js~ 与 ~palette/main.js~ 仍把布局 ID ~main~ 显示为 ~Herdr~、~win98~ 显示为 ~Herdr 98~
+- *WHEN* owner 尚未签署布局显示名 allowlist 或改名裁决
+- *THEN* 品牌核验报告把它们列为待裁决项并阻止 188 标记完成
+- *AND* 不擅自修改布局 ID ~main~ 或 ~win98~
+
+** Requirement: 用户可见产品与安装元数据品牌一致为 Torcho
+在裁决生效后，Torcho App 安装产物 SHALL 满足：macOS 包为 ~Torcho.app~、~CFBundleName~ 与 ~CFBundleDisplayName~ 为 ~Torcho~、bundle identifier 为 ~dev.torcho.app~；Windows 安装目录为 ~%LOCALAPPDATA%\Programs\torcho-app~，开始菜单快捷方式为 ~Torcho.lnk~，Installed Apps 注册项 ~DisplayName~ 为 ~Torcho~（安装器卸载注册函数中的实际值）且 ~DisplayIcon~/~UninstallString~ 指向有效安装内文件；安装与卸载错误前缀使用 ~torcho: ~ 或 ~Torcho~ 品牌。Core 外层产品品牌文案 SHALL 按 ~torcho-debrand-herdr~ 改为 Torcho，macOS 权限用途说明不再以 ~Herdr terminals~ 开头。
+
+*** Scenario: Windows 安装与卸载元数据品牌核验
+- *WHEN* 在隔离 Windows 用户环境安装正式 App 包并读取 HKCU Uninstall 键与开始菜单
+- *THEN* 快捷方式名为 ~Torcho.lnk~、注册表路径为 ~...\\Uninstall\\Torcho~、~DisplayName~ 为 ~Torcho~，没有 ~herdr-app~ 或 ~Herdr App~ 入口
+- *AND* 安装脚本人为失败时错误文本以 ~torcho: ~ 开头
+
+*** Scenario: macOS 包元数据与 Core 权限说明核验
+- *WHEN* 检查正式 App 包与安装后的 Core 应用包 Info.plist
+- *THEN* App 的 bundle 名、显示名和 identifier 分别为 ~Torcho~、~Torcho~、~dev.torcho.app~
+- *AND* Core 隐私权限用途说明以 ~Torcho~ 指代外层产品，Core bundle identifier 保持 ~dev.herdr.core~
+
+** Requirement: 内部协议、配置根与技术标识不被品牌清理破坏
+品牌收口 SHALL 保留 App 配置根 ~TORCHO_APP_CONFIG_DIR~ / ~$HOME/.config/torcho-app~（不读取 ~HERDR_APP_CONFIG_DIR~）、Core 二进制/短命令名 ~herdr-core~ 与 ~hc~、~HC_*~/~HERDR_*~ 环境变量、mod 模块名 ~herdr~（~herdr.d.ts~）以及全部 ~herdr.*~ 标签键和线协议字符串。Core 的 bundle identifier ~dev.herdr.core~ 与包内可执行文件 ~herdr-core~ 不因外层显示名变更而改动；跨机器配对与 App 对 Core 的现有调用不受影响。
+
+*** Scenario: 标签键与 mod API 保持不变量测试通过
+- *WHEN* 品牌核验执行技术标识不变量断言并运行 App 与 Core 的协议/标签相关集成测试
+- *THEN* ~herdr.space~、~herdr.tab~、~herdr.launch~ 等键名未变，App 标签查询与 Core 启动/配对流程仍互通
+- *AND* App 不新增 ~herdr-app~ 兼容别名或读取旧 ~HERDR_APP_CONFIG_DIR~
+
+** Requirement: Core 包路径与软链三方冲突有唯一获批基线
+对 Core macOS 应用包名称/活动路径（~Herdr Core.app~ 配 ~$HOME/.local/share/herdr-core~ 或 ~Torcho Core.app~ 配 ~$HOME/.local/share/torcho-core~）以及 ~$HOME/.local/bin/herdr-core~ 软链是否保留，owner SHALL 给出唯一书面裁决。若该裁决改变已冻结 ~task-graph-design-wiki~ 中的路径或软链验收假设，SHALL 先由 torcho-spec 后继 delta 正式修订并获批准。未满足前双仓品牌一致性验收 SHALL 保持阻塞。
+
+*** Scenario: Core 三方命名冲突未裁决时阻断联合品牌验收
+- *GIVEN* Core 主线 ~torcho-debrand-herdr~ 要求 ~Herdr Core.app~，~install-torcho-core-app~ 提案要求 ~Torcho Core.app~ 且无 ~$bin/herdr-core~ 软链，而冻结 Wiki 写 ~Torcho Core.app~ 又保留 ~$bin/herdr-core~ 软链创建
+- *WHEN* 执行双仓品牌联合验收
+- *THEN* 验收报告显式列出三方冲突并标记阻塞，不把任何一方的局部文案通过当作 188 完成
+
+** Requirement: 双仓核验只在真实安装产物上结清
+188 的最终结清证据 SHALL 来自按安装脚本实际安装到隔离环境的 App 与 Core 版本，覆盖真实 GUI 遍历、CLI 帮助/错误、包元数据与系统剪贴板以外的系统可见项（如快捷键、Dock/开始菜单显示名）。源码树文件、未解压或仅解压未安装的归档、开发构建或测试替身字符串不得单独作为结清证据。
+
+*** Scenario: 安装版双仓 GUI 与 CLI 表面全量走查
+- *GIVEN* 正式安装的 Torcho App 与裁决后基线的 Torcho Core，均在隔离配置与用户目录下运行
+- *WHEN* 按设计清单遍历菜单、调色板、设置各页、欢迎页、What's New、Win98 各弹窗、错误提示、~--help~、~--skill~ 与 Core ~hc --help~/离线输出
+- *THEN* 所有“必须 Torcho”表面显示 Torcho，所有技术标识命中均在白名单内，无未裁决项残留
+- *AND* 证据记录双仓版本、安装路径、二进制哈希与逐项截图/文本快照，且全程未触碰用户日常安装实例

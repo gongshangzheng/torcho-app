@@ -1,0 +1,117 @@
+#+TITLE: Spec Delta
+
+* Purpose
+
+Define how the sidebar reads effective permission roles from core's labels and catalog, switches permission roles exclusively through the host native bridge, and presents success, partial delivery, and failure outcomes truthfully.
+
+* ADDED Requirements
+
+** Requirement: Badge shows only core's torcho.permission_role label
+
+The sidebar permission-role badge SHALL read ~labels["torcho.permission_role"]~ and nothing else. When that label is missing, blank, or not a string, the badge SHALL display ~未设置~ and mark the role as unset. The badge SHALL NOT derive its text from ~torcho.role~, ~torcho.perm~, pane/terminal names, or a local guess. Badge refresh SHALL follow core's ~labels~ events.
+
+*** Scenario: Agent switched to a custom catalog role
+
+- *GIVEN* a terminal with labels ~{"torcho.permission_role": "DocReviewer", "torcho.role": "reviewer", "torcho.perm": "reviewer"}~
+- *THEN* the badge displays ~DocReviewer~ with ~isSet~ true
+
+*** Scenario: Legacy record without permission-role label
+
+- *GIVEN* a terminal with labels ~{"torcho.role": "planner", "torcho.perm": "planner"}~ and no ~torcho.permission_role~
+- *THEN* the badge displays ~未设置~ with ~isSet~ false and ~roleName~ null
+
+** Requirement: Role options come from core's merged role catalog
+
+Role labels and menu options SHALL come from core's resolved catalog via ~torcho role catalog --json~ (~authority.roles_list~). The mod SHALL NOT hardcode a role list and SHALL NOT read or parse ~roles.json~ itself. Catalog responses with malformed, blank, or duplicate role names, non-zero exit codes, or process spawn failures SHALL be reported as errors with visible messages and never as an empty successful catalog.
+
+*** Scenario: Catalog contains a custom roles.json role
+
+- *GIVEN* core's catalog returns ~Architect~ and custom ~DocReviewer~
+- *WHEN* ~loadPermissionRoles~ runs against ~torcho role catalog --json~
+- *THEN* the returned options contain ~Architect~ and ~DocReviewer~ and pass no parsing of ~roles.json~ in the mod
+
+*** Scenario: CLI rejects catalog request with JSON error envelope
+
+- *GIVEN* ~torcho role catalog --json~ exits non-zero with stderr ~{"error":{"kind":"invalid_role_profile","message":"...","hint":"..."}}~
+- *THEN* the loader returns ~ok: false~ with that ~kind~ and a visible error notice
+
+** Requirement: Switching only uses the host native bridge without credentials or grant ids
+
+Role switching SHALL call only the injected host native bridge with ~{ target, role_name }~ where ~target~ is exactly one of ~{ terminal }~ or ~{ agent }~. The module SHALL NOT pass ~coordinator.token~, ~actor~, ~parent_grant_id~, or ~scope~, SHALL NOT read token files, and SHALL NOT invoke a role-switch CLI subcommand or generic RPC socket method.
+
+*** Scenario: Switch by terminal address
+
+- *WHEN* ~switchPermissionRole~ runs with terminal ~t7~ and role ~DocReviewer~
+- *THEN* the bridge receives ~{ target: { terminal: "t7" }, role_name: "DocReviewer" }~
+- *AND* no token, actor, grant id, or scope fields are sent
+
+*** Scenario: Ambiguous or conflicting target input
+
+- *WHEN* both ~terminal~ and ~agent~ or neither is supplied
+- *THEN* ~roleSwitchRequest~ throws and no bridge call is made
+
+** Requirement: Switch failures and denials never fake success
+
+The module SHALL NOT write role labels or message target agents; only core notifies target agents. Bridge errors, rejections, or unverifiable responses other than ~needs_authority~ SHALL yield ~status: "failed"~ with no badge update and a visible error notice naming the failure category (~permission_denied~, ~role_denied~, ~ambiguous_target_grant~, or unconfirmed output).
+
+*** Scenario: Ambiguous target grant refusal
+
+- *GIVEN* core refuses with ~kind: "ambiguous_target_grant"~
+- *THEN* outcome is ~failed~ with an error notice titled ~Role switch refused: ambiguous grants~ and no updated labels are returned
+
+** Requirement: needs_authority enters pending-authority waiting instead of failure or success
+
+Core 报告 ~needs_authority~（Core 保持 Node 为 ~Waiting~ 并记录 ~waitOwner~）时，桥客户端与侧栏 SHALL 归类为 ~status: "pending_authority"~，显示带 ~waitOwner~ 摘要的待授权提示，SHALL NOT 显示为 ~failed~、~switched~ 或更新徽章。等待期间 App 不重发桥请求、不写标签、不发消息；批准或拒绝后仅依 Core ~labels~ 事件与权威结果更新（含批准但通知失败走 ~switched_delivery_failed~），迁移遵循 ~fsms/permission-switch-outcome.mmd~。侧栏关闭只释放 UI 投影，不影响 Core 原请求与 ~Waiting~。
+
+*** Scenario: needs_authority enters pending-authority waiting without retry
+
+- *GIVEN* the host bridge returns a Core authority-pause result identified by ~kind: "needs_authority"~ with ~waitOwner~ context
+- *WHEN* ~switchPermissionRole~ classifies the outcome
+- *THEN* it returns ~status: "pending_authority"~ and a waiting-for-authority notice, not ~failed~ and not ~switched~
+- *AND* no badge label is changed optimistically, and App sends zero additional switch bridge calls, label writes or agent messages
+
+*** Scenario: authority approval or denial updates only from Core events
+
+- *GIVEN* a role switch is in ~pending_authority~ waiting
+- *WHEN* an owner approves the authority in Core so Core writes ~torcho.permission_role~ and emits ~labels~ (or Core finally denies the request)
+- *THEN* on approval App updates the badge from the Core ~labels~ event and shows the authoritative resumed result, while on denial App shows the Core denial result without fabricating a switch
+- *AND* App never changes the badge between the pause and the Core event
+- *AND* if the approved resume reports ~notification_delivered: false~, the result follows Scenario: authority approval with delivery failure yields switched_delivery_failed warning and enters ~DeliveryWarning~ rather than ~Applied~
+
+*** Scenario: authority approval with delivery failure yields switched_delivery_failed warning
+- *GIVEN* a role switch is in ~PendingAuthority~ and Core resumes the original request after approval, writes the new ~torcho.permission_role~ and emits ~labels~, but notification to the target Agent fails with ~notification_delivered: false~ and ~notification_error~
+- *WHEN* App classifies the resumed outcome and applies Core ~labels~
+- *THEN* App updates the badge from Core ~labels~ and returns ~status: "switched_delivery_failed"~ carrying ~deliveryError~ with a visible delivery-failure warning notice, never full ~switched~/~Applied~ success and never switching failure ~failed~
+- *AND* the FSM follows ~PendingAuthority -> DeliveryWarning~ and App sends zero repeat switch bridge calls, zero label writes and zero agent messages
+
+*** Scenario: sidebar close during inflight or pending authority only releases UI projection
+- *GIVEN* the sidebar request view is in ~InFlight~ or ~PendingAuthority~ while the Core original request is still running or waiting with ~waitOwner~
+- *WHEN* the user closes the sidebar or the page disposes (~sidebar_closed~)
+- *THEN* the FSM releases the App projection via ~sidebar_closed~ and disposes local notice/subscription state without any bridge retry, label write or agent message
+- *AND* Core's original request, Node ~Waiting~ state, authority wait and eventual permission outcome remain unaffected; reopening the sidebar re-reads Core ~labels~ and authoritative state instead of resending the switch
+
+** Requirement: Successful switches distinguish delivered and undelivered notifications
+
+A bridge response with ~notification_delivered: true~ SHALL yield ~status: "switched"~ with core's returned ~labels~ and a success notice. A response with ~notification_delivered: false~ SHALL yield ~status: "switched_delivery_failed"~ carrying ~deliveryError~ (~notification_error~) and a warning notice stating notification delivery failed, never presented as full success.
+
+*** Scenario: Role switched but notification delivery failed
+
+- *GIVEN* core returns ~notification_delivered: false~ and ~notification_error: "target subagent has no live terminal"~
+- *THEN* outcome is ~switched_delivery_failed~ with that ~deliveryError~ and a warning notice
+
+*** Scenario: Role switched with delivered notification waits for core labels refresh
+
+- *GIVEN* bridge resolves with switched result, ~notification_delivered: true~ and updated ~labels~ containing ~"torcho.permission_role": "DocReviewer"~
+- *WHEN* ~switchPermissionRole~ classifies the outcome and the sidebar processes Core ~labels~ events
+- *THEN* outcome is ~switched~ with a success notice and no fabricated ~deliveryError~
+- *AND* the visible badge text changes to ~DocReviewer~ from core label state rather than from an optimistic pre-response update
+
+** Requirement: 普通子进程与 Agent 不能通过非宿主通道调用受管切换
+权限角色切换能力 SHALL 只在 Core 宿主专属 IPC 上开放给经内核级对端身份验证的 App 宿主；Core 公开控制/RPC socket 或携带 ~coordinator.token~ 的 Agent 调用 SHALL NOT 获得同等切换能力。App 侧桥接线验收 SHALL 包含从隔离普通终端子进程直接请求 ~authority.role_switch_managed~ 的负向测试。
+
+*** Scenario: 普通终端子进程直连 RPC 切换被拒
+
+- *GIVEN* 隔离 Core 已启用宿主专属受管角色切换接口，测试从普通终端子进程取得其环境变量和公开控制 socket 地址
+- *WHEN* 该子进程尝试通过公开 RPC socket 或携带 coordinator token 调用 ~authority.role_switch_managed~
+- *THEN* Core 拒绝该调用且不修改目标 ~torcho.permission_role~ 标签、不发送权限变更通知
+- *AND* 同一请求经经过验证的 App 宿主桥发送时才按授权规则处理

@@ -1,0 +1,245 @@
+#+TITLE: Workspace task graph
+
+* Purpose
+Make a live, read-only task graph available as a workspace content block.
+
+* ADDED Requirements
+** Requirement: Graph blocks share workspace layout
+Torcho SHALL provide its own React Flow SpecViz page as a content block in the same Space and tab split tree as terminal blocks. Each graph block SHALL have an independent block identity, selected source and view state.
+
+*** Scenario: Two graph blocks beside a terminal
+- *GIVEN* a tab containing a terminal
+- *WHEN* the user opens two task graph blocks in that tab
+- *THEN* both graph blocks and the terminal participate in the same split tree and can be focused and resized independently.
+
+*** Scenario: Switch tabs and spaces
+- *WHEN* the user switches away from and back to the tab or Space
+- *THEN* the graph blocks follow the workspace visibility and retain their own selected source and view state while they remain open.
+
+** Requirement: Source selection is explicit and bounded
+A graph block SHALL resolve a local planning root and change from explicit selection or the existing workspace context, and SHALL show the resolved root and change. Ambiguous, absent, unsupported or inaccessible sources SHALL produce a visible actionable error and SHALL NOT select an arbitrary change. The native reader SHALL limit reads to the selected source and explicitly required referenced inputs under its authorized root.
+
+*** Scenario: Multiple changes
+- *GIVEN* more than one candidate change
+- *WHEN* no change is explicitly selected
+- *THEN* the block requests a selection and does not render an arbitrary candidate.
+
+*** Scenario: Referenced input outside the root
+- *WHEN* a referenced input resolves outside the authorized root
+- *THEN* the block reports the rejected input and does not read it.
+
+** Requirement: Render authoritative snapshots and changes
+The page SHALL use a versioned shared pure computation API to compute a snapshot from complete ~orgText~ including embedded evidence, with explicit ~apiVersion~, ~changeId~ and ~platform~. It SHALL render nodes, dependency edges and task states and update after source changes. Missing, invalid or unsupported input SHALL be visible as an error rather than a successful empty graph.
+
+*** Scenario: Read and refresh a graph
+- *GIVEN* a supported change with a task and dependency
+- *WHEN* the task source changes
+- *THEN* the block recomputes and shows the current task state and dependency after the update.
+
+*** Scenario: Invalid task input
+- *WHEN* the task input is invalid or unsupported
+- *THEN* the block shows the structured error and does not present a newly computed successful snapshot.
+
+*** Scenario: Unsupported contract version
+- *WHEN* the shared API or snapshot version is unsupported
+- *THEN* the block reports an explicit version error without selecting an older contract.
+
+** Requirement: Per-block cleanup
+Each block SHALL own its WebView, watcher and asynchronous work. Closing a pane, tab or Space SHALL release resources belonging to removed graph blocks; delayed results from a closed or superseded block SHALL NOT affect another block.
+
+*** Scenario: Close one of two graphs
+- *GIVEN* two graph blocks sharing one worktree entry and one of them (or a second block in another tab of the same worktree) is open so the entry view_count is two
+- *WHEN* one graph pane or view is closed while view_count remains greater than one
+- *THEN* the worktree service FSM follows the non-last close branch of Serving close_view_or_open_view to decrement view_count to one and does NOT enter Releasing
+- *AND* the closed view's own page/callbacks are disposed while the surviving graph block and shared worktree session continue to update
+
+*** Scenario: Close tab or Space
+- *WHEN* a tab or Space containing graph blocks closes
+- *THEN* every removed graph block releases its resources and later callbacks cannot update a reopened block.
+
+** Requirement: Offline native delivery
+Torcho SHALL ship version-pinned offline page/computation assets and SHALL NOT embed Node or Bun binaries in the App package. Candidate A runtime SHALL require no external Node/Bun, Node host or listening port; candidate B runtime SHALL follow its separately approved external tspec/Node and loopback-service contract instead. The independent torcho-spec page SHALL NOT depend on Torcho.
+
+*** Scenario: Open without Node or Bun
+- *GIVEN* candidate A is selected and an isolated Torcho installation has Node and Bun unavailable
+- *WHEN* the user opens a supported local graph
+- *THEN* the bundled Torcho page loads and refreshes without downloading runtime assets.
+
+** Requirement: Native page bridge is scoped to a block
+The mod block SHALL host a local WKWebView and bind bridge messages to the originating WebView, block identity, incarnation and generation, requiring a versioned ready handshake. Navigation, replacement or closure SHALL invalidate old requests and handshakes. Candidate A uses local files and native messages without a port; candidate B uses its approved transport with the same isolation.
+
+*** Scenario: Delayed reply after replacement
+- *GIVEN* a graph block has begun a new generation
+- *WHEN* its previous generation returns a result or error
+- *THEN* the old reply is ignored and the current block remains unchanged.
+
+*** Scenario: Page reload and ready
+- *GIVEN* the block FSM is in Ready or Refreshing with an existing generation
+- *WHEN* the page navigates or reloads and emits page_navigated_or_reloaded
+- *THEN* the FSM transitions from Ready or Refreshing to Opening, increments generation and cancels or invalidates requests of the old generation
+- *AND* the host rejects old-generation replies and waits for a compatible ready message from the new main frame before sending data.
+
+*** Scenario: Foreign block message
+- *WHEN* a page attempts to send a message claiming another block ID
+- *THEN* the host rejects the message and does not change the other block.
+
+** Requirement: File replacement and authorization
+The native reader SHALL canonicalize the selected root, reject absolute and parent-traversal source paths and symlink components, and use directory-relative no-follow reads with containment and identity checks. It SHALL watch relevant parent directories and reread the complete input set after atomic replacement, rename, creation or deletion. Concurrent replacement SHALL cause retry or a visible error, and no outside file SHALL be read.
+
+*** Scenario: Atomic replace
+- *WHEN* an authorized tasks file is atomically replaced by rename
+- *THEN* the block reopens the new file and refreshes its graph.
+
+*** Scenario: Symlink escape
+- *WHEN* a task path contains a symlink or changes into one during reading
+- *THEN* the host rejects that input without reading its target and displays an error.
+
+*** Scenario: Hidden block destruction
+- *GIVEN* a graph belongs to a hidden tab or Space
+- *WHEN* its tab or Space is closed
+- *THEN* its watcher, native view and pending callbacks are released without affecting another block.
+
+** Requirement: Verified offline asset manifest
+The signed Torcho bundle SHALL contain its separate page and a manifest identifying pinned SpecViz and compute revisions, API and snapshot schema versions, entry point, build and lockfile provenance, licenses, and SHA-256 and size for each local asset. Packaging SHALL reject missing, extra, mismatched, escaping or externally referenced assets and SHALL include the assets before signing.
+
+*** Scenario: Asset integrity failure
+- *WHEN* a packaged asset is missing, modified or absent from the manifest
+- *THEN* package verification fails before release.
+
+*** Scenario: Signed offline bundle
+- *WHEN* a candidate A signed bundle is verified and opened offline without Node or Bun
+- *THEN* signature and manifest verification pass and the local page loads without network requests.
+
+** Requirement: Shared response states
+The page SHALL consume the exact ~ComputeResponseV1~ discriminated union from the revised shared compute contract. It SHALL render ~ready~ using the exact ~GraphSnapshot~, display ~empty~ with ~no_tasks~, and display ~error~ using its stable code and message.
+
+*** Scenario: Valid empty task document
+- *WHEN* the shared API returns ~empty~ with ~no_tasks~
+- *THEN* the block shows the empty state without fabricating a ready snapshot.
+
+*** Scenario: Decision file is not a v1 input
+- *WHEN* only ~decisions.yaml~ changes
+- *THEN* v1 graph computation does not read it or change its result.
+
+** Requirement: Native block creation
+Torcho SHALL ship ~defaults/mods/task-graph/mod.json~ named ~task-graph~, create its blocks through existing ~pane.split~ and ~tab.new~ mod entries using ~props: { root, change }~, and allocate each block ID through the existing machine-scoped pane ID allocator.
+
+*** Scenario: Create graph block
+- *WHEN* a user splits a terminal pane with the task graph mod and explicit root and change
+- *THEN* the workspace assigns a distinct block ID and opens the selected graph beside that terminal.
+
+*** Scenario: Package assets before signing
+- *WHEN* the application package is assembled
+- *THEN* the manifest and every verified asset are included before bundle signing and remain available offline.
+
+** Requirement: Platform scope is explicit
+The macOS implementation SHALL use WKWebView. The Windows host and release scope SHALL be resolved before Windows implementation or release acceptance; until then Windows task graph support SHALL NOT be claimed, and existing Windows installation and upgrade behavior SHALL remain intact.
+
+*** Scenario: Windows scope unresolved
+- *GIVEN* the Windows host decision is unresolved
+- *WHEN* the change is assessed for Windows release
+- *THEN* Windows task graph acceptance is blocked and existing installation and upgrade behavior remains unchanged.
+
+** Requirement: Dependency direction matches SpecViz
+The shared snapshot SHALL emit an Org dependency as ~kind: dependency~ only when both endpoint nodes exist, with ~from~ equal to the prerequisite and ~to~ equal to the dependent and ~status: resolved~. A missing endpoint SHALL produce no edge; its prerequisite ID SHALL remain in ~data.unresolvedDependencies~ with an ~unresolved_dependency~ diagnostic identifying the dependent. Ownership SHALL use only ~parentId~; ~parent~ and ~revisits~ edges SHALL be omitted.
+
+*** Scenario: Dependency waves follow prerequisite
+- *GIVEN* task B depends on task A and both are graph nodes
+- *WHEN* the shared snapshot is rendered in the dependency and waves views
+- *THEN* one ~dependency~ edge goes from A to B, the dependency view displays it, and ~waves.tsx~ places B in the wave after A.
+
+*** Scenario: Ownership and revisits
+- *WHEN* a task has a parent and a revisits edge
+- *THEN* the snapshot represents the parent through ~parentId~ and does not render revisits as a dependency edge.
+
+** Requirement: Pure computation input
+The pure compute boundary SHALL receive complete ~orgText~, ~changeId~ and explicit ~platform~ without absolute paths, filesystem or ~process~ access.
+
+*** Scenario: Pure computation receives text
+- *WHEN* native code sends a selected task document to the page
+- *THEN* the computation receives its full UTF-8 ~orgText~ and no absolute host path and reads no filesystem or ~process~ state.
+
+** Requirement: Shared title and pure platform policy
+The snapshot title SHALL use the unique root task title only when it is non-empty, and otherwise SHALL use ~changeId~. The browser compute graph SHALL receive an explicit platform-derived ~OrgTaskPathPolicy~ and SHALL exclude ~process~, ~Buffer~, ~node:crypto~, ~fs~, ~os~, ~path~ and ~org-task-graph-changes~. Node file I/O and hashing SHALL remain in Node-only adapters.
+
+*** Scenario: Multiple roots use change identifier
+- *GIVEN* a valid graph has multiple root tasks or its unique root title is empty
+- *WHEN* a snapshot is computed
+- *THEN* ~snapshot.change.title~ equals the request ~changeId~.
+
+*** Scenario: Explicit platform path policy
+- *WHEN* the shared browser computation handles task paths
+- *THEN* it uses the supplied platform policy and accesses no Node-only module or process state.
+
+** Requirement: Distinct wave and hash semantics
+The authoritative tspec waves SHALL be compared with tspec baselines independently from SpecViz presentation waves. Criteria digests SHALL use the shared criteria normalization before UTF-8 hashing; revision hashes SHALL preserve the original UTF-8 bytes. The Windows path policy SHALL reject segments ending in a space or dot.
+
+*** Scenario: Unresolved prerequisite
+- *GIVEN* a task depends on an absent prerequisite
+- *WHEN* the snapshot is computed
+- *THEN* no edge references the absent node and the prerequisite ID and dependent task diagnostic remain visible.
+
+*** Scenario: Independent wave baselines
+- *WHEN* authoritative tspec waves and SpecViz presentation waves are checked
+- *THEN* each matches its own baseline and an acyclic provider precedes its dependent in the presentation.
+
+*** Scenario: Criteria digest normalization
+- *WHEN* equivalent criteria use LF or CRLF and differ only in trailing horizontal whitespace
+- *THEN* their normalized criteria digests match the tspec baseline while revision hashes reflect the original bytes.
+
+*** Scenario: Windows trailing space or dot
+- *WHEN* a Windows dispatch path segment ends in a space or dot
+- *THEN* the shared path policy rejects it.
+
+** Requirement: 三类任务图入口明确区分且不混称可达
+设计、文档和验收 SHALL 区分顶层 ~tspec graph [change]~、当前主线旧 ~task_graph.open/close/status~ overlay 以及新 React Flow 工作区 block。旧 ~tspec task graph~ 子命令退役与 App 旧命令去留 SHALL 分别按各自上游变更和 Can 兼容性审批处理；未实现的新 block SHALL NOT 声称为已可达。
+
+*** Scenario: 三入口互不混称
+- *GIVEN* 基准主线仅含 ~task_graph.open~ overlay 和外部 ~tspec graph~ 命令
+- *WHEN* 检查本变更的入口状态与文档说明
+- *THEN* 三者分别标明调用方、生命周期、资源形态与实现状态
+- *AND* 不把旧 overlay 或 CLI 页面报告为新 React Flow block 已完成
+
+*** Scenario: 旧命令兼容性受控
+- *WHEN* 尚未取得 Can 对旧命令去留或别名迁移的明确批准
+- *THEN* 旧 ~task_graph.open~、~task_graph.close~、~task_graph.status~ 的既有行为不被删除或静默改义
+
+** Requirement: 按 worktree 独立按需打开与最后视图回收
+系统 SHALL 按规范化 worktree 根目录隔离底层读取、监听和服务实例；第一个授权视图打开时按需创建，最后一个视图关闭时 SHALL 回收该 worktree 的 watcher、缓存、WebView/会话句柄以及所选架构下的服务子进程与端口。隐藏 tab 或 Space 关闭时同样计入视图移除。
+
+*** Scenario: 同 worktree 多视图共享
+- *GIVEN* 同一 worktree 已打开一个任务图 block（view_count=1）
+- *WHEN* 在同一 worktree 再打开一个指向不同 change 的授权 block（view_count=2），随后先关闭其中一个 block，再关闭另一个
+- *THEN* 两个 block 各有独立 WebView、incarnation 与视图状态，并共享该 worktree 的底层监听会话
+- *AND* 两次打开后关闭其一（view_count=2->1）时 FSM 经 close_view 分支保持 ~Serving~、不进入 ~Releasing~，剩余 block 继续刷新
+- *AND* 关闭最后一个视图（view_count=1->0）时触发 ~last_view_closed~ 进入 ~Releasing~ 并释放底层会话
+
+*** Scenario: 最后一个视图关闭回收
+- *GIVEN* 某 worktree 仅剩一个位于隐藏 tab 或可见 tab 的任务图 block
+- *WHEN* 用户关闭该 pane、tab 或所在 Space
+- *THEN* 该 worktree 的视图引用集合变空并释放 watcher、WebView、待处理请求与缓存
+- *AND* 若所选架构启动服务子进程，则子进程退出且其回环端口不再被该实例监听
+- *AND* 迟到回调不能更新之后重新打开的 block
+
+*** Scenario: 跨 worktree 不串话
+- *GIVEN* worktree A 与 worktree B 各打开一个任务图 block
+- *WHEN* 修改 worktree B 的任务文件并触发原子替换
+- *THEN* 只有 worktree B 的 block 刷新对应变更，worktree A 的快照与来源根保持不变
+
+** Requirement: 跨 worktree 与 Change 授权过滤
+任何进入页面或跨图跳转的来源 SHALL 先通过当前 App 会话的 worktree 与 change 授权检查。未授权来源 SHALL 失败关闭并显示缺失权限提示，SHALL NOT 渲染部分节点、边、路径或任务正文，也 SHALL NOT 把授权结果缓存给另一 worktree 复用。
+
+*** Scenario: 未授权来源不渲染
+- *GIVEN* 用户无权访问 worktree B 或其下某 change
+- *WHEN* 已打开 worktree A 的页面尝试请求或跳转至该来源
+- *THEN* 宿主拒绝请求且页面显示授权失败原因
+- *AND* 页面与缓存中不出现 worktree B 的任务节点、依赖边或文件内容
+
+** Requirement: 真实文件更新验收
+验收 SHALL 使用隔离目录中的真实 ~tasks.org~ 文件写入、追加任务、变更依赖与原子 rename 替换来验证刷新；SHALL NOT 仅用内存桩或静态快照截图证明更新能力。并发写入与读取竞争 SHALL 产生新 generation 或显式错误，不应用过期响应。
+
+*** Scenario: 真实任务文件更新验收
+- *GIVEN* 一个任务图 block 已渲染真实 ~tasks.org~ 中任务 A
+- *WHEN* 测试向该真实文件添加任务 B、声明 B 依赖 A，并随后原子替换文件修改任务标题
+- *THEN* block 在无需重启 App 的情况下显示任务 B、方向为 A 到 B 的依赖边和更新后的标题
+- *AND* ~tasks.org~ 原始内容哈希与当前快照 revision 一致

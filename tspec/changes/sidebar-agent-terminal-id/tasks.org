@@ -1,0 +1,40 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* WAITING 裁决右键 ID 头部品牌标签与空白字符串策略
+:PROPERTIES:
+:ID: d08eab97-3817-40d2-ae9d-446dfa710db6
+:KIND: decision
+:OPTIONS: approve, revise, defer
+:REASON: 头部标签涉及 188 品牌口径，空白字符串处理影响复制精确性，需 owner 明确裁决后再实现。
+:END:
+右键菜单左上 ID 标签文案与 188 品牌白名单对齐（不得硬编码 Herdr Core Terminal ID）；含首尾空白但 trim 后非空的 terminalId 采用 trim 后值、拒绝展示还是原样复制。
+** Acceptance Criteria
+裁决记录给出唯一标签文案参数与空白字符串处理规则；裁决前所有既有任务 DEPENDS_ON 本门且不进入实现。
+* TODO 绑定右键行 terminalId 并在色板上方渲染左上 ID 头部
+:PROPERTIES:
+:ID: d650d4ea-db82-4895-8def-4bb0d8d815b8
+:DEPENDS_ON: d08eab97-3817-40d2-ae9d-446dfa710db6
+:END:
+在 agents.js 的 agent 行与 helper 行右键 props 中传各自的 terminalId（a.address / k.address）并按地址存在与否增加弹窗高度；在 row-menu.js 的 agent-colors 色板之前渲染 agent-terminal-id、agent-terminal-value（截断显示+完整 tooltip）与 agent-terminal-copy，使用 workspace-chrome files/check 图标。标签文案与空白字符串策略按 owner 裁决结果落实测试。
+** Acceptance Criteria
+Bun 测试与 render 测试验证 agent-terminal-id 位于 agent-colors 之前、远程地址 remote/t7 原样显示与提示、无效 terminalId（undefined/null/空串/纯空白/非字符串）不渲染头部和复制按钮且无多余分隔线；覆盖 Scenario: Right-click a remote terminal row、Scenario: Right-click a non-focused agent while another terminal is focused、Scenario: Missing or invalid terminalId renders no copy affordance、Scenario: 无父顶层行头部位于左上且既有菜单项完整、Scenario: Header label comes from approved brand parameter。
+
+* TODO 精确复制目标 ID、保持菜单并保留既有菜单项限制
+:PROPERTIES:
+:ID: f2c2ce19-1297-4a6a-a468-479fa993e046
+:DEPENDS_ON: d08eab97-3817-40d2-ae9d-446dfa710db6, d650d4ea-db82-4895-8def-4bb0d8d815b8
+:END:
+在 row-menu.js 复制点击中执行 stop_propagation、仅把该行 terminalId 传给 write_to_clipboard、不关闭 overlay、切换到 check.svg 与 Copied tooltip；关闭并重开菜单时复制图标复位。验证非聚焦行、无父顶层行和 finished helper 行绑定正确，颜色、角色、重命名、nest、independent、park 与 helper 裁剪不变；与 210 联合测试左键不触发 focus/peek。
+** Acceptance Criteria
+测试断言剪贴板对 t1、remote/t7、非聚焦行、无父顶层行及 finished helper 分别精确等于目标 ID，重开菜单后 this.copied 复位；覆盖 Scenario: Copy from a parent row and then a child helper row、Scenario: Menu without parent still exposes colour, role, rename, and park controls、Scenario: 右键已结束的非聚焦 helper 行复制其自身 ID、Scenario: 复制父行后重开子行菜单不残留 Copied。
+* TODO 执行真实 GUI 弹层几何、系统剪贴板与最终安装版验收
+:PROPERTIES:
+:ID: ca38ef93-221c-444d-8625-dec326d7457b
+:DEPENDS_ON: d08eab97-3817-40d2-ae9d-446dfa710db6, d650d4ea-db82-4895-8def-4bb0d8d815b8, f2c2ce19-1297-4a6a-a468-479fa993e046
+:END:
+在隔离 TORCHO_APP_CONFIG_DIR 与隔离 Core 上运行真实 GUI，覆盖非聚焦、无父、finished helper、超长远程 ID 截断与 tooltip、重开复位、无效 ID 隐藏及既有菜单项；核对 owner 对标签文案与首尾空白字符串的裁决已落实；安装到隔离目录后在最终安装版读回系统剪贴板。
+** Acceptance Criteria
+Scenario: 安装版 GUI 核对菜单位置与系统剪贴板 通过并保存截图、几何与剪贴板字节证据；品牌标签和空白策略有明确裁决记录；不把 57c019f 候选或开发构建当作已交付。

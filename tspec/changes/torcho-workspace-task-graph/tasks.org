@@ -1,0 +1,78 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+* WAITING 裁决上游计算契约、worktree 服务形态与 Can 宿主兼容审批
+:PROPERTIES:
+:ID: 0a3af266-9937-43af-a22f-a94a1b869d58
+:KIND: decision
+:OPTIONS: approve, revise, defer
+:REASON: 上游 browser-task-graph-compute 契约未冻结且 Can 宿主扩展与旧命令兼容裁决未完成
+:END:
+外部裁决门：确认候选 A 页面内纯计算契约（173f2f4e）还是候选 B tspec 共享快照契约；确认每 worktree 逻辑会话还是独立回环服务实例；确认 Windows 范围；取得 Can 对 task-graph 原生 block 宿主扩展、api-update 和旧 task_graph.open/close/status 去留/别名方案的书面批准。未满足前保持 WAITING，后继任务不得解锁。
+** Acceptance Criteria
+有上游契约冻结 commit 与独立审阅记录；Can 对宿主扩展和 task_graph.* 去留/别名书面批准；Windows 范围成文；覆盖 Scenario: 三入口互不混称、Scenario: 旧命令兼容性受控、Scenario: Windows scope unresolved。
+* TODO 按批准契约接入共享快照与类型边界
+:PROPERTIES:
+:ID: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9
+:DEPENDS_ON: 0a3af266-9937-43af-a22f-a94a1b869d58
+:END:
+依据裁决结果实现唯一生效的共享快照消费契约；若选候选 A，固定上游 compute 包与 ComputeResponseV1 类型并完成纯函数契约测试；若选候选 B，实现 tspec 快照到 React Flow 的只读适配层。不得同时保留两套隐式回退计算。
+** Acceptance Criteria
+契约测试覆盖 ready、empty、error、不支持 apiVersion、无 Node-only 模块依赖和 UI 状态不写回 tasks.org；对应 Scenario: Multiple changes、Scenario: Read and refresh a graph、Scenario: Unsupported contract version、Scenario: Valid empty task document、Scenario: Decision file is not a v1 input、Scenario: Pure computation receives text、Scenario: Multiple roots use change identifier。
+* TODO 实现工作区 task-graph mod block 与单块生命周期
+:PROPERTIES:
+:ID: dedc448f-0b3f-4648-96e1-4943031ceeb8
+:DEPENDS_ON: 0a3af266-9937-43af-a22f-a94a1b869d58
+:END:
+实现 defaults/mods/task-graph/mod.json 与经 Can 批准的 Content::Mod 原生视图挂载分支，接入 pane.split/tab.new props {root,change} 和机器级 block ID 分配，按 graph-block FSM 管理打开、刷新、错误、重载握手和关闭。同步 defaults/AGENTS.md 与 src/SKILL.md。
+** Acceptance Criteria
+隔离真实 Torcho GUI 验证 Scenario: Create graph block、Scenario: Two graph blocks beside a terminal、Scenario: Switch tabs and spaces、Scenario: Close one of two graphs、Scenario: Hidden block destruction、Scenario: Delayed reply after replacement、Scenario: Page reload and ready、Scenario: Foreign block message。
+* TODO 实现每 worktree 隔离会话与最后一个视图回收
+:PROPERTIES:
+:ID: 561fd52d-4b18-48ef-a8ad-69936a5a74d1
+:DEPENDS_ON: 0a3af266-9937-43af-a22f-a94a1b869d58, dedc448f-0b3f-4648-96e1-4943031ceeb8
+:END:
+按 canonical worktree 根建立注册表、视图引用计数、授权上下文与实例句柄；第一个视图按需打开，最后一个视图（含隐藏 tab/Space 关闭）释放 watcher、缓存、WebView 以及所选架构下的子进程和端口。实现跨 worktree 授权过滤。
+** Acceptance Criteria
+进程与端口枚举及 watcher 计数证明回收；覆盖 Scenario: 同 worktree 多视图共享、Scenario: 最后一个视图关闭回收、Scenario: 跨 worktree 不串话、Scenario: 未授权来源不渲染、Scenario: Close tab or Space。
+* TODO 实现受限根读取、文件监听与真实更新桥
+:PROPERTIES:
+:ID: d6490ca8-39a2-4ceb-87f5-b3eb98be8c60
+:DEPENDS_ON: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9, dedc448f-0b3f-4648-96e1-4943031ceeb8
+:END:
+实现 canonical root 校验、目录相对 no-follow 读取、符号链接/穿越拒绝、文件身份前后核对、父目录 notify 监听与 generation 取消；失败显示错误或 stale 标记，绝不越权读取。
+** Acceptance Criteria
+真实临时文件夹具覆盖 Scenario: Referenced input outside the root、Scenario: Invalid task input、Scenario: Atomic replace、Scenario: Symlink escape，并覆盖 Scenario: 真实任务文件更新验收。
+* TODO 交付离线版本锁定页面资产与签名前清单
+:PROPERTIES:
+:ID: 742224a0-b409-43f7-96a5-374f5816e609
+:DEPENDS_ON: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9
+:END:
+实现固定 SpecViz/compute 版本的页面构建、资产 manifest（修订、schema、lockfile、构建工具、许可证、逐文件 SHA-256 与长度）及打包在 mac-sign 前注入资源目录；验证包内无 Node/Bun 二进制。
+** Acceptance Criteria
+校验缺失、多余、逃逸、篡改资产均失败；覆盖 Scenario: Asset integrity failure、Scenario: Signed offline bundle、Scenario: Package assets before signing、Scenario: Open without Node or Bun （仅在候选 A 分支声称无 Node 运行）。
+* TODO 执行隔离环境 macOS 真实 GUI 集成验收
+:PROPERTIES:
+:ID: 6e1c7e31-5e53-4241-a483-ba780d81a124
+:DEPENDS_ON: 561fd52d-4b18-48ef-a8ad-69936a5a74d1, d6490ca8-39a2-4ceb-87f5-b3eb98be8c60, 742224a0-b409-43f7-96a5-374f5816e609
+:END:
+使用独立 TORCHO_APP_CONFIG_DIR、隔离 core session、构建产物实跑 macOS WKWebView 集成场景；对比 tspec 权威 waves 与 SpecViz 展示 waves 各自基线，保存截图、进程/端口、watcher 与日志证据。
+** Acceptance Criteria
+全部集成场景通过且无残留子进程/watcher/监听端口；覆盖 Scenario: Dependency waves follow prerequisite、Scenario: Ownership and revisits、Scenario: Independent wave baselines、Scenario: Unresolved prerequisite、Scenario: Criteria digest normalization、Scenario: Explicit platform path policy 与 Scenario: 三入口互不混称。
+* TODO 按裁决完成 Windows WebView2 或显式不支持验收
+:PROPERTIES:
+:ID: d8e7fc05-7d2b-4de3-ac02-26fec9fc5fc8
+:DEPENDS_ON: 0a3af266-9937-43af-a22f-a94a1b869d58, 6e1c7e31-5e53-4241-a483-ba780d81a124
+:END:
+若批准 WebView2 同构实现，在真实 Windows 系统完成与 macOS 等价的生命周期、桥与刷新验收；若批准首版不支持，验证 Windows 明确错误提示及现有安装、升级、卸载行为无回归。
+** Acceptance Criteria
+Windows 实机证据齐全且覆盖 Scenario: Windows scope unresolved、Scenario: Windows trailing space or dot；Windows 未实跑不得声明 Windows 已交付。
+* TODO 在最终目标安装版实跑结清事项 209
+:PROPERTIES:
+:ID: 89e80eb9-712c-495d-b81d-5141d7b7927f
+:DEPENDS_ON: 6e1c7e31-5e53-4241-a483-ba780d81a124, d8e7fc05-7d2b-4de3-ac02-26fec9fc5fc8
+:END:
+仅在正式签名安装包安装到隔离目录并运行最终安装版后执行端到端验收；核对版本号、签名、离线资源、三入口行为与无残留进程。明确区分 193 原型、198 设计与开发构建。
+** Acceptance Criteria
+最终安装版在 macOS（及批准的 Windows 范围）真实运行通过所有场景，证据记录安装路径与版本哈希；开发构建或未安装归档不得作为结清依据。

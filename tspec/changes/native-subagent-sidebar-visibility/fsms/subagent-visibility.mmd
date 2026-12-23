@@ -1,0 +1,18 @@
+%% tspec-fsm: mode=full target=subagent-visibility
+stateDiagram-v2
+    state "Absent" as Absent
+    state "LiveListed" as LiveListed
+    state "FinishedListed" as FinishedListed
+    note right of Absent
+        App sidebar model owns only display projection of Core events.subscribe records.
+        A missed snapshot resets records to fresh core state as batch replacement.
+        Any state and event pair not listed is rejected without effects.
+    end note
+    [*] --> Absent : initial_empty [no_records] / publish_empty
+    Absent --> LiveListed : core_live_record [snapshot_has_address] / publish_live_and_attachable
+    Absent --> FinishedListed : core_finished_record [snapshot_has_address] / publish_list_only_finished
+    LiveListed --> FinishedListed : core_finished [core_event_matches] / mark_finished_remove_from_live
+    LiveListed --> Absent : core_removed_or_omitted [record_no_longer_described] / remove_from_mods_and_live
+    FinishedListed --> Absent : core_removed_or_omitted [record_no_longer_described] / remove_from_mods
+    FinishedListed --> [*] : dispose_projection [window_closed] / clear_local_maps
+    LiveListed --> [*] : dispose_projection [window_closed] / clear_local_maps

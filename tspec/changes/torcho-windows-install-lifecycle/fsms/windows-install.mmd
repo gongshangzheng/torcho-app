@@ -1,0 +1,37 @@
+%% tspec-fsm: mode=full target=windows-install
+stateDiagram-v2
+    state "Absent" as Absent
+    state "Installed" as Installed
+    state "Replacing" as Replacing
+    state "RollingBack" as RollingBack
+    state "Uninstalling" as Uninstalling
+    state "Partial" as Partial
+    note right of Installed
+        Installed Apps entry and Torcho.lnk point to a valid install root.
+        Core processes and user config are outside this state machine ownership.
+        Any state and event pair not listed is rejected without effects.
+    end note
+    note right of Partial
+        Retry handle (Installed Apps entry and uninstall script or explicit recovery copy) is retained.
+        Partial is entered ONLY when residual state or retry is required (uninstall cleanup failure or failed rollback with residual), never after a clean old-version restore or clean first-install abort.
+    end note
+    note right of RollingBack
+        Compensating restore of the previous installation after a failed commit.
+        Verified restoration of the old install root, shortcut and registration lands in Installed; clean failure before replacing a prior root lands in Absent.
+    end note
+    [*] --> Absent : initial [clean_root] / initialize
+    Absent --> Replacing : install [archive_sha256_and_layout_verified] / extract_staging
+    Installed --> Replacing : reinstall_or_upgrade [archive_sha256_and_layout_verified] / stage_new_version
+    Replacing --> Installed : commit_and_register_ok [new_root_valid] / write_shortcut_and_entry
+    Replacing --> RollingBack : commit_failed_with_prior_install [old_backup_intact] / begin_restore_old_root_and_registration
+    Replacing --> Absent : precommit_or_first_install_clean_failed [no_prior_install_and_no_residue] / remove_staging_and_report_error
+    RollingBack --> Installed : old_restored [old_root_shortcut_and_entry_valid] / report_restored_old_version_error
+    RollingBack --> Partial : rollback_failed_residual [retry_handle_kept] / report_residual_recovery
+    Partial --> Replacing : retry_install [archive_sha256_and_layout_verified] / fresh_staging
+    Partial --> Installed : repair_verified [root_and_entry_valid] / confirm_installed
+    Installed --> Uninstalling : uninstall_requested [entry_or_script_present] / close_matching_app_processes
+    Uninstalling --> Absent : all_cleanup_succeeded [artifacts_shortcut_path_entry_gone] / finish
+    Uninstalling --> Partial : cleanup_failed_retry_kept [entry_and_script_or_recovery_copy_kept] / report_residual_paths
+    Partial --> Uninstalling : retry_uninstall [user_or_entry_retry] / close_matching_app_processes
+    Absent --> [*] : teardown [no_residue] / finish
+    Partial --> [*] : manual_owner_cleanup [explicit_owner_action] / record_manual_disposition

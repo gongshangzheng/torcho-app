@@ -1,0 +1,36 @@
+%% tspec-fsm: mode=full target=worktree-graph-service
+stateDiagram-v2
+    state "Idle" as Idle
+    state "Opening" as Opening
+    state "Serving" as Serving
+    state "Releasing" as Releasing
+    state "Failed" as Failed
+    note right of Idle
+        One registry entry per canonical worktree root.
+        Each entry counts live authorized graph views only.
+        open_view increments count only when authorized; unauthorized requests are rejected.
+        Any state and event pair not listed is rejected without effects.
+    end note
+    note right of Releasing
+        Entry permits no new view attachments and closes only after cleanup completes.
+    end note
+    note right of Serving
+        Host event close_view with view_count greater than one maps to close_view_or_open_view and decrements view_count without entering Releasing.
+        Host event open_view with an already live entry maps to close_view_or_open_view and increments view_count.
+        The combined self-loop label keeps a single (Serving, Serving) pair for the strict FSM checker; host callers still dispatch distinct close_view and open_view commands.
+        Only close_view bringing view_count from one to zero emits last_view_closed.
+    end note
+    [*] --> Idle : register_worktree [valid_root] / initialize_entry
+    Idle --> Opening : open_view [authorized_worktree] / allocate_instance
+    Opening --> Serving : open_ready [current_attempt] / attach_first_view
+    Opening --> Failed : open_failed [current_attempt] / record_error
+    Opening --> Releasing : last_view_gone [no_pending_view] / cancel_open_and_release
+    Serving --> Serving : close_view_or_open_view [live_entry_and_resulting_count_positive] / apply_close_view_decrement_or_open_view_increment
+    Serving --> Releasing : last_view_closed [view_count_reaches_zero] / begin_release
+    Serving --> Failed : runtime_lost [live_entry] / fail_entry
+    Releasing --> Idle : release_ok [resources_released] / remove_instance
+    Releasing --> Failed : release_failed [cleanup_incomplete] / keep_quarantine
+    Failed --> Opening : retry_open [authorized_worktree] / new_attempt
+    Failed --> Releasing : last_view_closed [no_live_view] / release_failed_instance
+    Idle --> [*] : unregister_worktree [no_views] / drop_entry
+    Failed --> [*] : unregister_worktree [no_views] / drop_entry

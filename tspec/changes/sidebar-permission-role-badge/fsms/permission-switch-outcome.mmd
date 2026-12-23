@@ -1,0 +1,35 @@
+%% tspec-fsm: mode=full target=permission-switch-outcome
+stateDiagram-v2
+    state "Idle" as Idle
+    state "InFlight" as InFlight
+    state "PendingAuthority" as PendingAuthority
+    state "Applied" as Applied
+    state "DeliveryWarning" as DeliveryWarning
+    state "Failed" as Failed
+    note right of Idle
+        App-side presentation state of one permission role switch request only.
+        Core owns the authoritative Node Waiting and permission label state.
+        Badge text changes only from Core labels events, never optimistically.
+        Any state and event pair not listed is rejected without effects.
+    end note
+    note right of PendingAuthority
+        Core reported needs_authority with a waitOwner. App shows pending approval, never failed or switched, and sends no repeat bridge call.
+        Only Core labels or authoritative Core resume/denial outcomes move this state.
+        On approval the host maps resume outcome with notification_delivered false to core_resumed_and_labels_observed_notification_failed (result status switched_delivery_failed) and otherwise to core_resumed_and_labels_observed; both update the badge from Core labels only.
+        sidebar_closed from InFlight or PendingAuthority releases only the App sidebar projection and subscriptions: it never cancels or retries the Core request, never changes Core Node Waiting or waitOwner, and never writes labels or sends messages.
+    end note
+    [*] --> Idle : initial [sidebar_ready] / bind_labels_projection
+    Idle --> InFlight : switch_requested [valid_target_and_role] / call_host_bridge_once
+    InFlight --> Applied : switched_delivered [notification_delivered_true] / show_success_and_wait_labels
+    InFlight --> DeliveryWarning : switched_notification_failed [notification_delivered_false] / show_warning_with_delivery_error
+    InFlight --> PendingAuthority : core_needs_authority [wait_owner_context_recorded] / show_pending_authority_without_retry
+    InFlight --> Failed : denied_or_unverifiable [not_needs_authority] / show_error_without_label_change
+    PendingAuthority --> Applied : core_resumed_and_labels_observed [core_labels_event_matches_and_notification_delivered] / update_badge_from_core_labels
+    PendingAuthority --> DeliveryWarning : core_resumed_and_labels_observed_notification_failed [notification_delivered_false] / update_badge_from_core_labels_and_show_delivery_warning
+    PendingAuthority --> Failed : core_authority_denied [core_authoritative_denial] / show_core_denial
+    Applied --> Idle : notice_dismissed [display_only] / reset_request_view
+    DeliveryWarning --> Idle : notice_dismissed [display_only] / reset_request_view
+    Failed --> Idle : notice_dismissed [display_only] / reset_request_view
+    Idle --> [*] : sidebar_closed [page_disposed] / release_projection
+    InFlight --> [*] : sidebar_closed [page_disposed] / release_projection_only
+    PendingAuthority --> [*] : sidebar_closed [page_disposed] / release_projection_keep_core_waiting

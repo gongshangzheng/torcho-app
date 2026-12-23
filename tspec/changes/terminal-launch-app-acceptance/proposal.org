@@ -1,0 +1,51 @@
+#+TITLE: 新建终端落位、超时与外盘问题的 App 侧行为与验收
+
+* Why
+
+本 Change 负责事项 222 中 Torcho App 侧的新建终端落位、启动超时/无回复对账、外盘 cwd 与 EINTR 错误呈现的设计与验收，不替代 Core 的 spawn/timeout 状态机设计。只读核对发现主线与未提交候选存在多处明确缺陷：
+
+- 基准 ~origin/master~（~e80f974b98ce3b52df127b22cb9348af0205702a~）上，~src/window.rs:3618~ 的 ~terminal.open~ 对 ~place~ 默认取 ~"tab"~，~right~、~down~ 分栏，而其它任何字符串（包括非法值或 ~left~）都落入 ~_~ 静默开新 tab；~pane.split~ 的 ~split_axis~（~src/window.rs:3583~）则对非 ~right~/~down~ 明确报错，两者口径不一。
+- ~terminal.open~ 的 split 分支调用 ~prepare_split(None, ...)~（~src/window.rs:3622~），不接收显式目标 ~pane~，总是以执行准备时的聚焦 pane 为目标；~prepare_split~（~src/window.rs:3194~）把目标 pane ID、axis、machine 与继承 cwd 固定在 ~TerminalLaunch~ 中，异步完成后 ~commit_launch~（~src/window.rs:3044~）再检查目标 pane/space/machine 是否变化。
+- 超时链路：~Core::call~ 默认超时 10 秒（~src/hc.rs:505~），超时返回普通 ~"{method}: no reply from core"~ 字符串错误。~start_launch~（~src/window.rs:2969~）收到错误后移除 ~pending_launches~ 并向用户报错，但 Core 可能随后真正启动了终端，之后通过 ~herdr.space~ 等标签被窗口收养——用户看到“失败”却冒出未按预期落位的终端，且进程失去落位追踪。
+- 主线 ~start_launch~ 在 ~commit_launch~ 失败且进程未被放到 pane 时调用 ~self.kill(vec![address], cx)~（~src/window.rs:3024~）。例如用户在启动期间关闭了目标 pane 导致 ~commit_launch~ 返回 ~the target pane changed during launch~，已启动的用户程序会被 App 杀掉。
+- ~run_following_folder~（~src/window.rs:6305~）对 ~follow && 非空 folder~ 遇到 ~error_kind == "spawn_failed"~ 且消息不含 ~"the holder did not answer"~ 时重试一次（本地 home 或远端空 cwd）。代码注释（~src/window.rs:6308~）明确承认“缺目录和缺程序都报 spawn_failed”。因此缺程序、外盘 EINTR 或非 holder-no-answer 的 spawn 失败都可能触发一次非预期重试；且字符串匹配 ~"the holder did not answer"~ 判断“无回复”脆弱，无法覆盖 App 侧 10 秒 RPC 超时。
+- 外盘 cwd（如 ~Volumes/...~ 外接卷）在拔出、卸载中或 I/O 阻塞时可能返回 EINTR、慢响应或 spawn 失败；App 没有针对外盘错误的专门区分，也没有验证最终 ~self.cwds~ 与实际 cwd 的一致性。
+- 只读候选 ~launch-reconcile~（工作树 ~Volumes/LEGION_PSSD/Developer/worktrees/torcho-app/torcho-app/launch-reconcile~，分支 ~fix/app-launch-timeout-reconcile~，基于同一 ~e80f974~ 且 ~src/hc.rs~、~src/window.rs~ 有未提交修改，未提交、未验收）引入 ~NoReply~ 类型、本地 60s/远端 180s 的 ~run_timeout~、按 ~herdr.launch~ 标签查 ~terminal.list~ 的 ~launched~ 和 ~launch_outcome~。该候选有明显未决问题：
+  - 注释写“A terminal that is not placed is never killed here”，但 ~complete_launch~ 在 ~commit_launch~ 返回 Err 时仍原样保留 ~if self.model.pane_of(&address).is_none() { self.kill(vec![address], cx); }~，注释与代码自相矛盾。
+  - ~launch_outcome~ 在 NoReply 后只做一次立即 ~terminal.list~ 查询；若 Core 在查询之后才完成迟到的 spawn，查询返回 None 就报错“no terminal carries this launch's label”，随后终端仍可能被标签收养。
+  - 查询只找 ~state == "live"~：若终端在超时窗口内已启动并迅速退出，找不到记录，被当成“未启动”。
+  - ~launched~ 把查询到的 address 与请求时的 ~launch.cwd~ 配对返回，而不是核实 Core 端实际 cwd；60s/180s 超时数值没有上游冻结依据。
+
+* What Changes
+
+- 定义 App 启动观测与落位追踪生命周期（~fsms/launch-attempt.mmd~）：目标在准备期一次固定；把 Core 启动请求自身的不可变终态（~coreRequestResult~：launched/timeout/failed/unknown）与 App 后续观测事实（~appObservation~）分开保存。Core 返回 timeout/unknown 后不因迟到查到终端而改写 Core 终态；UI 组合显示“Core 请求超时 + 后发现终端并落位/未落位”事实（~ObservedPlaced~/~ObservedUnplaced~），宽限耗尽仍无确认进入 ~RequestUnknown~ 而非伪装确定失败。运行期只有 Core 明确确认无进程才走确定失败；每次启动有独立唯一 ~herdr.launch~ attempt ID 用于只读对账且绝不重发 ~terminal.run~。
+- 规定“已启动未落位进程不被静默杀死”规则：目标 pane 被关、视图切换、Core 连接代际变化等情况下，启动成功的进程保留并由用户在可见位置/明确通知中获知（或按 Core 标签收养到明确非破坏位置），禁止未经用户同意 kill；~commit_launch~ 的错误与处置保持一致语义。
+- 规定外盘与 cwd 重试边界：只有 Core 明确证明“启动前 cwd 不存在/不可用且未产生进程”时才允许 follow 继承目录回退一次；显式 ~folder~ 永不静默换目录；缺程序、EINTR、holder 超时/无回复绝不走目录回退重试。字符串匹配 ~holder did not answer~ 不再作为无回复判据。
+- 明确 App 侧验收矩阵与安装版实跑条件，所有任务保持未完成；上游 Core 结构化启动结果与超时契约未确认前用 ~WAITING~ 决策门阻断实施。
+
+* Non-Goals
+
+- 不实现 Core 内部 ~HC_SPAWN_MS~、holder 协议或进程托管状态机（属于 torcho-core Change ~terminal-launch-timeout-placement~ 等上游设计）。
+- 不重新实现或合并未提交的 ~launch-reconcile~ 工作树代码；它只作为只读风险证据。
+- 验收时绝不卸载或拔出用户真实外接硬盘；外盘不可用/EINTR 用隔离挂载点、受控 FUSE/虚拟卷或可控 RPC 延迟/错误夹具模拟。
+
+* Capabilities
+
+** New Capabilities
+
+- ~terminal-launch-acceptance~：App 侧新建终端落位参数与目标固定、启动无回复对账、已启动进程不静默杀、外盘/cwd/EINTR 不盲重试与真实安装版验收。
+
+** Modified Capabilities
+
+无。
+
+* Impact
+
+主要影响 ~src/hc.rs~（超时错误类型区分与按标签查询）、~src/window.rs~（~terminal.open~ 参数校验、~prepare_launch~、~start_launch~、~commit_launch~、~complete_launch~、~run_following_folder~、~cwds~ 初始映射与错误提示）、测试夹具及 ~defaults/AGENTS.md~、~src/SKILL.md~（若明确或改变 ~terminal.open~ 的 ~place~/~pane~/超时结果行为）。若修改公开命令参数语义或新增命令结果字段，需按 AGENTS.md 评估兼容性并同步文档。
+
+* Open Questions
+
+- 兼容性问题（需 owner/Can）：~terminal.open~ 非法 ~place~（如 ~left~、~window~ 或拼写错误）是从主线当前的静默新 tab 改为显式报错，还是保留兼容？是否给 ~terminal.open~ 增加显式目标 ~pane~ 参数（与 ~pane.split~ 对齐）？在裁决前本设计不把旧行为说成已批准变更。
+- 上游 Core 错误细分契约：Core 何时把“cwd 不存在”“程序不存在”“EINTR/spawn 中断”“holder 无响应”用结构化字段区分（当前 ~spawn_failed~ 混用缺目录与缺程序）？若 Core 短期只给字符串，App 保守策略是除明确目录错误外一律不按 cwd 回退重试。
+- 超时与对账窗口：60s/180s 只是未提交候选的取值；最终本地/远端 ~terminal.run~ App 等待上限、超时后查询标签的宽限窗口与轮询/事件触发条件由上游 Change ~terminal-launch-timeout-placement~ 与 owner 确认。
+- 事项编号映射不一致：Core 作者的 ~design-233-core-master-index~ 把 222 映射到 ~core-executable-self-autostart~、把 230 映射到 ~terminal-launch-timeout-placement~；本任务书明确把 222 定义为“新建终端落位、超时、外盘问题的 App 侧验收”。本 Change 遵循本任务书编号，请协调者在总索引统一编号映射。

@@ -1,0 +1,50 @@
+#+TITLE: Torcho 工作区任务图与 React Flow 接入
+
+* Why
+
+本 Change 复用未合入候选提交 ~82ba5309181698e181b4a26f8138231f22af1234~（分支 ~gongshangzheng/webview-react-flow~，基线之外）的 Change 文档与状态机，并为事项 209 补齐三入口区分、按 worktree 隔离与回收、授权过滤、真实文件更新验收以及安装版实跑边界。
+
+基准提交 ~origin/master~（~e80f974b98ce3b52df127b22cb9348af0205702a~）上存在三类不同对象，不能混称已可达：
+
+1. 顶层 ~tspec graph [change]~：torcho-spec 保留的独立 CLI 命令，启动本地回环 HTTP 页面（~src/commands/graph.ts~ 调用 ~startOrgTaskGraphServer~，默认端口 ~4317~）。它不是 ~packages/spec-viz~ 的打包产物，也不随 Torcho App 分发。
+2. App 旧任务图入口：事项 193 的 MVP-A 提交 ~00effe48ea7ed587d187aa55820a57cd88248e80~ 已合入 ~origin/master~。~src/window.rs:633~、~src/window.rs:4243~ 提供单例 ~task_graph~ overlay 与 ~task_graph.open~、~task_graph.close~、~task_graph.status~；~src/extensions/task_graph_host.rs~ 拉起外部 ~tspec graph --no-open --port <port> --cwd <cwd> --change <change>~（启动超时 10 秒）；~src/extensions/webview.rs~ 仅实现 macOS WKWebView。当前安装的 ~tspec~ 是带 ~#!/usr/bin/env node~ 的 Node 脚本，因此该路径依赖外部 tspec 与 Node 环境。另 ~task-tree-and-cli-slimming~ 方向退役 ~tspec task graph~ 等旧子命令而保留顶层 ~tspec graph~，App 旧命令迁移必须单独审批。
+3. 新 React Flow 前端：存在两份未合并且互相冲突的设计。
+   - 候选 A（本仓 ~82ba5309~）：工作区 mod block ~task-graph~ 内嵌本地 ~file://~ 页面，Rust 读取完整 ~orgText~，浏览器页面调用纯 ~computeSnapshot(ComputeRequestV1)~，不监听端口、不启动服务进程；契约复制自 torcho-spec 提交 ~173f2f4e27f3cd681efddf8d1a4c6d7a0e8f311e~（~spec-viz-webview-bundle~ 分支，Change ~browser-task-graph-compute~，未合入）。
+   - 候选 B（torcho-spec ~design-233-spec~ 工作树未跟踪草案 ~tspec/changes/browser-task-graph-compute/~）：由 tspec 侧一次性计算共享快照，浏览器仅通过适配层转换为 React Flow 节点和边，App 继续通过 ~tspec graph~ 启动只读页面，并明确要求上游 schema 冻结后才启动。
+
+* What Changes
+
+- 保留 ~82ba5309~ 的 ~workspace-task-graph~ 能力增量、任务图 block、只读输入边界与离线资产清单设计，并在 ~design.org~ 记录精确出处与冲突。
+- 明确区分顶层 ~tspec graph~、旧 ~task_graph.*~ overlay 调用和新 React Flow 工作区 block；任何旧入口删除、重定向或布局迁移均需 Can 审批兼容性方案，本设计不假定 ~gpui-native-diagram-panel~ 提出的无别名删除 ~task_graph.*~ 已获批准。
+- 补齐按 worktree 独立按需打开、最后一个视图关闭回收（本地会话或回环服务进程、端口、watcher 与缓存按最终选型对应回收）、跨 worktree 授权过滤与真实 ~tasks.org~ 更新验收。
+- 明确 App 不随包分发 Node/Bun；若最终选择候选 B 的外部 ~tspec graph~ 链路，外部 tspec/Node 运行时依赖必须作为待核决策显式批准，不能宣称无 Node 运行。
+- 所有实施、打包与 GUI/Windows/安装版验收任务保持未完成；外部契约冻结与 Can 宿主/兼容性裁决使用 ~workflow-v1~ 的 ~WAITING~ 决策节点阻断，后继任务依赖该节点。
+
+* Non-Goals
+
+- 不实现 Wiki 内容、检索或 Core 解析逻辑；Wiki 宿主入口衔接由本仓 ~torcho-viewer-wiki-entry~ 与已冻结的 torcho-spec ~task-graph-design-wiki~ 负责。
+- 不实现 Core 运行树或 GPUI 原生面板（Core ~runtime-node-graph~、~gpui-native-diagram-panel~）。
+- 不把事项 193 已合入原型或事项 198 GPUI 原生图设计当作已交付安装版。
+- 不在本阶段修改产品代码、打包脚本、mod API 声明或布局默认值。
+
+* Capabilities
+
+** New Capabilities
+
+- ~workspace-task-graph~：工作区任务图 block、受限输入桥、按 worktree 隔离与回收、授权过滤、真实更新和离线资产交付。
+
+** Modified Capabilities
+
+无（本仓当前无主规格清单；旧命令兼容性通过待核决策与宿主契约约束）。
+
+* Impact
+
+影响工作区 ~Content::Mod~ 宿主分支、~src/window.rs~ 生命周期、~src/extensions/webview.rs~、任务图 mod、资产打包与签名顺序、~defaults/AGENTS.md~、~src/SKILL.md~ 和可能的 ~gpui-kit.d.ts~。任何 app-core 或共享 mod API 改动均触发 AGENTS.md 的三个核心问题审查，需 Can 明确批准并执行 ~just api-update~；破坏性变更需 Can 批准 ~just api-bless~。
+
+* Open Questions
+
+- 共享计算契约选哪一份：候选 A 的 ~ComputeRequestV1~（~173f2f4e~，页面内纯计算）还是候选 B 的 tspec 一次性共享快照（浏览器只适配）？两者快照字段、计算位置和 ~tspec graph~ 页面关系不同，未裁决前不得冻结接口。
+- 每个 worktree 的“按需打开服务”指逻辑读取/计算会话还是独立回环 HTTP 服务实例？若选候选 A，则无 HTTP 监听端口，只有每 worktree 独立会话与引用计数；若选候选 B 或回环服务，则需明确端口分配、进程所有权与外部 Node/tspec 依赖，且与“不随应用打包 Node”同时满足的方式待 owner 确认。
+- Can 是否批准 ~task-graph~ mod block 原生挂载这一 app-core 扩展？旧 ~task_graph.open/close/status~ 是保留别名、迁移到新 block，还是按 Core ~gpui-native-diagram-panel~ 提案无别名删除？
+- Windows 是否实现 WebView2 块，还是首版在 Windows 显式报不支持并保留旧安装/升级行为？~src/extensions/webview.rs~ 当前非 macOS 返回错误。
+- 顶层 ~tspec graph~ 页面内 Wiki 工具栏与新 React Flow 页面入口如何并存？在 ~torcho-viewer-wiki-entry~ 和冻结的 ~task-graph-design-wiki~ 下对齐，不修改冻结契约。

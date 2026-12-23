@@ -1,0 +1,54 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+* WAITING 确认 Core runtime-node-graph 可用契约与 Session 独立页载体
+:PROPERTIES:
+:ID: 22ef97be-af49-4cb3-aba4-b498da5ce21f
+:KIND: decision
+:OPTIONS: approve, revise, defer
+:REASON: Core runtime-node-graph 全部任务未完成且页面载体、接管/复用字段未定稿
+:END:
+外部裁决门：确认 torcho-core runtime-node-graph（node.graph、边方向、按认证主体过滤的授权投影查询、跨 worktree 授权与按 worktree 服务、一般节点 worktree_uuid 归属字段或等效 Core scope 归属契约、非 command 节点结果视图字段是否扩展及明确字段名、复用/接管字段）已在主线实现并通过独立验收；owner/Can 确认独立页面与 torcho-viewer 多视图宿主（gpui-native-diagram-panel）的挂载形态；确认与 specviz-research-graphs 跨图引用字段。未满足前保持 WAITING。
+** Acceptance Criteria
+记录 Core 实现 commit 与 node.graph 契约版本、一般节点 worktree 归属与结果字段范围书面契约、owner/Can 对页面载体的书面结论及跨图引用字段版本；覆盖 Scenario: Core 投影不可用保持失败关闭、Scenario: worktree 归属缺失时不从前端猜测 和提案 Open Questions 的关闭证据。
+* TODO 实现 node.graph 只读客户端与无悬空快照适配层
+:PROPERTIES:
+:ID: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
+:DEPENDS_ON: 22ef97be-af49-4cb3-aba4-b498da5ce21f
+:END:
+实现 App 到 Core node.graph 授权投影的只读查询与事件刷新客户端、会话身份校验、UUID 唯一性/根存在检查、spawned 主父链完整性失败关闭与非 spawned 普通跨边越界隐藏计数分离、termination_reason/exit_code 仅限 Core 结果视图节点展示以及 spawned 主树与五类跨边的显式映射；不在前端推导运行、权限或 worktree 归属。
+** Acceptance Criteria
+真实 Core fixture 服务与合成运行数据覆盖 Scenario: 过滤掉对端后不产生悬空边、Scenario: 节点身份损坏拒绝整图、Scenario: 主父链缺失拒绝整图、Scenario: 重试与接管关系不覆盖历史、Scenario: 非结果视图节点不臆造结果字段、Scenario: worktree 归属缺失时不从前端猜测、Scenario: 同名 Agent 复用需显式依据。
+* TODO 实现 Session 独立页面宿主、导航与 stale 生命周期
+:PROPERTIES:
+:ID: 48383330-08b1-4408-ac1b-033e1e03c245
+:DEPENDS_ON: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
+:END:
+实现独立页面入口、当前 Session 根与 worktree 范围显示、面包屑根切换、折叠/缩放视图态隔离及 session-execution-page FSM 生命周期；按批准方案衔接 torcho-viewer 命令入口和旧命令隔离。
+** Acceptance Criteria
+覆盖 Scenario: 打开当前 Session 独立执行页、Scenario: 显式切换视图根保持根可见、Scenario: 与 torcho-viewer 多视图互跳、Scenario: 四类视图边界清晰且不覆盖冻结 Wiki、Scenario: Core 投影不可用保持失败关闭（含 Ready->Stale、Ready->Error、仅从 Stale/Error 经 Refreshing 全量恢复）及全部状态机迁移测试。
+* TODO 实现跨 worktree 受权跳转与 Research 三图跨图引用
+:PROPERTIES:
+:ID: f1b0d661-38fe-4d45-b781-fcd40c264bfb
+:DEPENDS_ON: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
+:END:
+实现宿主侧目标 worktree 权限预检、Core/服务端二次过滤、独立目标 scope 页面打开与 authorization_missing 提示；实现 EXP-runtime、CONC-acceptance 等显式引用与 Specviz 问题/知识/执行三图的双向跳转和失败关闭。
+** Acceptance Criteria
+双 worktree 不同权限 fixture 验证 Core 授权投影与宿主预检双层过滤下无越权数据读取或缓存、前端不拼接跨 worktree 快照；覆盖 Scenario: 未授权跨 worktree 跳转被拒、Scenario: 授权后按目标 worktree 独立打开、Scenario: 研究图跳转执行页复用 Core 投影、Scenario: 四类视图边界清晰且不覆盖冻结 Wiki。
+* TODO 执行隔离环境真实 GUI 与重启复原验收
+:PROPERTIES:
+:ID: 85ab94b1-229e-470c-ac93-80d8599b76d7
+:DEPENDS_ON: 48383330-08b1-4408-ac1b-033e1e03c245, f1b0d661-38fe-4d45-b781-fcd40c264bfb
+:END:
+在隔离 TORCHO_APP_CONFIG_DIR、隔离 Core socket 与多 worktree 合成会话上运行真实 GUI：派发、复用、重试、接管、跨 worktree 授权跳转、Core 断连 stale 与重启后全量快照复原；保存截图与事件日志。
+** Acceptance Criteria
+spec 全部场景在真实实现上通过且无部分泄漏；Core 重启后拓扑与 node.graph 一致，前端无自算业务状态。
+* TODO 在最终目标安装版实跑验收 Session 独立执行页
+:PROPERTIES:
+:ID: 728d45a8-2366-40e0-8763-b85ef1c3ad32
+:DEPENDS_ON: 85ab94b1-229e-470c-ac93-80d8599b76d7
+:END:
+将签名安装包安装到隔离目录并启动最终安装版，连接真实安装版 Core 完成 Session 根、worktree 范围、无悬空、跨边语义和授权跳转验收。开发构建、原型或设计文档均不得替代。
+** Acceptance Criteria
+最终安装版实跑证据（版本、二进制哈希、安装路径、截图、Core 记录）齐全后才允许提请结清对应产品事项。

@@ -1,0 +1,71 @@
+#+TITLE: App 新建终端启动与落位设计
+
+* Context
+
+本设计以 ~origin/master~ ~e80f974b98ce3b52df127b22cb9348af0205702a~ 的源码为事实基线，并把未提交候选 ~launch-reconcile~（~git status~ 显示 ~src/hc.rs~、~src/window.rs~ 未提交修改）作为对照。所有代码锚点来自只读检查，本轮没有构建或运行 App。
+
+* Architecture & Module Breakdown
+
+** 准备期：一次固定目标身份与 cwd 意图
+
+启动请求在 UI 线程调用 ~prepare_launch~ 时完成参数边界校验并生成不可变 ~TerminalLaunch~ 与独立 ~attempt_id~（全局唯一，不复用 pane ID 作为跨多次尝试的关联键，或确保同一 pane 重试时生成新 attempt ID）：
+
+- ~place~ 契约：支持字符串值 ~tab~（默认）、~right~、~down~。若传入不在支持集合内的显式非空字符串，默认设计期望返回明确参数错误并提示合法值；是否保留主线未匹配值落入 ~_ -> tab~ 的宽容行为由 Open Questions 兼容性裁决锁定。~pane.split~ 的严格 ~split_axis~ 作为参照。
+- 目标 pane 与 machine 固定：若允许显式 ~pane~ 参数则使用显式 pane，否则使用发起命令时的聚焦 pane，在 ~prepare_split~ 内解析出唯一的 target pane ID、axis、space、tab、~machine~（~split_machine~ 保证分栏终端留在目标 pane 的机器上，远端机器目标不错误落到本地）。完成落位时只使用这份快照，绝不重新读取 ~focused_pane()~。
+- cwd 意图显式记录：区分 ~ExplicitFolder(path)~（调用方给了非空 ~folder~）与 ~InheritedFolder(sourceCwd)~（未给 ~folder~、由 ~follow=true~ 从目标 pane 或聚焦 pane 继承）。远端机器只继承同机器 pane 的 cwd（主线 ~prepare_space~ 已按 machine 过滤 ~cwds~，分栏 ~prepare_split~ 继承目标 pane cwd），无同机器 cwd 时用远端默认空 cwd（由 Core 解析为 home）。
+
+** 发起期与无回复对账：绝不盲目第二次 terminal.run
+
+~Core::run~ 需要把 App RPC 超时与 Core 明确拒绝区分开（参照未提交候选的类型化 ~NoReply~ 思路，但不用普通字符串比较）：在 ~call_timeout~ 超时时返回可 downcast 的 ~NoReply~（或专用 timeout 错误类型），并记录本次 RPC 是否仍可能在 Core 侧执行。
+
+- 分层字段与不可变 Core 终态：App 在本地尝试记录中分开保存 ~coreRequestResult~（Core 启动请求自身的有限终态：~launched~、~timeout~、~failed~、~unknown~ 或上游定稿的同义枚举）与 ~appObservation~（App 后续观测事实：~none~、~placed~、~unplaced~、~started_then_finished~ 及观测到的 address/cwd）。依据 Core ~terminal-launch-timeout-placement~ 的终态语义，~coreRequestResult~ 一旦由 Core 给出（包括 ~timeout~/~unknown~）即为终态，App 绝不因迟到查询发现进程而把它改写成 ~launched~ 或成功，也不向 Core 写回该字段。
+- 明确的 RPC 错误响应（Core 返回 JSON-RPC error 且契约保证未创建进程）把 ~coreRequestResult~ 记为失败并进入 ~Failed~，错误提示展示 Core 的结构化原因。
+- App 侧 RPC 超时、连接断开前未收到回复、holder 未应答或 Core 返回的 outcome 为 ~unknown~/~timeout~ 时进入 ~Reconciling~，先把 Core 已给出的 ~timeout~ 写入不可变 ~coreRequestResult~，绝不再次发送同一 ~argv~ 的 ~terminal.run~。对账通过只读查询（~terminal.list~ 按本次唯一 ~labels["herdr.launch"] = attempt_id~ 过滤）与事件订阅增量核对完成：
+  - 在限定宽限窗口内收到迟到回复或查询发现匹配 attempt ID 的终端（含已启动后迅速 finished 的记录，不只查 live）时：若目标仍可落位且落位成功则进入 ~ObservedPlaced~，否则进入 ~ObservedUnplaced~（或快速退出事实展示）；记录真实 address 与 Core 报告的实际 cwd，同时返回和显示原 ~coreRequestResult~（如 ~timeout~）与 ~appObservation~，UI 文案为“Core 请求超时（结果保留）— 后发现终端 <address> 并已落位/未落位/已退出”，绝不显示“Core 启动请求返回成功”。
+  - 若匹配到多个 live 终端（异常重复）：不为任意一个强行建 pane，也不杀其中任何一个；进入 ~ObservedUnplaced~ 并向用户报告重复地址列表与异常告警，交用户处置。
+  - 宽限窗口内仍未找到且原 RPC 未明确否定进程创建：进入 ~RequestUnknown~（而非 ~Failed~），~coreRequestResult~ 仍为 ~timeout~/~unknown~，显示“Core 请求已超时/结果未知，尚未确认终端是否已在后台运行”与手动只读查询恢复动作；后续只读监听该 ~attempt_id~。即便用户关闭提示，也只停止追踪，绝不盲目重跑 ~terminal.run~ 或向猜测进程发 kill。只有 Core 后续明确权威确认“进程未创建”时才允许迁到 ~Failed~。
+
+** 落位提交与已启动未落位进程保护
+
+完成阶段使用唯一 ~complete_launch~ 入口（禁止把逻辑拆成两处行为不同的分支），处理 ~core_generation~ 变化、窗口关闭/排空（~draining~）、目标 pane 被关闭或跨 machine/space 移动、用户中途切换视图（~navigation_revision~ 改变，即 ~same_view=false~）：
+
+- 用户切换视图但目标 pane 与 machine 仍有效：按主线 ~commit_launch~ 已有的 ~focus && same_view~ 规则落位，新分栏/新 tab 不抢焦点（~split_terminal_unfocused~ / 非激活 tab）。
+- 目标 pane/space/machine 已变化导致原定分栏无法提交，但 Core 已经启动了终端：SHALL NOT 调用 ~self.kill~。App 采用非破坏策略——优先尝试在原 space 中以新 tab 或可用位置放置（若用户明确关闭了整个 Space 或不希望出现在其它位置，则交由 ~events.subscribe~ 按标签自然收养并在窗口提示中给出“查看终端 <address>”动作）；若提示用户时该终端已经未落位，明确显示地址与当前机器/目录，绝不静默杀掉。选择“回退新 tab 放置”还是“按标签收养不插 pane + 通知”属于产品体验细节，验收下限统一为“进程不被杀、用户能从可见提示或正常列表找到该 address、调用结果/提示与真实状态一致”。
+- ~core_generation~ 变化或窗口 draining 时：不盲目 kill 进程（旧 Core 上的进程可能仍在运行）。提示“Core 连接已变化，正在核对启动结果”或 draining 提示，并在重连后按唯一 attempt ID 对账；不能把已启动进程简单报告成“未启动失败”。这消除了主线与未提交候选在“连接代际变化时不杀、目标 pane 变化时却杀”之间的不一致。
+
+** 外盘、继承 cwd 与 EINTR 重试规则
+
+重写 ~run_following_folder~ 的判定，不再以消息字符串含不含 ~"the holder did not answer"~ 或笼统的 ~spawn_failed~ 来决定重试：
+
+- 显式 ~folder~：任何错误都不自动换目录重试（远端 ~sh~ 不存在时的 PowerShell argv 回退属于“同一目录下更换 shell 解释器”，只有 Core 明确返回“可执行文件 sh 不存在且未创建进程”时才允许一次，并且不能与目录回退混在同一分支）。若 Core 的 ~spawn_failed~ 同时覆盖缺目录与缺程序，App 必须先读上游结构化字段（例如 ~failure_stage: "cwd" | "program" | "spawn"~ 或细分 ~error_kind~）区分；在上游字段可用前，App 只对测试证明不会启动进程的明确目录不存在错误码重试，其余一律不重试并原样报错。
+- 继承 cwd（~follow=true~）且位于外盘路径（如 macOS ~/Volumes/...~ 或外接卷挂载点）：遇到目录不存在、卷未挂载或路径不可访问，若用户未显式指定 ~folder~，可回退一次到本机 home（远端为该机器默认空 cwd），并在结果与窗口中显示实际使用的回退目录；若第一次调用属于超时、NoReply、holder 未应答或 EINTR，则禁止回退重试（第一次可能已经或即将创建进程，重试会产生两个终端）。
+- EINTR 与外盘 I/O 卡顿：Core 返回被中断的系统调用错误（EINTR/interrupted system call）时，App 归类为可重试但不明确的 I/O/宿主中断，优先按“结果未知/启动失败（未确认无进程）”展示，不静默换 cwd 重跑。任何因外盘读取延迟导致的慢启动都不得被 UI 显示成已启动失败后又弹出第二个终端。
+- 远端不可达区分：仅当 Core 明确证明请求未执行且目标机器不可达时，App 才显示远端机器不可达诊断且不重试；若请求可能已执行但响应缺失，按 ~RequestUnknown~ 只读对账处理，不与本地或远端 cwd 缺失混为一类。启动元数据、窗口文档或 cwd 回报暂缺时，已启动终端一律保留，不 kill、不伪报未启动。
+- 目录状态一致性：落位成功后 ~self.cwds[address]~ 与传给 ~Tab::new~/Space 的初始 cwd 必须与 Core 实际确认的 cwd 一致；若发生 home 回退，界面显示的初始 cwd 与落位返回的 cwd 都是回退后的真实目录，而不是失败的原外盘路径。
+
+** 状态机与状态权威
+
+~fsms/launch-attempt.mmd~ 描述一次 App 启动尝试的观测与落位追踪生命周期（~Prepared~、~Spawning~、~Reconciling~、~ObservedPlaced~、~ObservedUnplaced~、~RequestUnknown~、~Failed~）。状态由宿主根据 Core 请求结果、标签查询结果与目标快照迁移；未列出的状态×事件组合无效果拒绝。FSM 状态名全部以 App 观测/追踪语义命名，Core 启动请求结果单独存放在不可变 ~coreRequestResult~ 字段中；~ObservedPlaced~ 与 ~RequestUnknown~ 均不覆盖 Core ~timeout~/~unknown~ 终态。Core 拥有终端进程与启动结果生命周期，App 不能反向篡改。
+
+* 未验场景、等待条件与验收方法
+
+外部等待条件（首个 ~WAITING~ 决策门）：
+
+1. Core Change ~terminal-launch-timeout-placement~（仓名 ~torcho-core~，未跟踪/草案状态）明确启动结果分类（launched/timeout/failed/unknown 或等价结构化结果）、cwd 失败与 program 失败/EINTR 的结构化区分、无进程保证条件与超时默认策略，并在 Core 主线实现可用。
+2. owner/Can 裁决 ~terminal.open~ 非法 ~place~ 兼容性、是否支持显式 ~pane~ 参数、以及已启动未落位进程的呈现策略（回退 tab 还是按标签收养+通知）；协调者统一 222 与 Core 索引 230 的事项编号。
+
+未验场景全部通过真实实现测试与隔离 GUI 执行（不使用 mock 框架；RPC 层使用可编程的真实 socket/子进程夹具或集成测试 server）：
+
+- ~place~ 为 ~right~、~down~、~tab~、显式/省略 ~pane~、非法值、跨 machine 目标 pane；启动期间用户聚焦别处、关闭目标 pane、移动 tab、断开重连 Core；目标仍有效但视图切换后不抢焦点。
+- Core 在 App 超时之后才 spawn（如延迟 12s 于旧 10s 超时）：App 不二次 ~terminal.run~，通过标签对账找到唯一终端并落位到 ~ObservedPlaced~，断言返回对象与 UI 文案同时显示 ~coreRequestResult=timeout~ 与观测落位事实，而非把 Core 结果改成成功。
+- Core 启动了终端但目标 pane 在期间关闭：进程继续运行且不被 ~kill~，用户能拿到准确 address 并找到终端；~commit_launch~ 失败路径断言不发送 ~terminal.kill~。
+- 终端启动后极快退出（如 ~true~）：对账不误报“从未启动”。
+- 外盘不可用/挂载点不存在、继承 cwd vs 显式 ~folder~、EINTR 与 holder 超时：继承 cwd 的确定性 cwd 不存在错误只回退一次 home 且 UI cwd 与真实 cwd 一致；显式 ~folder~ 不回退；EINTR/超时/holder 未应答不回退不重跑；缺程序不在 home 盲目重试。
+- 最终安装版在隔离 App home 和真实安装 Core 上完成上述实跑（外盘场景使用安全的临时/虚拟卷或专用测试目录，不碰用户真实数据盘），才允许结清产品事项。
+
+* Open Questions
+
+- 兼容性：非法 ~place~ 是否改报错、~terminal.open~ 是否新增 ~pane~ 参数；决定者 owner/Can。
+- 已启动未落位进程的默认呈现：优先在原 space 回退新 tab，还是完全由标签收养到既有规则位置并弹可点击通知；两者都禁止 kill。
+- Core 结构化错误字段名称与 outcome 枚举最终值，以及本地/远端超时和宽限窗口秒数；在 Core 上游定稿前本设计的测试以行为契约描述，数值参数化不硬编码进跨层断言。
+- 事项编号：Core 索引中 222 与 230 的错位需协调者对齐。
