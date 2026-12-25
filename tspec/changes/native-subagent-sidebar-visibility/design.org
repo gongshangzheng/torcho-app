@@ -43,7 +43,7 @@
 
 * 未验场景与依赖
 
-未验场景：真实 Core ~events.subscribe~ 产生 finished 且保留旧 working report、父 finished 而 kept live 子代理右键菜单、finished 父节点下不渲染嵌套子行、缺 ~state~ 记录链接拒绝、~removed~ 过期清理与 ~missed~ 替换、peek 结束时行为（按 WAITING 门裁决项）、Win98 About 计数、真实 GUI 中左/右键点击和 dim 颜色、以及最终安装版实跑。发布 ~live+finished~ 给 mod 只使用窗口已从 Core 收到的当前会话可见记录，不新增 Core 订阅或放宽 Core 权限，attach/peek/kill 仍受窗口 ~self.live~ 与 Core 权限门禁双重约束（侧栏查询不得扩大 Core 权限）。依赖 Core 现有 ~events.subscribe~ 字段（无新 Core 接口要求）；与 213 同时合入时需在 ~agents.js~、~row-menu.js~ 合并后重跑两包测试。GUI 验收只用隔离 App home 与隔离 Core session。相关 owner 裁决集中在首个 ~WAITING~ 决策门，门未通过前实现任务不解锁。
+未验场景：真实 Core ~events.subscribe~ 产生 finished 且保留旧 working report、父 finished 而 kept live 子代理右键菜单、finished 父节点下不渲染嵌套子行、缺 ~state~ 记录链接拒绝、~removed~ 过期清理与 ~missed~ 替换、peek 结束时行为（已裁决为目标进入 Exited 时自动关闭）、Win98 About 计数、真实 GUI 中左/右键点击和 dim 颜色、以及最终安装版实跑。发布 ~live+finished~ 给 mod 只使用窗口已从 Core 收到的当前会话可见记录，不新增 Core 订阅或放宽 Core 权限，attach/peek/kill 仍受窗口 ~self.live~ 与 Core 权限门禁双重约束（侧栏查询不得扩大 Core 权限）。依赖 Core 现有 ~events.subscribe~ 字段（无新 Core 接口要求）；与 213 同时合入时需在 ~agents.js~、~row-menu.js~ 合并后重跑两包测试。GUI 验收只用隔离 App home 与隔离 Core session。相关 owner 裁决已记录在 Resolved Decisions；下游实现仍依赖 Core 发布链路本身，不依赖未决决策，首个 ~WAITING~ 决策门只承担正式回写，不再阻断下游实现。
 
 * Resolved Decisions
 

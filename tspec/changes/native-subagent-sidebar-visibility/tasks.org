@@ -11,7 +11,13 @@
 :REASON: peek 结束行为、finished 菜单动作范围与非默认布局口径存在产品取舍，owner 未裁决前下游实现与验收任务保持等待。
 :END:
 owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[*]，无 Absent 占位，UI 不暴露双 state/status）：peek 目标进入 Exited 时自动关闭；Exited 行右键菜单仅允许只读动作（如复制 ID）；非默认布局继续隐藏 Exited。正式决策记录回写后推进下游任务。
-** Acceptance Criteria
+** Criteria
+*** Verify decision record
+:PROPERTIES:
+:ID: 238fa2af-c070-47c1-a30e-9a2d48332145
+:SLUG: verify-decision-record
+:VERIFIER: intelligence
+:END:
 裁决记录明确 peek 结束策略、finished 菜单动作白名单与非默认布局口径；裁决前所有既有任务 DEPENDS_ON 本门且不进入实现。
 * TODO 发布 live 与 finished Core 终端并保持 live-only attach 集合
 :PROPERTIES:
@@ -19,7 +25,13 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d
 :END:
 按候选 57c019f 更新 src/hc.rs（listed/listed_for/normalized）、src/window.rs（订阅循环使用 listed_for，terminals_listed 中 self.live 仅收 state == live）和 src/mods.rs（terminal_address 严格只放行 state == live）。补真实事件流测试：finished 保留旧 status 字段时 listed_for 与 self.live 分离、removed 清理、missed 全量替换、本地与远端机器前缀 parent 规范化。
-** Acceptance Criteria
+** Criteria
+*** Verify core publication and links
+:PROPERTIES:
+:ID: 5dd723f5-70ec-43b7-b402-e66f6ac753b5
+:SLUG: verify-core-publication-and-links
+:VERIFIER: intelligence
+:END:
 在隔离分支实跑 cargo test 的 hc、mods 与 window 相关测试并通过；覆盖 Scenario: Child process finishes while its parent keeps running、Scenario: Remote and local host prefixes normalize identically for finished children、Scenario: Core removes an expired finished record、Scenario: Core missed-event resync replaces the list、Scenario: 缺少 state 的记录不作为链接目标解析 和 subagent-visibility FSM 的 Working/Idle/Blocked/Exited/[*] 转换。
 
 * TODO 在 sheet-side-roles 渲染结束 helper 并修正残留 status 聚合漏判
@@ -28,7 +40,13 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, d1b5bf4d-4efd-48ca-80a1-87598df31837
 :END:
 更新 defaults/mods/sheet-side-roles/agent-status.js、agents.js 与 row-menu.js，对齐统一单状态生命周期（Working/Idle/Blocked/Exited/[*]）：Exited helper 暗色显示 Exited、左键不 focus/peek、右键开只读菜单（仅复制 ID）；summarize 将 exited 成员从 aggregate 与 below.worst 同时排除，忽略残留旧 status；同步 defaults/AGENTS.md、src/SKILL.md 和 defaults/herdr.d.ts 注释。
-** Acceptance Criteria
+** Criteria
+*** Verify finished helper rendering
+:PROPERTIES:
+:ID: b302c790-2951-43b1-8e2e-4243073bd6d7
+:SLUG: verify-finished-helper-rendering
+:VERIFIER: intelligence
+:END:
 测试夹具必须包含“子项最后上报 status=working（或 blocked）后收到 finished 事件且 status 字段仍存在”的记录，验证父 status、sectionOf、parkState 仍为 idle 且不进入 Background；覆盖 Scenario: Live parent has both live and finished helpers、Scenario: Idle parent with only finished children stays idle and parkable、Scenario: 子项以 working 状态结束后父仍保持 idle。
 
 * TODO 补齐无父、普通终端、缺失父与多级结束树关系验证
@@ -37,7 +55,13 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, d1b5bf4d-4efd-48ca-80a1-87598df31837
 :END:
 覆盖无 parent finished、父为未显示普通终端、父记录已被 Core removed 但子仍在（漏父中间态）、多级 finished 中间节点下的后代与循环 parent 引用防护，确认不生成顶层 agent 行、不虚构父节点且 UI 不死循环。
-** Acceptance Criteria
+** Criteria
+*** Verify hierarchy edge cases
+:PROPERTIES:
+:ID: a75f4aad-dfb6-4fad-b311-4229e0b89808
+:SLUG: verify-hierarchy-edge-cases
+:VERIFIER: intelligence
+:END:
 单元与 render 测试覆盖 Scenario: Parentless finished terminal is not promoted to top level、Scenario: Child of a non-displayed ordinary terminal is not given a fake parent、Scenario: Multi-level finished descendants stay in tree order under the live ancestor、Scenario: finished 父节点不作为嵌套子行的挂载父行 及“父记录被 removed 而子记录短暂保留”场景；非默认 agents 与 sheet-side 树仍只展示 live 子项。
 * TODO 修复全量 terminals() 旁路消费并回归 peek 结束行为
 :PROPERTIES:
@@ -45,7 +69,13 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, d1b5bf4d-4efd-48ca-80a1-87598df31837, 85980e5c-5934-4f44-bbfd-5d054d598e84
 :END:
 修改 defaults/mods/menu/main.js 使 Send back 父查找仅匹配 live 父记录；修改 defaults/mods/win98/dialog.js About 与任务计数仅计入 live 终端；修改 defaults/mods/peek/main.js 在目标进入 Exited（finished）时自动关闭并阻止 attach/keep；为非默认 agents/sheet-side 树补不回归测试。
-** Acceptance Criteria
+** Criteria
+*** Verify bypass consumers
+:PROPERTIES:
+:ID: b8d23cb0-7b87-467f-a6fe-6a81817a21f1
+:SLUG: verify-bypass-consumers
+:VERIFIER: intelligence
+:END:
 集成测试直接构造含 finished 父的 live kept 子代理列表验证菜单无 Send back，About 计数等于 live 数，peek 在 finished 后不产生成功 attach/keep；覆盖 Scenario: live kept 子代理的父已结束时右键菜单不提供 Send back、Scenario: Win98 About 与任务管理器计数排除已结束终端、Scenario: peek 目标结束后不保留可执行 attach 假象、Scenario: 非默认 agents 与 sheet-side 列表不混入 finished。
 * TODO 执行隔离真实 GUI 与最终安装版侧栏验收
 :PROPERTIES:
@@ -53,5 +83,11 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, 6e6d0bcc-568c-463b-8ed3-b2f5abf80ddb, 4b3dd3ba-3682-4aac-b70c-df419aab20b8
 :END:
 使用隔离 TORCHO_APP_CONFIG_DIR、隔离 Core socket 与合成父子代理流，先在隔离构建随后在安装到隔离目录的最终版本上验收 live/finished/removed/missed、左键与右键、无父/多级/缺父树、聚合状态与旁路菜单/About/peek 行为；与 213 合入后联合复跑。
-** Acceptance Criteria
+** Criteria
+*** Verify installed GUI acceptance
+:PROPERTIES:
+:ID: 055dc93d-6020-4d13-b3ea-1dfb546eb465
+:SLUG: verify-installed-gui-acceptance
+:VERIFIER: intelligence
+:END:
 场景 Scenario: 安装版侧栏端到端交互验收 通过并记录安装版本、进程身份与截图证据；不使用生产 App home，不把开发构建或 57c019f 原型视为已交付。
