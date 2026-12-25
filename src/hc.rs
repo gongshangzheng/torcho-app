@@ -91,11 +91,26 @@ impl EventLines {
         json!({ "terminals": live })
     }
 
+    /// Every terminal the stream still describes, live and finished. Finished
+    /// records stay until the core expires them; mods show them under a parent
+    /// without treating them as attachable.
+    pub fn listed(&self) -> Value {
+        json!({ "terminals": self.terminals.clone() })
+    }
+
     /// Parent references from cores may still use host names. All app
     /// consumers need the same addresses as the terminal records themselves.
     pub fn live_for(&self, hello: &Value, machines: &Value) -> Value {
-        let mut live = self.live();
-        for terminal in live["terminals"].as_array_mut().into_iter().flatten() {
+        self.normalized(self.live(), hello, machines)
+    }
+
+    /// Live and finished terminals, with the same parent normalization.
+    pub fn listed_for(&self, hello: &Value, machines: &Value) -> Value {
+        self.normalized(self.listed(), hello, machines)
+    }
+
+    fn normalized(&self, mut terminals: Value, hello: &Value, machines: &Value) -> Value {
+        for terminal in terminals["terminals"].as_array_mut().into_iter().flatten() {
             let Some(parent) = terminal["parent"].as_str() else { continue };
             let Some((prefix, id)) = parent.split_once('/') else { continue };
             let local = [hello["core"]["id"].as_str(), hello["core"]["name"].as_str()].contains(&Some(prefix));
@@ -116,7 +131,7 @@ impl EventLines {
             let Some(name) = machine.and_then(|m| m["name"].as_str()) else { continue };
             terminal["parent"] = format!("{name}/{id}").into();
         }
-        live
+        terminals
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Pushed {
@@ -732,12 +747,17 @@ mod tests {
         assert_eq!(lines.live()["terminals"][1]["foreground"]["cwd"], "/src");
         lines.push(event(10, "finished", "t1", json!({"reason": "exited", "exit_code": 0, "signal": null, "finished_ms": 1})).as_bytes());
         assert_eq!(addresses(&lines), ["t2"], "finished: no longer live");
+        let described = |l: &EventLines| l.listed()["terminals"].as_array().unwrap().iter().map(|t| t["address"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(described(&lines), ["t1", "t2"], "finished: still described to mods");
+        assert_eq!(lines.listed()["terminals"][0]["state"], "finished");
         lines.push(event(11, "removed", "t2", json!({})).as_bytes());
         assert!(addresses(&lines).is_empty());
+        assert_eq!(described(&lines), ["t1"], "removed: dropped from listed");
         let missed = format!("{}\n", json!({"method": "missed", "params": {"seq": 20, "terminals": [rec("t9")]}}));
         let got = lines.push(missed.as_bytes());
         assert!(got.terminals && got.docs, "missed: everything again");
         assert_eq!(addresses(&lines), ["t9"]);
+        assert_eq!(described(&lines), ["t9"], "missed: listed is replaced by the fresh snapshot");
         assert!(lines.push(format!("{}\n", json!({"method": "event", "params": {"seq": 21, "type": "doc"}})).as_bytes()).docs);
     }
 
@@ -815,6 +835,23 @@ mod tests {
             json!("t1"), json!("alpha/t4"), json!("unknown/t1"), Value::Null,
             json!("shared-host/t4"), json!("beta/t4"),
         ]);
+    }
+
+    #[test]
+    fn finished_children_stay_under_their_parent_with_normalized_addresses() {
+        let lines = EventLines::new(&json!({"terminals": [
+            {"address": "beta/t2", "state": "live", "parent": "host-local/t1"},
+            {"address": "beta/t3", "state": "finished", "parent": "host-local/t1"},
+            {"address": "t4", "state": "finished", "parent": "alpha-id/t5"}
+        ]}));
+        let hello = json!({"core": {"id": "local-id", "name": "host-local"}});
+        let machines = json!({"machines": [{"name": "alpha", "id": "alpha-id", "host": "host-alpha"}]});
+        let listed = lines.listed_for(&hello, &machines);
+        let terminals = listed["terminals"].as_array().unwrap();
+        assert_eq!(terminals.len(), 3, "finished records are included");
+        assert_eq!(terminals[1]["parent"], "t1");
+        assert_eq!(terminals[2]["parent"], "alpha/t5");
+        assert_eq!(lines.live_for(&hello, &machines)["terminals"].as_array().unwrap().len(), 1);
     }
 
     #[test]

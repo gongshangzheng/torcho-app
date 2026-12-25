@@ -897,9 +897,15 @@ pub fn publish_focused_selection(selection: Value) -> bool {
 pub fn terminal_address(word: &str, source: &str) -> Option<String> {
     SNAPSHOT.with(|s| {
         let s = s.borrow();
-        let live = s.terminals.as_array()?;
-        crate::links::terminal_address(word, source, live.iter().filter_map(|t| t["address"].as_str()))
+        let listed = s.terminals.as_array()?;
+        crate::links::terminal_address(word, source, listed.iter()
+            .filter(|t| t["state"].as_str() == Some("live"))
+            .filter_map(|t| t["address"].as_str()))
     })
+}
+#[cfg(test)]
+pub(crate) fn published_terminals() -> Value {
+    SNAPSHOT.with(|s| s.borrow().terminals.clone())
 }
 
 pub fn publish_floats(v: Value) -> bool {
@@ -2263,6 +2269,24 @@ mod tests {
             });
             publish_selection("t1", Value::Null);
             SNAPSHOT.with_borrow(|s| assert_eq!(s.terminals[0]["selection"], Value::Null));
+        }).join().unwrap();
+    }
+
+    #[test]
+    fn terminal_links_resolve_live_addresses_only() {
+        std::thread::spawn(|| {
+            publish_terminals(json!([
+                {"address":"t1", "state":"live"},
+                {"address":"t2", "state":"finished"},
+                {"address":"t3", "state":""},
+                {"address":"peer.test/t7", "state":"live"},
+                {"address":"t8"}
+            ]));
+            assert_eq!(terminal_address("t1", "t9").as_deref(), Some("t1"));
+            assert_eq!(terminal_address("t2", "t9"), None, "finished terminals are not attach targets");
+            assert_eq!(terminal_address("t3", "t9"), None, "empty state is not live");
+            assert_eq!(terminal_address("peer.test/t7", "t9").as_deref(), Some("peer.test/t7"));
+            assert_eq!(terminal_address("t8", "t9"), None, "missing state is not live");
         }).join().unwrap();
     }
 

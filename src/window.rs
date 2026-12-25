@@ -919,7 +919,7 @@ impl AppWindow {
                     let machines = if ask_machines || terminals { core.call("machine.list", json!({})).ok() } else { None };
                     let machines_changed = machines.as_ref().is_some_and(|m| m != &known_machines);
                     if let Some(m) = &machines { known_machines = m.clone(); }
-                    let listed = (terminals || machines_changed).then(|| event_lines.live_for(&core.hello, &known_machines));
+                    let listed = (terminals || machines_changed).then(|| event_lines.listed_for(&core.hello, &known_machines));
                     (sub, machines, refresh, listed, event_lines, known_machines)
                 }).await;
                 let watching = sub.is_some();
@@ -940,7 +940,7 @@ impl AppWindow {
                     if watching { this.documents.entry(String::new()).or_default().connection(true, None, None); }
                     let changed = this.documents_updated(machines, vec![], window, cx);
                     match listed {
-                        Some(v) => this.terminals_listed(v, window, cx),
+                        Some(all) => this.terminals_listed(all, window, cx),
                         None => this.tend_terminals(false, window, cx),
                     }
                     if changed { this.sync(window, cx); }
@@ -2594,8 +2594,8 @@ impl AppWindow {
         });
     }
 
-    fn terminals_listed(&mut self, v: Value, window: &mut Window, cx: &mut Context<Self>) {
-        let mut list = v.get("terminals").cloned().unwrap_or(Value::Array(vec![]));
+    fn terminals_listed(&mut self, listed: Value, window: &mut Window, cx: &mut Context<Self>) {
+        let mut list = listed.get("terminals").cloned().unwrap_or(Value::Array(vec![]));
         let mut live = HashMap::new();
         for t in list.as_array_mut().into_iter().flatten() {
             let Some(obj) = t.as_object_mut() else { continue };
@@ -2608,7 +2608,8 @@ impl AppWindow {
             if let Some(title) = obj.get("title").and_then(Value::as_str).map(|t| crate::terminal::shown_title(t).into_owned()) {
                 obj.insert("title".into(), title.into());
             }
-            if let Some(a) = obj.get("address").and_then(Value::as_str) {
+            if obj.get("state").and_then(Value::as_str) == Some("live")
+                && let Some(a) = obj.get("address").and_then(Value::as_str) {
                 live.insert(a.to_owned(), Value::Object(obj.clone()));
             }
             obj.remove(crate::hc::AGENT_SINCE);
@@ -2616,6 +2617,7 @@ impl AppWindow {
         self.live = live;
         self.closing_terminals.retain(|addr, completed| !*completed || self.live.contains_key(addr));
         // A new sub-agent changes only this list; mods that show teams need to redraw.
+        // Mods see the history too; the window keeps only what it can attach.
         let terminals_changed = mods::publish_terminals(list);
         self.tend_terminals(true, window, cx);
         if terminals_changed {
@@ -8430,6 +8432,40 @@ export default class TestSettings extends Settings {
     #[test]
     fn layout_terminals_survive_stream_loss_until_confirmed_closed() {
         in_own_process("layout_terminal_stream_loss");
+    }
+
+    #[test]
+    fn finished_terminals_reach_mods_without_becoming_attachable() {
+        in_own_process("finished_terminals_reach_mods");
+    }
+
+    #[gpui::test]
+    fn finished_terminals_reach_mods(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("finished_terminals_reach_mods") {
+            return;
+        }
+        let (view, cx) = open_window(cx, "neighbor", "", json!({
+            "id": "root", "type": "row", "children": [
+                { "id": "terminal", "type": "block", "content": { "terminal": "t1" } }
+            ]
+        }));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.terminals_listed(json!({"terminals": [
+                {"address": "t1", "state": "live", "status": null, "argv": [], "labels": {}},
+                {"address": "t3", "state": "finished", "status": null, "argv": [], "parent": "t1", "labels": {},
+                 "reason": "exited", "exit_code": 0, "finished_ms": 1700000000000i64}
+            ]}), window, cx);
+            assert!(this.live.contains_key("t1"), "a live terminal stays attachable");
+            assert!(!this.live.contains_key("t3"), "a finished terminal is not attachable");
+            let published = crate::mods::published_terminals();
+            let states: Vec<(&str, &str)> = published.as_array().unwrap().iter()
+                .map(|t| (t["address"].as_str().unwrap(), t["state"].as_str().unwrap())).collect();
+            assert_eq!(states, [("t1", "live"), ("t3", "finished")], "mods see live and finished history");
+            assert_eq!(published[1]["parent"], "t1", "the finished child keeps its core parent");
+            assert_eq!(crate::mods::terminal_address("t3", "t9"), None, "finished addresses are not link targets");
+            assert_eq!(crate::mods::terminal_address("t1", "t9").as_deref(), Some("t1"));
+        }));
     }
 
     #[gpui::test]
