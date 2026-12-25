@@ -18,6 +18,14 @@ const WORDS = { working: "working", blocked: "needs you", done: "finished", idle
 
 export default class Peek extends View {
   init(_props, cx) {
+    this.closed = false;
+    if (this.term()?.state === "finished") this.autoClose(props()?.overlay);
+  }
+
+  autoClose(overlay) {
+    if (this.closed) return;
+    this.closed = true;
+    closeOverlay(overlay);
   }
 
   term() {
@@ -67,6 +75,10 @@ export default class Peek extends View {
     const t = theme();
     const { terminal, overlay } = props() ?? {};
     const k = this.term();
+    if (k?.state === "finished") {
+      this.autoClose(overlay);
+      return div();
+    }
     const st = this.status();
     const pic = icon(k?.program, 14, t.foreground);
     const parent = k?.parent ? terminals().find((p) => p.address === k.parent) : null;
@@ -91,6 +103,10 @@ export default class Peek extends View {
       .when(home || Boolean(space), (el) =>
         el.child(
           this.button(t, "keep", home ? "↗ go to" : "↗ keep", () => {
+            if (this.term()?.state === "finished") {
+              this.autoClose(overlay);
+              return;
+            }
             if (space && !space.active) run("space.select", { id: space.id });
             run(home ? "pane.focus" : "terminal.keep", { terminal });
             closeOverlay(overlay);

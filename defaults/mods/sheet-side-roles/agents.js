@@ -3,14 +3,16 @@ import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, notify, openOverlay, run, setAgentOrder, shared, window, layoutOptions } from "herdr";
 import { resolveRole, roleOf } from "./roles-model.js";
 import { reconcileParked } from "./park.js";
-import { activeStatus, buildAgentModel, urgency } from "./agent-status.js";
+import { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency } from "./agent-status.js";
 import { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors } from "./agent-colors.js";
 import { pruneLinks, readLinks, setLinkedParent } from "./links.js";
 
 // "background" is not a Herdr status: it marks a branch whose live child or
 // helper still runs while the branch itself reports finished, or a program's
 // `hc label <t> herdr.bg=1` long job. The list gives it a section between
-// Working and Idle.
+// Working and Idle. "exited" is the synthesized state for core `finished`
+// records: the process ended, and the row stays dimmed and read-only under its
+// live parent (never in a section of its own) while the core keeps the record.
 const sections = { blocked: "Needs you", done: "Done", working: "Working", background: "Background", idle: "Idle" };
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
 
@@ -339,45 +341,51 @@ export class AgentList {
       : labelTitle || paneRole?.rest || (full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label));
     // Everything under this row: pane-less helpers and nested agents, at any depth.
     const under = below ?? { count: 0, worst: null };
-    const state = this.statusOf ? this.statusOf(a) : a.status;
+    const state = this.stateOf ? this.stateOf(a) : terminalState(null, a.status);
+    const own = this.ownStateOf ? this.ownStateOf(a) : terminalState(null, a.status);
+    const exited = state === EXIT_STATE;
     return h_flex().id(`agent-${a.address}`).h(30).pl(8 + depth * 14).pr(8).gap(7).rounded(7).flex_none().items_center()
       .when(a.focused, el => el.bg(t.selected))
       .when(this.dragSource && this.dragSource !== a.address && this.hovered === a.address, el => el.border(1).border_color(t.accent))
-      .hover(s => s.bg(t.hover)).cursor_pointer()
-      .tooltip([role?.label, color && colorLabel(color), a.space_name, detail, machine].filter(Boolean).join(" · "))
+      .hover(s => s.bg(t.hover)).when(!exited, el => el.cursor_pointer())
+      .tooltip([role?.label, color && colorLabel(color), a.space_name, detail, machine, exited ? "Exited" : null].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
         cx.notify();
       })
       .on_mouse_down("left", () => {
-        this.dragSource = a.address;
+        if (!exited) this.dragSource = a.address;
       })
       .on_mouse_up("left", (_e, cx) => {
         const source = this.dragSource;
         const target = this.hovered;
         this.dragSource = null;
-        if (source && target && source !== target && this.nestCandidates(source).some(c => c.address === target)) {
+        if (!exited && source && target && source !== target && this.nestCandidates(source).some(c => c.address === target)) {
           setLinkedParent(source, target);
         }
         cx.notify();
       })
-      .on_click(() => run("pane.focus", { pane: a.pane }))
+      .on_click(() => {
+        if (!exited) run("pane.focus", { pane: a.pane });
+      })
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         const headerHeight = typeof a.address === "string" && a.address.trim() ? 42 : 0;
-        this.openMenu({ kind: "popup", width: 268, height: (parent ? 389 : 358) + headerHeight,
-          props: { roles: true, pane: a.pane, tab: a.tab, address: a.address, terminalId: a.address, name: a.pane_name ?? "", rest: paneRole?.rest ?? "",
-            parked: Boolean(setAside), pinned: a.pinned, parent, roleLabel: role.label,
-            candidates: this.nestCandidates(a.address),
-            active: a.status === "working" || a.status === "blocked" } });
+        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : (parent ? 389 : 358) + headerHeight,
+          props: exited
+            ? { roles: true, exited: true, address: a.address, terminalId: a.address, name: a.pane_name ?? "", roleLabel: role.label }
+            : { roles: true, pane: a.pane, tab: a.tab, address: a.address, terminalId: a.address, name: a.pane_name ?? "", rest: paneRole?.rest ?? "",
+              parked: Boolean(setAside), pinned: a.pinned, parent, roleLabel: role.label,
+              candidates: this.nestCandidates(a.address),
+              active: own === "working" || own === "blocked" } });
       })
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
         .when(under.count > 0 && !forced, icon => icon.on_click(toggle))))
       .child(h_flex().flex_1().min_w(0).items_center().gap(5)
         .when(Boolean(role), el => el.child(roleChip(t, role)))
         .child(div().min_w(0).max_w(full && detail ? 112 : 200).truncate()
-          .text_color(color ? t[color] ?? t.foreground : state === "idle" && !a.focused ? t.muted : t.foreground).child(title))
+          .text_color(exited ? t.dim : color ? t[color] ?? t.foreground : state === "idle" && !a.focused ? t.muted : t.foreground).child(title))
         .when(full && Boolean(detail), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${detail}`))))
       .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
       .when(under.count > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
@@ -387,7 +395,7 @@ export class AgentList {
           .on_click(toggle).tooltip(folded ? "Show what's under this" : "Hide what's under this"))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
         .when(folded, btn => btn.child(String(under.count)))))
-      .when(this.hovered === a.address, el => el.child(
+      .when(!exited && this.hovered === a.address, el => el.child(
         div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip(a.pinned ? "Unpin" : "Pin to the top")
@@ -396,10 +404,10 @@ export class AgentList {
             this.togglePin(a, cx);
           })
           .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
-      .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
+      .when(exited || this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
       // The mark is this agent's own report: a parent whose child works sits in
       // Working without spinning, and the child below it spins.
-      .child(mark(t, a.status, byPriority && !a.pinned));
+      .child(exited ? div().flex_none().text_size(11.5).text_color(t.dim).child("Exited") : mark(t, own, byPriority && !a.pinned));
   }
 
   // An exception inside a click handler leaves no trace; a toast at least says the
@@ -420,7 +428,7 @@ export class AgentList {
     });
   }
 
-  subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority, depth = 0) {
+  subRow(t, parent, { terminal: k, state, lines }, shown, listed, byPriority, depth = 0) {
     const pic = appIcon(k.program, 14, t);
     // Precedence: labels["torcho.role"] -> terminal name prefix -> Executor.
     const role = resolveRole({
@@ -428,14 +436,19 @@ export class AgentList {
       terminalName: k.name,
     });
     const color = this.colorOf(k.address);
+    const exited = state === EXIT_STATE;
     return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28 + depth * 14).pr(8).rounded(7).flex_none().items_center()
-      .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
-      .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
+      .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).when(!exited, el => el.cursor_pointer())
+      .when(exited, el => el.tooltip(`${role.label} · Exited`))
+      .on_click(() => {
+        if (exited) return;
+        run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address });
+      })
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         const headerHeight = typeof k.address === "string" && k.address.trim() ? 42 : 0;
-        this.openMenu({ kind: "popup", width: 268, height: 224 + headerHeight,
-          props: { roles: true, helper: true, address: k.address, terminalId: k.address, name: k.name ?? "", roleLabel: role.label } });
+        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : 224 + headerHeight,
+          props: { roles: true, helper: true, exited, address: k.address, terminalId: k.address, name: k.name ?? "", roleLabel: role.label } });
       })
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
@@ -443,9 +456,9 @@ export class AgentList {
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(roleChip(t, role, `${role.label} (a helper)`))
       .child(div().flex_1().min_w(0).truncate()
-        .text_color(color ? t[color] ?? t.foreground : k.address === shown ? t.foreground : t.muted)
+        .text_color(exited ? t.dim : color ? t[color] ?? t.foreground : k.address === shown ? t.foreground : t.muted)
         .child((k.labels ?? this.labelsOf?.(k.address))?.["torcho.title"] || k.name || k.template || k.program?.name || k.address))
-      .child(mark(t, status, byPriority));
+      .child(exited ? div().flex_none().text_size(11.5).text_color(t.dim).child("Exited") : mark(t, state, byPriority));
   }
 
   rows(t, rail) {
@@ -485,9 +498,11 @@ export class AgentList {
     const terminalLabels = new Map(all.map(t => [t.address, t.labels ?? null]));
     this.labelsOf = address => terminalLabels.get(address) ?? null;
     this.parentOfAgent = parentOf;
-    const { helpers, childOf, nestedAgents, nested, status, belowOf, sectionOf, parkState } =
+    const { helpers, childOf, nestedAgents, nested, hiddenUnderExited, ownState, stateOf, belowOf, sectionOf, parkState, isExited } =
       buildAgentModel(list, all, parentOf);
-    this.statusOf = status;
+    const liveList = list.filter(a => !isExited(a));
+    this.stateOf = stateOf;
+    this.ownStateOf = ownState;
     this.nestCandidates = address => {
       const below = new Set();
       const walk = at => (childOf.get(at) ?? []).forEach(child => {
@@ -496,7 +511,7 @@ export class AgentList {
         walk(child.address);
       });
       walk(address);
-      return list.filter(a => a.address !== address && !below.has(a.address)).map(a => ({
+      return liveList.filter(a => a.address !== address && !below.has(a.address)).map(a => ({
         address: a.address,
         label: [a.space_name, clean(a.title) || a.program?.name || a.address].filter(Boolean).join(" · "),
         role: this.roleForAgent(a),
@@ -504,11 +519,14 @@ export class AgentList {
       }));
     };
     const now = Date.now();
-    this.track(list, now);
-    const active = a => status(a) === "working" || status(a) === "blocked";
-    this.trackIdle(list, active, now);
-    const parked = reconcileParked(list, parkState, now, this.idleSince);
-    const top = list.filter(a => rail || a.pinned || (!nested.has(a.address) && !nestedAgents.has(a.address)))
+    this.track(liveList, now);
+    const active = a => {
+      const current = stateOf(a);
+      return current === "working" || current === "blocked";
+    };
+    this.trackIdle(liveList, active, now);
+    const parked = reconcileParked(liveList, parkState, now, this.idleSince);
+    const top = liveList.filter(a => !hiddenUnderExited.has(a.address) && (rail || a.pinned || (!nested.has(a.address) && !nestedAgents.has(a.address))))
       .map(a => ({ agent: a, state: sectionOf(a) }));
     const mode = shared("agents.sort") === "color" ? "color" : groupedBySpace() ? "space" : "priority";
     const byPriority = mode === "priority";
@@ -521,17 +539,22 @@ export class AgentList {
 
     const pinnedSet = new Set(pinned.map(item => item.agent.address));
     const withChildren = item => [item, ...(pinnedSet.has(item.agent.address) ? [] : (childOf.get(item.agent.address) ?? []))
-      .map(child => ({ agent: child, state: status(child) })).flatMap(withChildren)];
+      .map(child => ({ agent: child, state: sectionOf(child) })).flatMap(withChildren)];
     const ordered = [...pinned, ...rest.flatMap(withChildren), ...setAside.flatMap(withChildren)];
-    pruneAgentColors(new Set(list.map(a => a.address)));
+    pruneAgentColors(new Set(liveList.map(a => a.address)));
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
-    if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
-      .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip([this.roleForAgent(a).label, a.space_name, a.tab_name].filter(Boolean).join(" · "))
-      .on_click(() => run("pane.focus", { pane: a.pane }))
-      .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
-      .child(mark(t, a.status, true))));
+    if (rail) return ordered.map(({ agent: a }, i) => {
+      const exited = isExited(a);
+      return h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
+        .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .tooltip([this.roleForAgent(a).label, a.space_name, a.tab_name, exited ? "Exited" : null].filter(Boolean).join(" · "))
+        .on_click(() => {
+          if (!exited) run("pane.focus", { pane: a.pane });
+        })
+        .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
+        .child(mark(t, sectionOf(a), true)));
+    });
 
     // Titles cover everything that can be drawn, not just `ordered`: a pinned item's
     // subtree is rendered by memberRows even though `ordered` keeps it off the list.
@@ -567,7 +590,7 @@ export class AgentList {
     return groups.flatMap(({ id, label, members, state, parked: setAsideGroup, color }) => {
       const idle = state === "idle";
       const open = setAsideGroup ? this.parkedOpen : idle ? this.idleOpen : !this.folded.has(id);
-      const top = members.reduce((top, { agent }) => urgency(agent.status) > urgency(top) ? agent.status : top, null);
+      const top = members.reduce((top, { state: shown }) => urgency(shown) > urgency(top) ? shown : top, null);
       const header = h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size(11.5)
         .text_color(color ? t[color] ?? t.muted : idle || setAsideGroup ? t.muted
           : state === "background" ? t.accent : t[state] ?? t.dim)

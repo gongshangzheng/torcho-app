@@ -1,8 +1,33 @@
-import { test, expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 
-const rowMenuSource = await readFile(new URL("../defaults/mods/sheet-side-roles/row-menu.js", import.meta.url), "utf8");
-const agentsSource = await readFile(new URL("../defaults/mods/sheet-side-roles/agents.js", import.meta.url), "utf8");
+const readRawMod = (path: string) =>
+  readFile(new URL(`../defaults/mods/${path}`, import.meta.url), "utf8");
+
+const stripModule = (source: string) =>
+  source
+    .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\n/gm, "")
+    .replace(/^export default class /gm, "class ")
+    .replace(/^export /gm, "");
+
+const rawRowMenuSource = await readRawMod("sheet-side-roles/row-menu.js");
+const rawAgentsSource = await readRawMod("sheet-side-roles/agents.js");
+
+const agentStatusSource = stripModule(await readRawMod("sheet-side-roles/agent-status.js"));
+const agentsSource = stripModule(rawAgentsSource);
+const rowMenuSource = stripModule(rawRowMenuSource);
+const rolesModelSource = stripModule(await readRawMod("sheet-side-roles/roles-model.js"));
+const parkSource = stripModule(await readRawMod("sheet-side-roles/park.js"));
+const colorsSource = stripModule(await readRawMod("sheet-side-roles/agent-colors.js"));
+const linksSource = stripModule(await readRawMod("sheet-side-roles/links.js"));
+const peekSource = stripModule(await readRawMod("peek/main.js"));
+const menuSource = stripModule(await readRawMod("menu/main.js"));
+const win98DialogSource = stripModule(await readRawMod("win98/dialog.js"));
+const nonDefaultAgentsSource = stripModule(await readRawMod("agents/main.js"));
+const nonDefaultSheetSideSource = stripModule(await readRawMod("sheet-side/agents.js"));
+
+const model = () =>
+  new Function("terminals", `${agentStatusSource}; return { buildAgentModel, urgency, terminalState, isExited, isLiveTerminal, EXIT_STATE };`)(() => []);
 
 type Node = {
   id: string;
@@ -10,9 +35,11 @@ type Node = {
   src?: string;
   tooltip?: string;
   textColor?: string;
+  cursor?: string;
   children: (Node | string)[];
-  click?: (event: unknown, cx: any) => void;
-  mouseDown?: Record<string, (event: unknown, cx: any) => void>;
+  click?: (event?: unknown, cx?: any) => void;
+  keyDown?: (event: unknown, cx: any) => void;
+  mouseDown?: Record<string, (event?: unknown, cx?: any) => void>;
 };
 
 function makeNode(tag: string, src?: string) {
@@ -24,7 +51,9 @@ function makeNode(tag: string, src?: string) {
         if (method === "id") node.id = args[0];
         else if (method === "tooltip") node.tooltip = args[0];
         else if (method === "text_color") node.textColor = args[0];
+        else if (method === "cursor_pointer") node.cursor = "pointer";
         else if (method === "on_click") node.click = args[0];
+        else if (method === "on_key_down") node.keyDown = args[0];
         else if (method === "on_mouse_down") {
           node.mouseDown ??= {};
           node.mouseDown[args[0]] = args[1];
@@ -37,6 +66,8 @@ function makeNode(tag: string, src?: string) {
   });
   return el;
 }
+
+const element = (src?: string) => makeNode("el", src);
 
 function findById(root: Node, id: string): Node | null {
   if (root.id === id) return root;
@@ -51,7 +82,8 @@ function findById(root: Node, id: string): Node | null {
 
 function textOf(node: Node | string): string {
   if (typeof node === "string") return node;
-  return node.children.map(textOf).join("");
+  if (!node || typeof node !== "object") return "";
+  return (node.children ?? []).map(textOf).join("");
 }
 
 function collectIds(node: Node, out: string[] = []): string[] {
@@ -60,6 +92,14 @@ function collectIds(node: Node, out: string[] = []): string[] {
     if (typeof child === "object" && child !== null) collectIds(child, out);
   }
   return out;
+}
+
+function walk(node: Node, visit: (node: Node) => void) {
+  if (!node || typeof node !== "object") return;
+  visit(node);
+  for (const child of node.children) {
+    if (typeof child === "object" && child !== null) walk(child, visit);
+  }
 }
 
 const theme = {
@@ -77,6 +117,10 @@ const theme = {
   working: "#fa0",
   blocked: "#f00",
   idle: "#777",
+  raised: "#181818",
+  surface: "#121212",
+  ansi4: "#00f",
+  ansi1: "#f00",
 };
 
 const ROLES = [
@@ -84,7 +128,10 @@ const ROLES = [
   { word: "reviewer", label: "Reviewer", letter: "R", color: "done" },
 ];
 
-function createRowMenu(options: Record<string, unknown>, state: { clipboard?: string; calls?: string[]; closed?: string[]; runs?: unknown[][]; notified?: number } = {}) {
+function createRowMenu(
+  options: Record<string, unknown>,
+  state: { clipboard?: string; calls?: string[]; closed?: string[]; runs?: unknown[][]; notified?: number } = {},
+) {
   const calls = state.calls ?? [];
   const closed = state.closed ?? [];
   const runs = state.runs ?? [];
@@ -135,7 +182,7 @@ function createRowMenu(options: Record<string, unknown>, state: { clipboard?: st
 
   const RowMenu = new Function(
     ...Object.keys(deps),
-    `${rowMenuSource.replace(/^import .*;\n/gm, "").replace("export class RowMenu", "return class RowMenu")}`,
+    `${rowMenuSource}; return RowMenu;`,
   )(...Object.values(deps));
 
   const menu = new RowMenu(options, cx);
@@ -150,6 +197,7 @@ function createAgentList(focusedTerminal: string | null = null) {
     stop_propagation: () => calls.push("stop_propagation"),
     notify: () => {},
     timer: { every() {}, after() {} },
+    spawn() {},
   };
   const storage = new Map<string, string>();
   const deps = {
@@ -157,6 +205,7 @@ function createAgentList(focusedTerminal: string | null = null) {
     image: (src: string) => makeNode("image", src),
     svg: (src: string) => makeNode("svg", src),
     h_flex: () => makeNode("h_flex"),
+    v_flex: () => makeNode("v_flex"),
     agents: () => [],
     terminals: () => [],
     panes: () => [],
@@ -168,35 +217,27 @@ function createAgentList(focusedTerminal: string | null = null) {
     run: (...args: unknown[]) => runs.push(args),
     setAgentOrder: () => {},
     shared: () => null,
+    setShared: () => {},
+    checking: () => false,
     window: () => ({ visible: true }),
     layoutOptions: () => ({}),
     localStorage: {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
     },
-    resolveRole: () => ROLES[0],
-    roleOf: () => null,
-    reconcileParked: () => ({}),
-    activeStatus: (status: string) => status === "working" || status === "running",
-    buildAgentModel: () => ({}),
-    urgency: () => 0,
-    AGENT_COLORS: [["accent", "Blue"]],
-    agentColor: () => null,
-    colorLabel: (token: string) => token,
-    pruneAgentColors: () => {},
-    pruneLinks: () => {},
-    readLinks: () => ({}),
-    setLinkedParent: () => {},
   };
 
-  const AgentList = new Function(
+  const factory = new Function(
     ...Object.keys(deps),
-    `${agentsSource
-      .replace(/^import .*;\n/gm, "")
-      .replace("export class AgentList", "return class AgentList")
-      .replace(/^export (?=(?:const|function|let|var|class)\b)/gm, "")}`,
-  )(...Object.values(deps));
-
+    `const { resolveRole, roleOf } = (() => { ${rolesModelSource}; return { resolveRole, roleOf }; })();
+     const { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors } = (() => { ${colorsSource}; return { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors }; })();
+     const { pruneLinks, readLinks, setLinkedParent } = (() => { ${linksSource}; return { pruneLinks, readLinks, setLinkedParent }; })();
+     const { reconcileParked } = (() => { ${parkSource}; return { reconcileParked }; })();
+     const { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency } = (() => { ${agentStatusSource}; return { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency }; })();
+     ${agentsSource}
+     return { AgentList };`,
+  );
+  const { AgentList } = factory(...Object.values(deps));
   const list = new AgentList(cx, false);
   list.parentOfAgent = new Map();
   list.colorOf = () => null;
@@ -205,9 +246,77 @@ function createAgentList(focusedTerminal: string | null = null) {
   return { list, cx, overlays, runs, calls };
 }
 
+const liveAgent = (address: string, overrides: Record<string, unknown> = {}) => ({
+  address,
+  pane: `p-${address}`,
+  tab: `tab-${address}`,
+  space: "s1",
+  space_name: "Project",
+  program: { name: "Claude", key: "claude", agent: true },
+  title: `Task ${address}`,
+  status: "working",
+  seq: 1,
+  pinned: false,
+  focused: false,
+  labels: {},
+  ...overrides,
+});
+
+function buildRows(list: any[], all: any[], focusedAddress: string | null = null, sort = "priority", rail = false) {
+  const writes: unknown[] = [];
+  const overlays: any[] = [];
+  const orders: string[][] = [];
+  const storageData = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => storageData.get(k) ?? null,
+    setItem: (k: string, v: string) => storageData.set(k, v),
+  };
+  const globals = {
+    div: () => makeNode("div"),
+    image: (src: string) => makeNode("image", src),
+    svg: (src: string) => makeNode("svg", src),
+    h_flex: () => makeNode("h_flex"),
+    v_flex: () => makeNode("v_flex"),
+    localStorage: storage,
+    agents: () => list,
+    terminals: () => all,
+    panes: () => list.map(a => ({ pane: a.pane, tab: a.tab, terminal: a.address, program: a.program, title: a.title, focused: a.focused })),
+    focused: () => focusedAddress ? { agent: focusedAddress } : null,
+    spaces: () => [{ id: "s1", name: "Project", tabs: list.map(a => ({ id: a.tab, name: a.address, named: true })) }],
+    hc: async () => ({ code: 0 }),
+    notify: () => {},
+    openOverlay: (spec: any) => overlays.push(spec),
+    run: (...args: unknown[]) => writes.push(args),
+    setAgentOrder: (order: string[]) => orders.push(order),
+    shared: (key: string) => key === "agents.sort" ? sort : undefined,
+    setShared: () => {},
+    checking: () => false,
+    window: () => ({ visible: true }),
+    layoutOptions: () => ({}),
+  };
+  const factory = new Function(
+    ...Object.keys(globals),
+    `const { resolveRole, roleOf } = (() => { ${rolesModelSource}; return { resolveRole, roleOf }; })();
+     const { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors } = (() => { ${colorsSource}; return { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors }; })();
+     const { pruneLinks, readLinks, setLinkedParent } = (() => { ${linksSource}; return { pruneLinks, readLinks, setLinkedParent }; })();
+     const { reconcileParked } = (() => { ${parkSource}; return { reconcileParked }; })();
+     const { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency } = (() => { ${agentStatusSource}; return { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency }; })();
+     ${agentsSource}
+     return { AgentList };`,
+  );
+  const { AgentList } = factory(...Object.values(globals));
+  const view = new AgentList({ timer: { every() {}, after() {} }, spawn() {} }, false);
+  const tree = view.rows(theme, rail);
+  const nodes = new Map<string, Node>();
+  tree.forEach((item: any) => walk(item.node, node => { if (node.id) nodes.set(node.id, node); }));
+  return { view, tree: tree.map((item: any) => item.node as Node), nodes, writes, overlays, order: orders.at(-1) ?? [] };
+}
+
+// --- Wave 20: Torcho Terminal ID menu header & brand tests ---
+
 test("row-menu uses approved Torcho Terminal ID label without hardcoded Herdr Core label", () => {
-  expect(rowMenuSource).toContain("Torcho Terminal ID");
-  expect(rowMenuSource).not.toContain("Herdr Core Terminal ID");
+  expect(rawRowMenuSource).toContain("Torcho Terminal ID");
+  expect(rawRowMenuSource).not.toContain("Herdr Core Terminal ID");
 });
 
 test("header renders above agent-colors for remote terminal ID with copy affordance", () => {
@@ -223,7 +332,7 @@ test("header renders above agent-colors for remote terminal ID with copy afforda
   const ids = collectIds(tree);
   expect(ids.indexOf("agent-terminal-id")).toBeGreaterThanOrEqual(0);
   expect(ids.indexOf("agent-terminal-id")).toBeLessThan(ids.indexOf("agent-colors"));
-  expect(tree.children[0].id).toBe("agent-terminal-id");
+  expect(tree.children[0] && (tree.children[0] as Node).id).toBe("agent-terminal-id");
 
   const header = findById(tree, "agent-terminal-id")!;
   expect(textOf(header)).toContain("Torcho Terminal ID");
@@ -260,8 +369,7 @@ test("copy trims surrounding whitespace, keeps menu open, stops propagation, and
   expect(first.state.calls).toEqual(["stop_propagation", "write_to_clipboard:t1", "notify"]);
   expect(first.state.closed).toEqual([]);
 
-  const copiedTree = first.render();
-  const copiedBtn = findById(copiedTree, "agent-terminal-copy")!;
+  const copiedBtn = findById(first.render(), "agent-terminal-copy")!;
   expect(copiedBtn.tooltip).toBe("Copied");
   expect(copiedBtn.textColor).toBe(theme.done);
   expect((copiedBtn.children[0] as Node).src).toBe("mods/workspace-chrome/check.svg");
@@ -273,8 +381,7 @@ test("copy trims surrounding whitespace, keeps menu open, stops propagation, and
     terminalId: "  remote/t3  ",
   }, { clipboard: shared.clipboard });
 
-  const reopenedTree = second.render();
-  const reopenedBtn = findById(reopenedTree, "agent-terminal-copy")!;
+  const reopenedBtn = findById(second.render(), "agent-terminal-copy")!;
   expect(reopenedBtn.tooltip).toBe("Copy terminal ID");
   expect((reopenedBtn.children[0] as Node).src).toBe("mods/workspace-chrome/files.svg");
   expect(second.state.clipboard).toBe("t1");
@@ -303,44 +410,37 @@ test("missing, blank, or non-string terminalId hides header and never falls back
     expect(findById(tree, "agent-terminal-value")).toBeNull();
     expect(findById(tree, "agent-terminal-copy")).toBeNull();
     expect(textOf(tree)).not.toContain("Torcho Terminal ID");
-    expect(tree.children[0].id).toBe("agent-colors");
+    expect((tree.children[0] as Node).id).toBe("agent-colors");
     expect(state.clipboard).toBeUndefined();
   }
 });
 
 test("existing top-level and helper menu items remain intact", () => {
-  const top = createRowMenu({
+  const topIds = collectIds(createRowMenu({
     roles: true,
     pane: "p1",
     tab: "tab-1",
     address: "remote/t7",
     terminalId: "remote/t7",
     parent: null,
-  });
-  const topIds = collectIds(top.render());
-  expect(topIds).toContain("agent-terminal-id");
-  expect(topIds).toContain("agent-colors");
-  expect(topIds).toContain("agent-role-E");
-  expect(topIds).toContain("row-rename-tab");
-  expect(topIds).toContain("row-nest");
-  expect(topIds).toContain("row-park");
-  expect(topIds).toContain("agent-row-auto");
+  }).render());
+  for (const id of ["agent-terminal-id", "agent-colors", "agent-role-E", "row-rename-tab", "row-nest", "row-park", "agent-row-auto"]) {
+    expect(topIds).toContain(id);
+  }
   expect(topIds).not.toContain("row-independent");
 
-  const helper = createRowMenu({
+  const helperIds = collectIds(createRowMenu({
     roles: true,
     helper: true,
     address: "remote/t3",
     terminalId: "remote/t3",
-  });
-  const helperIds = collectIds(helper.render());
-  expect(helperIds).toContain("agent-terminal-id");
-  expect(helperIds).toContain("agent-colors");
-  expect(helperIds).toContain("agent-role-E");
-  expect(helperIds).not.toContain("row-rename-tab");
-  expect(helperIds).not.toContain("row-nest");
-  expect(helperIds).not.toContain("row-independent");
-  expect(helperIds).not.toContain("row-park");
+  }).render());
+  for (const id of ["agent-terminal-id", "agent-colors", "agent-role-E"]) {
+    expect(helperIds).toContain(id);
+  }
+  for (const id of ["row-rename-tab", "row-nest", "row-independent", "row-park"]) {
+    expect(helperIds).not.toContain(id);
+  }
 });
 
 test("agent and helper row right-click bind their own terminalId and height without focus or peek", () => {
@@ -406,24 +506,24 @@ test("agent and helper row right-click bind their own terminalId and height with
     props: { roles: true, address: "   ", terminalId: "   " },
   });
 
-  const finishedHelperRow = list.subRow(
+  const exitedHelperRow = list.subRow(
     theme,
     "t1",
-    { terminal: { address: "remote/t3", state: "finished", name: "helper", labels: {} }, status: "done", lines: ["└"] },
+    { terminal: { address: "remote/t3", state: "finished", name: "helper", labels: {} }, state: "exited", lines: ["└"] },
     "t2",
     new Map(),
     true,
   ).node as Node;
-  finishedHelperRow.mouseDown!.right(null, cx);
+  exitedHelperRow.mouseDown!.right(null, cx);
   expect(overlays.at(-1)).toMatchObject({
-    height: 266,
-    props: { roles: true, helper: true, address: "remote/t3", terminalId: "remote/t3" },
+    height: 40,
+    props: { roles: true, helper: true, exited: true, address: "remote/t3", terminalId: "remote/t3" },
   });
 
   const blankHelperRow = list.subRow(
     theme,
     "t1",
-    { terminal: { address: " \t ", state: "live", name: "blank", labels: {} }, status: "idle", lines: ["└"] },
+    { terminal: { address: " \t ", state: "live", name: "blank", labels: {} }, state: "idle", lines: ["└"] },
     "t2",
     new Map(),
     true,
@@ -431,9 +531,328 @@ test("agent and helper row right-click bind their own terminalId and height with
   blankHelperRow.mouseDown!.right(null, cx);
   expect(overlays.at(-1)).toMatchObject({
     height: 224,
-    props: { roles: true, helper: true, address: " \t ", terminalId: " \t " },
+    props: { roles: true, helper: true, exited: false, address: " \t ", terminalId: " \t " },
   });
 
   expect(calls).toEqual(["stop_propagation", "stop_propagation", "stop_propagation", "stop_propagation", "stop_propagation"]);
   expect(runs).toEqual([]);
+});
+
+// --- Wave 21: Unified single-state lifecycle tests ---
+
+test("terminalState synthesizes one lifecycle state and ignores stale status on finished records", () => {
+  const { terminalState, EXIT_STATE } = model();
+  expect(terminalState({ state: "live", status: "working" })).toBe("working");
+  expect(terminalState({ state: "live", status: "idle" })).toBe("idle");
+  expect(terminalState({ state: "live", status: "blocked" })).toBe("blocked");
+  expect(terminalState({ state: "live", status: "error" })).toBe("blocked");
+  expect(terminalState({ state: "live", status: "done" })).toBe("done");
+  expect(terminalState({ state: "live", status: null })).toBe("running");
+  for (const stale of ["working", "blocked", "error", "done", "running", "idle", null, undefined]) {
+    expect(terminalState({ state: "finished", status: stale }, stale)).toBe(EXIT_STATE);
+  }
+});
+
+test("exited helper exposes only single state field and stays excluded from aggregate and below.worst", () => {
+  const { buildAgentModel } = model();
+  const parent = { address: "t1", status: "idle" };
+  const all = [
+    { address: "t1", state: "live", status: "idle", parent: null },
+    { address: "t3", state: "finished", status: "working", parent: "t1" },
+    { address: "t4", state: "finished", status: "blocked", parent: "t1" },
+  ];
+  const built = buildAgentModel([parent], all, new Map(all.map(t => [t.address, t.parent])));
+  const kids = built.helpers.get("t1");
+  expect(kids).toHaveLength(2);
+  expect(kids[0].state).toBe("exited");
+  expect("status" in kids[0]).toBe(false);
+  expect(kids[1].state).toBe("exited");
+  expect("status" in kids[1]).toBe(false);
+  expect(built.belowOf(parent)).toEqual({ count: 2, states: ["exited", "exited"], background: false, worst: null });
+  expect(built.stateOf(parent)).toBe("idle");
+  expect(built.sectionOf(parent)).toBe("idle");
+  expect(built.parkState(parent)).toBe("idle");
+});
+
+test("live parent with mixed live and exited helpers excludes exited from worst and aggregate", () => {
+  const { buildAgentModel } = model();
+  const parent = { address: "t1", status: "working" };
+  const all = [
+    { address: "t1", state: "live", status: "working", parent: null },
+    { address: "t2", state: "live", status: "working", parent: "t1" },
+    { address: "t3", state: "finished", status: "blocked", parent: "t1" },
+  ];
+  const built = buildAgentModel([parent], all, new Map(all.map(t => [t.address, t.parent])));
+  expect(built.belowOf(parent)).toEqual({ count: 2, states: ["working", "exited"], background: true, worst: "working" });
+  expect(built.stateOf(parent)).toBe("working");
+  expect(built.sectionOf(parent)).toBe("working");
+  expect(built.parkState(parent)).toBe("working");
+});
+
+test("parentless exited, ordinary terminal child, and unknown state records are not promoted or attached", () => {
+  const { buildAgentModel } = model();
+  const parent = { address: "t1", status: "idle" };
+  const all = [
+    { address: "t1", state: "live", status: "idle", parent: null },
+    { address: "t0", state: "live", status: null, parent: null },
+    { address: "t5", state: "finished", status: null, parent: "t0" },
+    { address: "t8", status: "working", parent: "t1" },
+    { address: "t9", state: "finished", status: "working", parent: null },
+  ];
+  const built = buildAgentModel([parent], all, new Map(all.map(t => [t.address, t.parent])));
+  expect(built.helpers.get("t1")).toEqual([]);
+  expect(built.nested.size).toBe(0);
+  expect(built.nestedAgents.size).toBe(0);
+});
+
+test("exited parent and intermediate helper never keep nested children and never promote them", () => {
+  const { buildAgentModel } = model();
+  const liveTop = { address: "t0", status: "idle" };
+  const exitedParent = { address: "t1", status: "working" };
+  const childUnderExited = { address: "t2", status: "working" };
+  const all = [
+    { address: "t0", state: "live", status: "idle", parent: null },
+    { address: "t1", state: "finished", status: "working", parent: null },
+    { address: "t2", state: "live", status: "working", parent: "t1" },
+    { address: "t3", state: "finished", status: "working", parent: "t0" },
+    { address: "t4", state: "live", status: "working", parent: "t3" },
+  ];
+  const built = buildAgentModel([liveTop, exitedParent, childUnderExited], all, new Map(all.map(t => [t.address, t.parent])));
+  expect(built.helpers.get("t1")).toEqual([]);
+  expect(built.childOf.get("t1")).toBeUndefined();
+  expect(built.hiddenUnderExited.has("t2")).toBe(true);
+  expect(built.helpers.get("t0").map((k: any) => k.terminal.address)).toEqual(["t3"]);
+  expect(built.hiddenUnderExited.has("t4")).toBe(true);
+  expect(built.belowOf(liveTop)).toEqual({ count: 1, states: ["exited"], background: false, worst: null });
+  expect(built.stateOf(exitedParent)).toBe("exited");
+  expect(built.sectionOf(exitedParent)).toBe("exited");
+});
+
+test("multi-level exited descendants under live ancestors preserve tree order and handle cycles", () => {
+  const { buildAgentModel } = model();
+  const parent = { address: "t1", status: "idle" };
+  const child = { address: "t2", status: "idle" };
+  const all = [
+    { address: "t1", state: "live", status: "idle", parent: null },
+    { address: "t2", state: "live", status: "idle", parent: "t1" },
+    { address: "t3", state: "finished", status: "working", parent: "t2" },
+    { address: "c1", state: "live", status: "idle", parent: "c2" },
+    { address: "c2", state: "live", status: "idle", parent: "c1" },
+  ];
+  const built = buildAgentModel([parent, child], all, new Map(all.map(t => [t.address, t.parent])));
+  expect(built.helpers.get("t2")[0].state).toBe("exited");
+  expect(built.belowOf(child)).toEqual({ count: 1, states: ["exited"], background: false, worst: null });
+  expect(built.stateOf(child)).toBe("idle");
+  expect(built.parkState(child)).toBe("idle");
+  expect(built.belowOf(parent)).toEqual({ count: 2, states: ["idle", "exited"], background: true, worst: "idle" });
+  expect(built.sectionOf(parent)).toBe("background");
+});
+
+test("default sidebar renders exited helper dimmed with read-only right-click menu and no left-click action", () => {
+  const all = [
+    { address: "t1", state: "live", status: "working", parent: null, labels: {} },
+    { address: "t2", state: "live", status: "working", parent: "t1", name: "live-worker", labels: {} },
+    { address: "t3", state: "finished", status: "working", parent: "t1", name: "done-worker", labels: {} },
+  ];
+  const { nodes, writes, overlays } = buildRows([liveAgent("t1")], all, "t1", "priority");
+  const exitedRow = nodes.get("helper-t1-t3")!;
+  expect(exitedRow).toBeDefined();
+  expect(textOf(exitedRow)).toContain("Exited");
+  expect(textOf(exitedRow)).toContain("done-worker");
+  exitedRow.click!();
+  expect(writes).toEqual([]);
+  exitedRow.mouseDown!.right({}, { stop_propagation() {} });
+  expect(overlays).toHaveLength(1);
+  expect(overlays[0].props).toMatchObject({ roles: true, helper: true, exited: true, address: "t3", terminalId: "t3" });
+
+  nodes.get("helper-t1-t2")!.click!();
+  expect(writes).toEqual([["terminal.peek", { terminal: "t2" }]]);
+});
+
+test("default sidebar excludes exited parent agents and children pointing to exited parents in wide, grouped, and rail modes", () => {
+  const all = [
+    { address: "t0", state: "live", status: "working", parent: null, labels: {} },
+    { address: "t1", state: "finished", status: "working", parent: null, labels: {} },
+    { address: "t2", state: "live", status: "working", parent: "t1", labels: {} },
+  ];
+  const wide = buildRows([liveAgent("t0"), liveAgent("t1"), liveAgent("t2")], all, "t0", "priority", false);
+  expect(wide.nodes.has("agent-t0")).toBe(true);
+  expect(wide.nodes.has("agent-t1")).toBe(false);
+  expect(wide.nodes.has("agent-t2")).toBe(false);
+  expect(wide.order).toEqual(["t0"]);
+
+  const grouped = buildRows([liveAgent("t0", { status: "idle" }), liveAgent("t1"), liveAgent("t2")], all, "t0", "grouped", false);
+  expect(grouped.nodes.has("agent-t0")).toBe(true);
+  expect(grouped.nodes.has("agent-t1")).toBe(false);
+  expect(grouped.nodes.has("agent-t2")).toBe(false);
+  expect(grouped.order).toEqual(["t0"]);
+
+  const rail = buildRows([liveAgent("t0"), liveAgent("t1"), liveAgent("t2")], all, "t0", "priority", true);
+  expect(rail.nodes.has("agent-t0")).toBe(true);
+  expect(rail.nodes.has("agent-t1")).toBe(false);
+  expect(rail.nodes.has("agent-t2")).toBe(false);
+});
+
+test("exited RowMenu is strictly read-only and only allows copying Torcho Terminal ID", () => {
+  const { render, cx, state } = createRowMenu({
+    roles: true,
+    helper: true,
+    exited: true,
+    address: "remote/t7",
+    terminalId: "remote/t7",
+    name: "Worker",
+  });
+  const tree = render();
+  const ids = collectIds(tree);
+  expect(textOf(findById(tree, "agent-terminal-id")!)).toContain("Torcho Terminal ID");
+  expect(textOf(findById(tree, "agent-terminal-id")!)).toContain("remote/t7");
+  for (const forbidden of ["agent-colors", "agent-role-E", "row-rename-tab", "row-nest", "row-independent", "row-park", "agent-row-auto"]) {
+    expect(ids).not.toContain(forbidden);
+  }
+  findById(tree, "agent-terminal-copy")!.click!(null, cx);
+  expect(state.clipboard).toBe("remote/t7");
+  expect(state.closed).toEqual([]);
+  tree.keyDown!({ key: "enter" }, cx);
+  expect(state.closed).toEqual([]);
+  tree.keyDown!({ key: "escape" }, cx);
+  expect(state.closed).toEqual(["row-menu-overlay"]);
+});
+
+test("exited RowMenu without terminal ID renders read-only label with no mutating actions", () => {
+  const tree = createRowMenu({ roles: true, helper: true, exited: true, address: "t3", terminalId: null, name: "Worker" }).render();
+  expect(textOf(tree)).toContain("Exited (read-only)");
+  expect(findById(tree, "agent-colors")).toBeNull();
+  expect(findById(tree, "agent-terminal-copy")).toBeNull();
+});
+
+test("peek auto-closes when target exits and prevents keep or focus actions", () => {
+  let current = [{ address: "t3", state: "live", status: "working", name: "worker", parent: "t1" }];
+  const closed: string[] = [];
+  const ran: unknown[] = [];
+  const globals = {
+    View: class {}, div: () => element(), image: (s: string) => element(s), svg: (s: string) => element(s), h_flex: () => element(),
+    agents: () => [],
+    terminals: () => current,
+    panes: () => [],
+    spaces: () => [{ id: "s1", active: true, machine: null, tabs: [] }],
+    run: (...args: unknown[]) => ran.push(args),
+    theme: () => theme,
+    props: () => ({ terminal: "t3", overlay: "peek-1" }),
+    closeOverlay: (id: string) => closed.push(id),
+  };
+  const Peek = new Function(...Object.keys(globals), `${peekSource}; return Peek;`)(...Object.values(globals));
+  const peek = new Peek();
+  peek.init({}, {});
+  expect(closed).toEqual([]);
+  const liveTree = peek.render().node as Node;
+  const keepBtn = findById(liveTree, "keep")!;
+  expect(keepBtn).not.toBeNull();
+
+  current = [{ address: "t3", state: "finished", status: "working", name: "worker", parent: "t1" }];
+  const exitedTree = peek.render().node as Node;
+  expect(closed).toEqual(["peek-1"]);
+  expect(findById(exitedTree, "keep")).toBeNull();
+
+  peek.render();
+  expect(closed).toEqual(["peek-1"]);
+  keepBtn.click!();
+  expect(ran).toEqual([]);
+});
+
+test("pane context menu omits Send back when parent is exited", () => {
+  const buildMenuItems = (parentState: string) => {
+    const globals = {
+      View: class {}, div: () => element(), svg: (s: string) => element(s), v_flex: () => element(), h_flex: () => element(),
+      run: () => {}, props: () => ({}), closeOverlay: () => {}, openOverlay: () => {},
+      theme: () => theme, keys: () => [], window: () => ({ platform: "macos" }),
+      terminals: () => [
+        { address: "t1", state: parentState, name: "parent", labels: {} },
+        { address: "t2", state: "live", parent: "t1", name: "child", labels: {} },
+      ],
+      spaces: () => [],
+      panes: () => [{ pane: "p2", terminal: "t2", tab: "tab1" }],
+      exec: async () => ({ code: 1, stdout: "" }),
+    };
+    const items = new Function(...Object.keys(globals), `${menuSource}; return items;`)(...Object.values(globals));
+    return items({ tab: "pane", target: { pane: "p2", terminal: "t2" } }, null);
+  };
+  expect(buildMenuItems("finished").some((it: any[]) => String(it[0]).startsWith("Send back to"))).toBe(false);
+  expect(buildMenuItems("live").some((it: any[]) => String(it[0]).startsWith("Send back to"))).toBe(true);
+});
+
+test("win98 dialog counts only live terminals in tasks and About with Torcho 98 branding", () => {
+  const terminalsList = [
+    { address: "t1", state: "live", status: "working", program: { name: "Claude" } },
+    { address: "t2", state: "finished", status: "working", program: { name: "Claude" } },
+    { address: "t3", state: "finished", status: "idle", program: { name: "Claude" } },
+    { address: "t4", status: "idle", program: { name: "Claude" } },
+  ];
+  const globals = {
+    View: class {}, div: () => element(), image: (s: string) => element(s), svg: (s: string) => element(s), h_flex: () => element(), v_flex: () => element(),
+    terminals: () => terminalsList,
+    agents: () => [{ address: "t1", status: "working" }],
+    spaces: () => [],
+    panes: () => [],
+    updates: () => ({ app: { version: "1.0.0" } }),
+    window: () => ({}),
+    run: () => {},
+    openOverlay: () => {},
+    closeOverlay: () => {},
+    props: () => ({}),
+    theme: () => theme,
+    ASSETS: "",
+    button: () => element(),
+    field: () => element(),
+    icon: () => element(),
+    sfx: () => {},
+    frame: () => element(),
+    inset: () => element(),
+    outset: () => element(),
+    divider: () => element(),
+    etch: () => element(),
+    userName: () => "User",
+  };
+  const Dialog = new Function(...Object.keys(globals), `${win98DialogSource}; return Dialog;`)(...Object.values(globals));
+  const dlg = new Dialog();
+  expect(dlg.tasks().map((t: any) => t.address)).toEqual(["t1"]);
+  const aboutText = textOf(dlg.renderAbout((n: number) => n).node as Node);
+  expect(aboutText).toContain("Torcho 98");
+  expect(aboutText).toContain("Terminals running:  1");
+  expect(aboutText).not.toContain("Terminals running:  4");
+});
+
+test("non-default agents and sheet-side layouts keep hiding exited helpers", () => {
+  const Agents = new Function("View", `${nonDefaultAgentsSource}; return Agents;`)(class {});
+  const a = new Agents();
+  const all = [
+    { address: "t1", state: "live", status: "working", parent: null, labels: {} },
+    { address: "t2", state: "live", status: "working", parent: "t1", labels: {} },
+    { address: "t3", state: "finished", status: "working", parent: "t1", labels: {} },
+  ];
+  expect(a.tree(all, "t1").map((row: any) => row.t.address)).toEqual(["t2"]);
+
+  const globals = {
+    div: () => element(), image: (s: string) => element(s), svg: (s: string) => element(s), h_flex: () => element(), v_flex: () => element(),
+    agents: () => [liveAgent("t1")],
+    terminals: () => all,
+    panes: () => [],
+    focused: () => null,
+    spaces: () => [{ id: "s1", name: "Project", tabs: [{ id: "tab-t1", name: "t1", named: true }] }],
+    hc: async () => ({ code: 0 }),
+    notify: () => {},
+    openOverlay: () => {},
+    run: () => {},
+    setAgentOrder: () => {},
+    shared: () => "priority",
+    setShared: () => {},
+    checking: () => false,
+    window: () => ({ visible: true }),
+    layoutOptions: () => ({}),
+    localStorage: { getItem: () => null, setItem() {} },
+  };
+  const { AgentList } = new Function(...Object.keys(globals), `${nonDefaultSheetSideSource}; return { AgentList };`)(...Object.values(globals));
+  const view = new AgentList({ timer: { every() {}, after() {} }, spawn() {} }, false);
+  const ids = view.rows(theme, false).flatMap((item: any) => collectIds(item.node as Node));
+  expect(ids).toContain("helper-t1-t2");
+  expect(ids).not.toContain("helper-t1-t3");
 });

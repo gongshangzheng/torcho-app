@@ -166,7 +166,11 @@ the highlighted line shows where it will land.
   the app's machine names, or a bare ID for this computer, when they can be
   mapped; otherwise they stay as the core reported them. They belong to their
   parent's tab without a pane; the default sidebar shows them,
-  `terminal.peek` opens one, `terminal.keep` gives one a pane.
+  `terminal.peek` opens a running one, `terminal.keep` gives one a pane.
+  Exited sub-agents (core `finished`) stay dimmed and read-only under their
+  live parent as `Exited` while the core keeps their history record; `peek`
+  auto-closes when its target exits, and right-clicking an exited row allows
+  read-only actions only (such as copying its terminal ID).
   When the shown space is on another machine, the peek's Keep button uses the
   nearest ancestor's space on the terminal's machine, or the first space there
   if no ancestor has a pane there. Keep is hidden if that machine has no space.

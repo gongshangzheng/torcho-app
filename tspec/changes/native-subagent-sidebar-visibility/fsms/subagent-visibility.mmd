@@ -1,18 +1,32 @@
-%% tspec-fsm: mode=full target=subagent-visibility
+%% tspec-fsm: mode=full slug=subagent-visibility lifecycle=terminating
 stateDiagram-v2
-    state "Absent" as Absent
-    state "LiveListed" as LiveListed
-    state "FinishedListed" as FinishedListed
-    note right of Absent
-        App sidebar model owns only display projection of Core events.subscribe records.
-        A missed snapshot resets records to fresh core state as batch replacement.
+    state "Working" as Working
+    state "Idle" as Idle
+    state "Blocked" as Blocked
+    state "Exited" as Exited
+    note right of Working
+        Unified single-state lifecycle for App sidebar display projection of Core events.subscribe records.
+        No Absent placeholder and no dual state/status exposure to UI.
+        Working, Idle, and Blocked are live and attachable.
+        Exited represents core finished (ignoring any stale last status): dim read-only display, excluded from parent aggregate and below.worst, auto-closes peek, and allows read-only menu actions only (copy ID).
+        Exited cannot revert to live; reopening creates a new record.
+        A missed snapshot replaces records atomically with fresh core state.
         Any state and event pair not listed is rejected without effects.
     end note
-    [*] --> Absent : initial_empty [no_records] / publish_empty
-    Absent --> LiveListed : core_live_record [snapshot_has_address] / publish_live_and_attachable
-    Absent --> FinishedListed : core_finished_record [snapshot_has_address] / publish_list_only_finished
-    LiveListed --> FinishedListed : core_finished [core_event_matches] / mark_finished_remove_from_live
-    LiveListed --> Absent : core_removed_or_omitted [record_no_longer_described] / remove_from_mods_and_live
-    FinishedListed --> Absent : core_removed_or_omitted [record_no_longer_described] / remove_from_mods
-    FinishedListed --> [*] : dispose_projection [window_closed] / clear_local_maps
-    LiveListed --> [*] : dispose_projection [window_closed] / clear_local_maps
+    [*] --> Working : core_live_working [snapshot_has_live_working] / publish_live_working
+    [*] --> Idle : core_live_idle [snapshot_has_live_idle] / publish_live_idle
+    [*] --> Blocked : core_live_blocked [snapshot_has_live_blocked] / publish_live_blocked
+    [*] --> Exited : core_finished_record [snapshot_has_finished] / publish_exited_readonly
+    Working --> Idle : report_idle [core_live] / publish_idle
+    Working --> Blocked : report_blocked [core_live] / publish_blocked
+    Idle --> Working : report_working [core_live] / publish_working
+    Idle --> Blocked : report_blocked [core_live] / publish_blocked
+    Blocked --> Working : report_working [core_live] / publish_working
+    Blocked --> Idle : report_idle [core_live] / publish_idle
+    Working --> Exited : core_finished [core_event_matches] / mark_exited_remove_from_live_close_peek
+    Idle --> Exited : core_finished [core_event_matches] / mark_exited_remove_from_live_close_peek
+    Blocked --> Exited : core_finished [core_event_matches] / mark_exited_remove_from_live_close_peek
+    Working --> [*] : removed_or_disposed [removed_or_missed_or_window_closed] / remove_from_mods_and_live
+    Idle --> [*] : removed_or_disposed [removed_or_missed_or_window_closed] / remove_from_mods_and_live
+    Blocked --> [*] : removed_or_disposed [removed_or_missed_or_window_closed] / remove_from_mods_and_live
+    Exited --> [*] : removed_or_disposed [removed_or_expired_or_window_closed] / remove_from_mods

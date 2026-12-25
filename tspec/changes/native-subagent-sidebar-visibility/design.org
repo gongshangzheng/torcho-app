@@ -21,10 +21,11 @@
 
 ~sheet-side-roles~ 的 ~buildAgentModel~（~defaults/mods/sheet-side-roles/agent-status.js~）区分 ~list~（已显示 agent 行）与 ~all~（~terminals()~ 全量）：
 
-- 父归属严格 live-parent-only：侧栏可见 agent 父行集合 ~list~ 只含 ~state === "live"~ 的 agent 行，且树中任何可展开子行的中间父行（agent 行或 helper 行）都必须满足 ~state === "live"~。finished 行只作为叶子显示 ~Finished~，绝不渲染或保留其下嵌套子行；当某 agent 父行变为 finished 时，它不再作为侧栏 agent 父行保留嵌套树（移除原设计中“候选支持已显示 finished 父行嵌套”的说法），其下仍带 ~parent~ 指向该 finished 记录的子项不挂在 finished 父行下，也不提级为顶层 agent 行或改挂到无关祖先。无父、父为普通未显示终端、父已不在列表或父关系成环时同样不新建顶层行、不挂无关祖先；多级 live 中间 helper 下的 finished 叶子按 ~parentOf~ 正常展开并用 ~seen~ 防环。
-- ~ended(terminal)~ 的判定只认 Core 记录 ~state === "finished"~，不能用 OSC ~status === "done"~ 代替：agent 报告 ~done~ 是请求关注（urgency 3），进程退出是 ~Finished~，两者视觉与排序不同。
-- 行渲染（~agents.js~ helperRow）：finished helper 用 ~t.dim~ 显示文字与 ~Finished~ 标签且作为叶子不渲染展开子行；左键直接 return，不发 ~pane.focus~ 或 ~terminal.peek~；右键传 ~address: k.address~、~terminalId: k.address~ 并打开菜单。若 finished 父代理行因普通终端面板或过渡渲染短暂出现在其它宿主表面，其左键与 rail 点击同样禁止 ~pane.focus~，但不把它作为本侧栏树的父行挂子项。
-- 父聚合（~summarize~）：所有 finished 成员（无论直接 helper 还是嵌套 agent 后代）对 ~aggregate~ 的贡献一律替换为 ~"finished"~ 并在 max urgency 计算前过滤掉，绝不读取其残留 ~k.status~。~below.statuses~ 可保留 ~finished~ 供计数/明细报告；~below.worst~ 也应排除 ~finished~ 或使其 urgency 不参与 top 决策，避免 ~agents.js:389~ 读取主题中不一定存在的 ~t["finished"]~ 颜色。Background 判定继续只用 ~isLive(address)~ 和 ~herdr.bg~ 标签；父只有 finished 后代时 ~parkState~ 等于父自身状态。
+- 统一单状态合成（owner 已批准）：UI 层不再同时暴露原始 ~state~ 与 ~status~，而是经 ~terminalState(terminal, listedStatus)~ 合成单一生命周期状态：~Working~（live + working）、~Idle~（live + idle）、~Blocked~（live + blocked）、~Exited~（Core ~finished~，忽略残留旧 ~status~）、~[*]~（killed/removed/expired/window closed）；无 ~Absent~ 占位状态。~Working~/~Idle~/~Blocked~ 保持 live 且可 attach；~Exited~ 不可回退为 live（重开必须创建新记录）。无 OSC 上报的 live 辅助终端保留 ~running~ 显示语义且 urgency 为 0，不误升格为 ~working~。
+- 父归属严格 live-parent-only：侧栏可见 agent 父行集合 ~list~ 只含 ~state === "live"~ 的 agent 行，且树中任何可展开子行的中间父行（agent 行或 helper 行）都必须满足 ~state === "live"~。~Exited~ 行只作为叶子显示暗色 ~Exited~，绝不渲染或保留其下嵌套子行；当某 agent 父行变为 ~Exited~ 时，它不再作为侧栏 agent 父行保留嵌套树（移除原设计中“候选支持已显示 finished 父行嵌套”的说法），其下仍带 ~parent~ 指向该 ~Exited~ 记录的子项不挂在 ~Exited~ 父行下，也不提级为顶层 agent 行或改挂到无关祖先。无父、父为普通未显示终端、父已不在列表或父关系成环时同样不新建顶层行、不挂无关祖先；多级 live 中间 helper 下的 ~Exited~ 叶子按 ~parentOf~ 正常展开并用 ~seen~ 防环。
+- ~isExited(terminal)~ 的判定只认 Core 记录 ~state === "finished"~，不能用 OSC ~status === "done"~ 代替：agent 报告 ~done~ 是请求关注（urgency 3），进程退出是 ~Exited~，两者视觉与排序不同。
+- 行渲染（~agents.js~ ~subRow~/~row~）：~Exited~ helper 用 ~t.dim~ 显示文字与 ~Exited~ 标签且作为叶子不渲染展开子行；左键直接 return，不发 ~pane.focus~ 或 ~terminal.peek~；右键传 ~exited: true~、~address: k.address~、~terminalId: k.address~ 并打开只读菜单（仅保留复制 terminal ID 等只读动作，禁止颜色/角色/重命名/嵌套/归位/park 修改）。若 ~Exited~ 父代理行因过渡渲染短暂出现在其它宿主表面，其左键与 rail 点击同样禁止 ~pane.focus~，且不作为本侧栏树的父行挂子项。
+- 父聚合（~summarize~）：所有 ~Exited~ 成员（无论直接 helper 还是嵌套 agent 后代）统一映射为 ~"exited"~，并在 ~aggregate~ 与 ~below.worst~ 的 max urgency 计算前彻底排除，绝不读取其残留 ~k.status~；~below.states~ 保留 ~"exited"~ 供计数/明细报告。Background 判定继续只用 ~isLive(address)~ 和 ~herdr.bg~ 标签；父只有 ~Exited~ 后代时 ~below.worst~ 为 ~null~、~below.background~ 为 ~false~、~state~ 与 ~sectionOf~ 与 ~parkState~ 均等于父自身状态（idle 父保持 ~idle~ 且可 park）。
 
 ** 已确认的候选旁路回归与补缺设计
 
@@ -32,18 +33,22 @@
 
 1. 右键 pane 菜单（~defaults/mods/menu/main.js:30-32,54~，已确认 bug）：~all = terminals()~ 后查 ~parent = all.find(t => t.address === term.parent)~ 未过滤状态。当一个 live 的“kept”子代理其父已 finished 时，会多出 “Send back to <parent>” 菜单项并执行 ~terminal.park~（可能导致 pane 丢失/位置异常）。补缺：查找可 park 的父行时使用 ~parent.state === "live"~（或单独 live 映射），目标行自身的菜单查找仍可用全量 ~all~ 以支持 finished 行的右键菜单。
 2. Win98 About “Terminals running”（~defaults/mods/win98/dialog.js:461~，已确认 bug）：直接取 ~terminals().length~，会把 finished 记录计入运行数。补缺：与同文件 ~tasks()~（~dialog.js:248~）一致过滤 ~t.state !== "finished"~（或严格 ~=== "live"~，二选一在实现任务中用测试固定）。
-3. Peek overlay（~defaults/mods/peek/main.js:24,72~，待实跑确认具体表现）：~term()~ 用 ~terminals().find~ 会命中 finished 记录。补缺要求：子代理结束后若 peek 已打开，不得继续提供会成功的 attach/keep 行为；根据 Open Question 裁决自动关闭 peek 或显示 ~Finished~ 只读态并禁用写操作按钮。
+3. Peek overlay（~defaults/mods/peek/main.js:24,72~，已按 owner 裁决补齐）：~term()~ 用 ~terminals().find~ 命中 ~state === "finished"~（~Exited~）时立即自动关闭 overlay（在 ~init()~、~render()~ 与操作按钮点击处理中均做守卫），不渲染 ~keep~/~go to~ 按钮且不发起 ~terminal.keep~ 或 ~pane.focus~。
 4. 候选内部残留 status 聚合漏判（已确认代码路径）：主线 finished 事件保留旧 ~status~（如 ~working~），而候选 ~summarize~ 的 ~parts = helperRows.map(k => k.status === "done" ? "idle" : k.status)~ 未对 finished helper 先映射成 ~finished~。结果“父 idle、helper 最后报告 working 后退出”会把父 ~aggregate~ 拉成 ~working~，与候选自身场景 ~Idle parent with only finished children stays idle and parkable~ 冲突。补缺：~summarize~ 对 ~ended(k)~ 的 helper 统一用 ~"finished"~ 替换后再聚合。
 5. 其它已核对安全的消费点：~defaults/mods/agents/main.js~ 的 ~tree()~（~:175~）与 ~migratePins~（~:118~）过滤 live；~defaults/mods/sheet-side/agents.js:262~ 过滤 ~k.state === "live"~；~defaults/mods/picker/main.js:78~ 过滤 ~state === "live"~；~defaults/mods/worktree/main.js:265~ 过滤 live。补缺验收仍需加一条非默认侧栏不回归测试锁住这些过滤条件。
 
 ** 生命周期状态机
 
-~fsms/subagent-visibility.mmd~ 描述单个 Core 地址在 App 发布/侧栏模型中的状态迁移：~Absent~、~LiveListed~、~FinishedListed~。地址重开或 incarnation 变化属于 Core 分配的新地址或新快照记录；Core ~missed~ 视为先原子清空旧发布集再应用新快照（等价于批量回到 ~Absent~ 后进入对应状态），避免逐事件残留旧子项。
+~fsms/subagent-visibility.mmd~ 描述单个 Core 记录在 App 侧栏投影中的统一单状态生命周期（~lifecycle=terminating~，无 ~Absent~ 占位状态，UI 不暴露双字段 ~state~/~status~）：~Working~、~Idle~、~Blocked~、~Exited~ 与终态 ~[*]~。~Working~/~Idle~/~Blocked~ 之间按 live OSC 上报切换且保持可 attach；收到 Core ~finished~ 事件时无论残留 ~status~ 为何都单向进入 ~Exited~（同时从 live 移除并自动关闭 peek）；~Exited~ 不可回退到 live（重开必须创建新记录）；killed/removed/expired/window closed 与 Core ~missed~ 快照替换均直接收敛到 ~[*]~（~missed~ 先原子替换整个快照，避免逐事件残留旧子项）。
 
 * 未验场景与依赖
 
 未验场景：真实 Core ~events.subscribe~ 产生 finished 且保留旧 working report、父 finished 而 kept live 子代理右键菜单、finished 父节点下不渲染嵌套子行、缺 ~state~ 记录链接拒绝、~removed~ 过期清理与 ~missed~ 替换、peek 结束时行为（按 WAITING 门裁决项）、Win98 About 计数、真实 GUI 中左/右键点击和 dim 颜色、以及最终安装版实跑。发布 ~live+finished~ 给 mod 只使用窗口已从 Core 收到的当前会话可见记录，不新增 Core 订阅或放宽 Core 权限，attach/peek/kill 仍受窗口 ~self.live~ 与 Core 权限门禁双重约束（侧栏查询不得扩大 Core 权限）。依赖 Core 现有 ~events.subscribe~ 字段（无新 Core 接口要求）；与 213 同时合入时需在 ~agents.js~、~row-menu.js~ 合并后重跑两包测试。GUI 验收只用隔离 App home 与隔离 Core session。相关 owner 裁决集中在首个 ~WAITING~ 决策门，门未通过前实现任务不解锁。
 
-* Open Questions
+* Resolved Decisions
 
-- peek overlay 在目标 finished 时自动关闭 vs 只读 ~Finished~ 提示，待 owner 在首个 ~WAITING~ 决策门拍板（验收下限：不再显示可操作 attach 或触发成功 keep）。缺 ~state~ 链接放行问题已由本轮设计裁决关闭：严格只认 ~state == "live"~，不再保留 Open Question。
+- 统一单状态生命周期已由 owner 批准：状态集合为 ~Working~、~Idle~、~Blocked~、~Exited~ 与终态 ~[*]~（无 ~Absent~ 占位，UI 不暴露双 ~state~/~status~）。
+- ~peek~ 在目标进入 ~Exited~（Core ~finished~）时自动关闭。
+- ~Exited~ 行右键菜单仅允许只读动作（例如复制 terminal ID），禁止颜色、角色、重命名、嵌套、分离、park 与自动 park 写操作。
+- 非默认布局（~agents~、~sheet-side~）继续隐藏 ~Exited~。
+- 缺 ~state~ 链接严格只认 ~state == "live"~（失败关闭）。

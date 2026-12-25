@@ -246,7 +246,7 @@ export default class Dialog {
 
   tasks() {
     return terminals()
-      .filter((t) => t.state !== "finished")
+      .filter((t) => t.state === "live")
       .map((t) => ({ address: t.address, name: t.program?.name ?? t.name ?? t.address, program: t.program, status: t.status }));
   }
 
@@ -458,7 +458,7 @@ export default class Dialog {
 
   renderAbout(u) {
     const up = updates();
-    const n = terminals().length;
+    const n = terminals().filter((t) => t.state === "live").length;
     const a = agents().length;
     return v_flex()
       .p(u(10))

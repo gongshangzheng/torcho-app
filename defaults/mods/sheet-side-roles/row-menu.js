@@ -1,7 +1,7 @@
 // The right-click menu on an agent row: a colour tag, its role badge,
 // whether it is parked, and how long an idle agent waits before it parks itself.
-// Opens from the row with { roles: true, pane, address, name, rest, parked,
-// pinned, active }, so it can act on the row it was opened from.
+// Opens from the row with { roles: true, pane, address, terminalId, name, rest,
+// parked, pinned, active, exited }, so it can act on the row it was opened from.
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -22,14 +22,15 @@ export class RowMenu {
     const trimmed = typeof options.terminalId === "string" ? options.terminalId.trim() : "";
     this.terminalId = trimmed || null;
     this.copied = false;
+    this.exited = Boolean(options.exited);
     // The row knows the role it settled on (pane name, terminal name, or being a
     // descendant), so the menu highlights that one.
     const current = options.roleLabel ? { label: options.roleLabel } : roleOf(options.name);
     // Helpers can change their role badge and colour, but cannot rename tabs,
-    // reparent/detach from their parent, or park.
+    // reparent/detach from their parent, or park. Exited rows are strictly read-only.
     this.helper = Boolean(options.helper);
     // Built per render, so the auto-park row shows the value it just set.
-    this.items = () => [
+    this.items = () => this.exited ? [] : [
       ...[...ROLES.map(role => ({ word: role.word, role })), { word: "", role: NONE }]
         .map(item => ({ ...item, kind: "role" })),
       ...(this.helper ? [] : [
@@ -120,6 +121,7 @@ export class RowMenu {
 
   step(from, delta) {
     const items = this.items();
+    if (!items.length) return from;
     for (let i = 1; i <= items.length; i++) {
       const at = (from + delta * i + items.length) % items.length;
       const item = items[at];
@@ -192,6 +194,19 @@ export class RowMenu {
   }
 
   render(t) {
+    if (this.exited) {
+      return v_flex().id("agent-row-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
+        .on_key_down((e, cx) => {
+          if (e.key !== "escape") return;
+          closeOverlay(props().overlay);
+          cx.stop_propagation();
+          cx.notify();
+        })
+        .child(this.terminalId
+          ? this.terminalHeader(t)
+          : h_flex().id("agent-exited-readonly").h(30).px(8).flex_none().items_center()
+            .text_size(11.5).text_color(t.dim).child("Exited (read-only)"));
+    }
     const items = this.items();
     const roles = items.filter(item => item.kind === "role");
     const rest = items.filter(item => item.kind !== "role");

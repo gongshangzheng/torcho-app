@@ -29,7 +29,7 @@ function items(p, git) {
       // A kept sub-agent can go back under its parent, still running.
       const all = terminals();
       const term = all.find((t) => t.address === tg.terminal);
-      const parent = term?.parent && all.find((t) => t.address === term.parent);
+      const parent = term?.parent && all.find((t) => t.address === term.parent && t.state === "live");
       // Once they go to the program, Shift+right-click still opens this menu.
       const toProgram = term?.labels?.["herdr.right-click"] === "program";
       // A terminal shown outside a tab (a layout terminal block, a window) has
