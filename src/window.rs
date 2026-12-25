@@ -153,7 +153,7 @@ fn launch_failure(record: &Value, output: &str) -> Option<String> {
 }
 
 /// The shipped layouts (defaults/layouts): `torcho` is Torcho's default
-/// window with the sidebar roles preset; `main` is the base Herdr window.
+/// window with the sidebar roles preset; `main` is the base Torcho Classic window.
 const LAYOUTS: &[(&str, &str)] = &[
     ("main", include_str!("../defaults/layouts/main.json")),
     ("torcho", include_str!("../defaults/layouts/torcho.json")),

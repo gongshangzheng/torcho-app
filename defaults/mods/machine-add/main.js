@@ -319,7 +319,7 @@ export default class MachineAdd extends View {
 
   tabs(t) {
     return h_flex().gap(3).p(3).rounded(8).bg(t.canvas)
-      .children([["herd", "Your herd"], ["ssh", "Over SSH"]].map(([tab, label]) =>
+      .children([["herd", "Your machines"], ["ssh", "Over SSH"]].map(([tab, label]) =>
         h_flex().id("ma-tab-" + tab).flex_1().h(29).gap(7).items_center().justify_center().rounded(6)
           .cursor_pointer().hover(s => s.bg(t.controlHover))
           .when(this.tab === tab, el => el.bg(t.control).text_color(t.foreground))
@@ -462,7 +462,7 @@ export default class MachineAdd extends View {
       .child(h_flex().gap(10).items_center()
         .when(this.fromSettings, el => el.child(div().id("ma-settings-back").px(8).py(4).rounded(6)
           .text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.controlHover).text_color(t.foreground))
-          .on_click((_e, cx) => this.dismiss(cx)).child(this.herdOn ? "‹ Your herd" : "‹ Machines")))
+          .on_click((_e, cx) => this.dismiss(cx)).child(this.herdOn ? "‹ Your machines" : "‹ Machines")))
         .when(this.fromSettings, el => el.child(div().text_size(13).text_color(t.dim).child("/")))
         .child(div().flex_1().min_w(0).truncate().text_size(this.fromSettings ? 16 : 20).font_semibold().child(title))
         .child(div().id("ma-esc").size(28).min_w(28).rounded(7).flex().items_center().justify_center().text_color(t.dim)

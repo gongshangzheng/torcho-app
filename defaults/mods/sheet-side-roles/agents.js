@@ -365,8 +365,9 @@ export class AgentList {
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
-        this.openMenu({ kind: "popup", width: 268, height: parent ? 389 : 358,
-          props: { roles: true, pane: a.pane, tab: a.tab, address: a.address, name: a.pane_name ?? "", rest: paneRole?.rest ?? "",
+        const headerHeight = typeof a.address === "string" && a.address.trim() ? 42 : 0;
+        this.openMenu({ kind: "popup", width: 268, height: (parent ? 389 : 358) + headerHeight,
+          props: { roles: true, pane: a.pane, tab: a.tab, address: a.address, terminalId: a.address, name: a.pane_name ?? "", rest: paneRole?.rest ?? "",
             parked: Boolean(setAside), pinned: a.pinned, parent, roleLabel: role.label,
             candidates: this.nestCandidates(a.address),
             active: a.status === "working" || a.status === "blocked" } });
@@ -432,8 +433,9 @@ export class AgentList {
       .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
-        this.openMenu({ kind: "popup", width: 268, height: 224,
-          props: { roles: true, helper: true, address: k.address, name: k.name ?? "", roleLabel: role.label } });
+        const headerHeight = typeof k.address === "string" && k.address.trim() ? 42 : 0;
+        this.openMenu({ kind: "popup", width: 268, height: 224 + headerHeight,
+          props: { roles: true, helper: true, address: k.address, terminalId: k.address, name: k.name ?? "", roleLabel: role.label } });
       })
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))

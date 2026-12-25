@@ -662,6 +662,107 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn sheet_side_roles_row_menu_renders_terminal_id_header(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+
+    for (raw, expected) in [("remote/t7", "remote/t7"), ("  t1 \t\n", "t1")] {
+        let mut values = fixture(
+            true,
+            json!({
+                "overlay": "o1",
+                "roles": true,
+                "pane": "p1",
+                "tab": "tab-1",
+                "address": "fallback-addr",
+                "terminalId": raw,
+                "parent": null,
+            }),
+            updates("current", "current"),
+        );
+        values.insert("checking".into(), json!(true));
+        let tree = describe_with_values(cx, &staged, "mods/sheet-side-roles", values, None).unwrap();
+        let header_at = tree.find("agent-terminal-id").expect("missing agent-terminal-id");
+        let colors_at = tree.find("agent-colors").expect("missing agent-colors");
+        assert!(header_at < colors_at, "header must render above agent-colors: {tree}");
+        assert!(tree.contains("Torcho Terminal ID"), "{tree}");
+        assert!(!tree.contains("Herdr Core Terminal ID"), "{tree}");
+        let value_line = tree
+            .lines()
+            .find(|line| line.contains(":id[Str(\"agent-terminal-value\")]"))
+            .expect("missing agent-terminal-value");
+        assert!(
+            value_line.contains(&format!(":tooltip[Str(\"{expected}\")]")),
+            "value tooltip must contain trimmed {expected}: {value_line}"
+        );
+        assert!(tree.contains(&format!("Str(\"{expected}\")")), "missing trimmed {expected}: {tree}");
+        assert!(tree.contains(":id[Str(\"agent-terminal-copy\")]"), "{tree}");
+        assert!(tree.contains("mods/workspace-chrome/files.svg"), "{tree}");
+        assert!(tree.contains(":tooltip[Str(\"Copy terminal ID\")]"), "{tree}");
+        for id in ["agent-role-E", "row-rename-tab", "row-nest", "row-park"] {
+            assert!(tree.contains(id), "missing {id}: {tree}");
+        }
+    }
+
+    let mut helper_values = fixture(
+        true,
+        json!({
+            "overlay": "o2",
+            "roles": true,
+            "helper": true,
+            "address": "remote/t3",
+            "terminalId": "remote/t3",
+        }),
+        updates("current", "current"),
+    );
+    helper_values.insert("checking".into(), json!(true));
+    let helper_tree = describe_with_values(cx, &staged, "mods/sheet-side-roles", helper_values, None).unwrap();
+    assert!(helper_tree.find("agent-terminal-id").unwrap() < helper_tree.find("agent-colors").unwrap());
+    assert!(helper_tree.contains("Str(\"remote/t3\")"), "{helper_tree}");
+    for omitted in ["row-rename-tab", "row-nest", "row-independent", "row-park"] {
+        assert!(!helper_tree.contains(omitted), "helper must omit {omitted}: {helper_tree}");
+    }
+
+    for invalid in [json!(null), json!(""), json!("  \t\n "), json!(42), json!({})] {
+        let mut values = fixture(
+            true,
+            json!({
+                "overlay": "o3",
+                "roles": true,
+                "pane": "p1",
+                "tab": "tab-1",
+                "address": "t9",
+                "terminalId": invalid,
+            }),
+            updates("current", "current"),
+        );
+        values.insert("checking".into(), json!(true));
+        let tree = describe_with_values(cx, &staged, "mods/sheet-side-roles", values, None).unwrap();
+        assert!(!tree.contains("agent-terminal-id"), "invalid={invalid}: {tree}");
+        assert!(!tree.contains("agent-terminal-copy"), "invalid={invalid}: {tree}");
+        assert!(!tree.contains("Torcho Terminal ID"), "invalid={invalid}: {tree}");
+        assert!(tree.contains("agent-colors"), "invalid={invalid}: {tree}");
+    }
+
+    let mut missing = fixture(
+        true,
+        json!({
+            "overlay": "o4",
+            "roles": true,
+            "pane": "p1",
+            "tab": "tab-1",
+            "address": "t9",
+        }),
+        updates("current", "current"),
+    );
+    missing.insert("checking".into(), json!(true));
+    let missing_tree = describe_with_values(cx, &staged, "mods/sheet-side-roles", missing, None).unwrap();
+    assert!(!missing_tree.contains("agent-terminal-id"), "{missing_tree}");
+    assert!(!missing_tree.contains("agent-terminal-copy"), "{missing_tree}");
+    assert!(!missing_tree.contains("Torcho Terminal ID"), "{missing_tree}");
+}
+
 /// A mod's localStorage write lands on the executor; one that lands after the
 /// staged folder's drop recreates it, and the folder outlives the test.
 #[gpui::test]

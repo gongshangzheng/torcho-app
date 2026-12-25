@@ -159,7 +159,7 @@ export default class SheetSide extends View {
       .bg(t.raised).border_1().border_color(t.border)
       .child(h_flex().items_start().gap(5)
         .child(div().flex_1().min_w(0).font_medium().text_size(12).text_color(t.foreground).child("Reach your spaces from anywhere"))
-        .child(this.button(t, "herd-discovery-dismiss", "x", "Dismiss herd setup", () => setShared("herd.discoveryDismissed", true)).size(19)))
+        .child(this.button(t, "herd-discovery-dismiss", "x", "Dismiss machine setup", () => setShared("herd.discoveryDismissed", true)).size(19)))
       .child(div().text_size(11.5).line_height("15px").text_color(t.muted).child("Pair your phone or other computers without SSH config."))
       .child(div().id("herd-discovery-setup").self_start().px(7).py(3).rounded(5).bg(t.hover).text_size(11.5)
         .text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.selected))

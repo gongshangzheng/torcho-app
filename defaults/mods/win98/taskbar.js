@@ -106,7 +106,7 @@ export default class Taskbar {
     });
   }
 
-  // Coming into Herdr 98: the boot screen and the welcome (at most every half
+  // Coming into Torcho 98: the boot screen and the welcome (at most every half
   // hour unless forced), else just the chime (not on every reload of the mod).
   boot(force = false) {
     const now = Date.now();
@@ -207,7 +207,7 @@ export default class Taskbar {
       act: { run: ["space.select", { id: p.id }] },
     }));
     const layoutItems = layouts().map((name) => ({
-      label: name === "win98" ? "Herdr 98" : name,
+      label: name === "win98" ? "Torcho 98" : name,
       radio: name === "win98",
       act: { run: ["layout.switch", { name }] },
     }));
@@ -227,7 +227,7 @@ export default class Taskbar {
                 { label: "Solitaire", icon: "sol", act: { app: "sol" } },
               ] },
               { label: "Office Assistant", icon: "clippy", act: { shared: ["win98.clippy", "on"] } },
-              { label: "Welcome to Herdr 98", icon: "start", act: { dialog: { kind: "welcome" } } },
+              { label: "Welcome to Torcho 98", icon: "start", act: { dialog: { kind: "welcome" } } },
               { label: "Command Palette", icon: "find", act: { run: ["app.palette", {}] } },
             ],
           },

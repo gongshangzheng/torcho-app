@@ -123,7 +123,7 @@ export class HerdAdd {
   }
 
   get title() {
-    return this.status?.joined === false ? "Set up your herd" : "Add a machine";
+    return this.status?.joined === false ? "Set up your machines" : "Add a machine";
   }
 
   close() {
@@ -163,7 +163,7 @@ export class HerdAdd {
       } catch (error) {
         if (this.loginAttempt === attempt && !this.closed) {
           this.error = error.kind === "conflict" && /already has a herd/i.test(error.message)
-            ? "Your account already has a herd. Use Join an existing herd on this computer."
+            ? "Your account already has a network. Use Join an existing network on this computer."
             : error.message;
           this.loginPending = false;
           this.approval = null;
@@ -293,7 +293,7 @@ export class HerdAdd {
   setup(t) {
     const start = card(t).border_color(t.accent + "55")
       .child(text(t, "First computer"))
-      .child(div().font_semibold().child("Start a new herd"))
+      .child(div().font_semibold().child("Start a new network"))
       .child(text(t, "Sign in with GitHub or Google in your browser. Free hosted relays included."))
       .child(h_flex().gap(8).items_end().child(field(t, "Device name", this.startName))
         .child(button(t, "herd-login", "Sign in with Torcho Cloud ↗", (_e, cx) => this.login(cx),
@@ -303,14 +303,14 @@ export class HerdAdd {
         .when(Boolean(this.approval), row => row.child(div().font_semibold().child(this.approval.user_code)))
         .child(button(t, "herd-login-cancel", "Cancel", (_e, cx) => this.cancelApproval(cx), { disabled: this.cancellingLogin }))));
     return v_flex().gap(10)
-      .child(text(t, "Your herd is end-to-end encrypted — only a computer you already have can invite a new one.")
+      .child(text(t, "Your machines are end-to-end encrypted — only a computer you already have can invite a new one.")
         .p(9).rounded(7).border_1().border_color(t.border))
       .child(start)
-      .child(card(t).child(text(t, "Second computer")).child(div().font_semibold().child("Join an existing herd"))
-        .child(text(t, "Open Torcho on a computer already in your herd (click Invite a device) or run hc invite there, and paste the code here."))
+      .child(card(t).child(text(t, "Second computer")).child(div().font_semibold().child("Join an existing network"))
+        .child(text(t, "Open Torcho on a computer already in your network (click Invite a device) or run hc invite there, and paste the code here."))
         .child(h_flex().gap(8).items_end().child(field(t, "Device name", this.joinName))
           .child(field(t, "Invite code", this.code))
-          .child(button(t, "herd-join", this.busy ? "Joining…" : "Join herd", (_e, cx) => this.join(cx),
+          .child(button(t, "herd-join", this.busy ? "Joining…" : "Join network", (_e, cx) => this.join(cx),
             { disabled: this.busy || this.loginPending || !this.code.value().trim() }))))
       .child(text(t, "Running your own relay? Set it up with hc network new.").text_center());
   }
@@ -318,11 +318,11 @@ export class HerdAdd {
   overview(t) {
     if (this.status?.error) {
       const unsupported = ["usage", "unknown_method", "method_not_found"].includes(this.status.error.kind);
-      return text(t, unsupported ? "Update herdr-core to set up your herd." : this.status.error.message);
+      return text(t, unsupported ? "Update herdr-core to set up your machines." : this.status.error.message);
     }
-    if (!this.status) return text(t, "Reading herd status…");
+    if (!this.status) return text(t, "Reading machine status…");
     if (!this.status.joined) return this.setup(t);
-    if (!this.status.admin) return text(t, "Limited access — only herd admins can invite devices.");
+    if (!this.status.admin) return text(t, "Limited access — only network admins can invite devices.");
     return this.inviteSheet(t);
   }
 
@@ -331,7 +331,7 @@ export class HerdAdd {
       const group = this.joined.inbound === "nobody" ? "Other devices" : "Machines";
       const access = this.joined.outbound === "everyone" && !this.joined.expires_at ? "Full access" : "Limited access";
       return card(t).border_color(t.ansi2 + "55")
-        .child(div().font_semibold().child(this.joined.name + " joined your herd"))
+        .child(div().font_semibold().child(this.joined.name + " joined your network"))
         .child(text(t, group + " · " + access))
         .child(h_flex().gap(8).justify_end()
           .child(button(t, "herd-again", "Invite another", (_e, cx) => {

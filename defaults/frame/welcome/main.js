@@ -359,7 +359,7 @@ export default class Welcome extends View {
     return v_flex()
       .gap(18)
       .child(this.title(t, "Add your other machines", herd
-        ? "Set up Your herd to link your computers and phone with end-to-end encryption, or pick a host from your ssh config."
+        ? "Set up Your machines to link your computers and phone with end-to-end encryption, or pick a host from your ssh config."
         : "Pick a host from your ssh config. Torcho connects, installs herdr-core there if it's missing, and lists that machine in the sidebar with its own spaces."))
       .child(
         v_flex()
@@ -388,7 +388,7 @@ export default class Welcome extends View {
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click(() => run("mod.open", { name: "machine-add" }))
               .child(svg(W("plus")).size(15))
-              .child(herd ? "Set up your herd or add a machine" : "Add a machine"),
+              .child(herd ? "Set up your machines or add a machine" : "Add a machine"),
           ),
       )
       .child(this.para(t, "Not now? Add machine is in the machine menu at the bottom of the sidebar."));

@@ -442,7 +442,7 @@ test("Your herd keeps the paused cloud link and gates setup and invites by core 
     view.herd = { joined: true, admin: false, mode: "hosted", sync_state: "connected" };
     tree = view.herdStatus(t);
     expect(control(view.machineHeaderAction(t), "st-herd-invite")?.click).toBeDefined();
-    expect(Array.from(renderedItems(tree))).toContain("Limited access · only herd admins can invite devices and manage access.");
+    expect(Array.from(renderedItems(tree))).toContain("Limited access · only network admins can invite devices and manage access.");
 
     view.herd.admin = true;
     expect(control(view.machineHeaderAction(t), "st-herd-invite")?.click).toBeDefined();

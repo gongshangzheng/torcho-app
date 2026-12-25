@@ -13,11 +13,15 @@ import { PARK_TIMEOUTS, park, parkTimeout, unpark } from "./park.js";
 import { ROLES, roleOf } from "./roles-model.js";
 
 const NONE = { word: "", label: "No role", letter: "–", color: "dim" };
+const TERMINAL_ID_LABEL = "Torcho Terminal ID";
 const icon = name => svg(`mods/workspace-chrome/${name}.svg`).size(14).flex_none();
 
 export class RowMenu {
   constructor(options, cx) {
     this.options = options;
+    const trimmed = typeof options.terminalId === "string" ? options.terminalId.trim() : "";
+    this.terminalId = trimmed || null;
+    this.copied = false;
     // The row knows the role it settled on (pane name, terminal name, or being a
     // descendant), so the menu highlights that one.
     const current = options.roleLabel ? { label: options.roleLabel } : roleOf(options.name);
@@ -124,6 +128,25 @@ export class RowMenu {
     return from;
   }
 
+  terminalHeader(t) {
+    return h_flex().id("agent-terminal-id").h(30).px(7).gap(6).flex_none().items_center()
+      .child(div().flex_none().text_size(10.5).text_color(t.muted).child(TERMINAL_ID_LABEL))
+      .child(div().id("agent-terminal-value").flex_1().min_w(0).truncate()
+        .text_size(11.5).text_color(t.foreground).tooltip(this.terminalId).child(this.terminalId))
+      .child(h_flex().id("agent-terminal-copy").size(22).flex_none().items_center().justify_center()
+        .rounded(4).cursor_pointer()
+        .text_color(this.copied ? t.done : t.muted)
+        .hover(s => s.bg(t.hover).text_color(this.copied ? t.done : t.foreground))
+        .tooltip(this.copied ? "Copied" : "Copy terminal ID")
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          cx.write_to_clipboard(this.terminalId);
+          this.copied = true;
+          cx.notify();
+        })
+        .child(icon(this.copied ? "check" : "files").size(12)));
+  }
+
   // The tag colours on one line above the roles; the swatch an agent already
   // wears is checked, and clicking it again clears the tag.
   swatches(t) {
@@ -182,6 +205,7 @@ export class RowMenu {
         cx.stop_propagation();
         cx.notify();
       })
+      .when(Boolean(this.terminalId), el => el.child(this.terminalHeader(t)).child(div().mx(7).my(3).h(1).bg(t.border)))
       .child(this.swatches(t))
       .when(roles.length > 0, el => el.child(div().mx(7).my(3).h(1).bg(t.border)))
       .when(roles.length > 0, el => el.child(this.roleGrid(t, roles, items)))

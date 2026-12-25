@@ -196,11 +196,11 @@ export const herdPage = {
     if (busy) controls.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size(12).text_color(t.muted).child(busy === "update" ? "Updating…" : busy === "rename" ? "Renaming…" : "Removing…"));
     else {
       if (shadow) {
-        if (!this.herdBusy) controls.child(this.button(t, `st-switch-${m.name}`, "Switch to herd", (_e, cx) => {
+        if (!this.herdBusy) controls.child(this.button(t, `st-switch-${m.name}`, "Switch to machines", (_e, cx) => {
           this.herdAction(["machine", "rm", "--ssh", m.name], cx, "ssh:" + m.name);
         }));
       } else if (herdEnabled() && this.herd?.admin && !members.some(member => member.name === m.name)) {
-        controls.child(this.button(t, `st-add-herd-${m.name}`, "Add to herd", () => this.openMachineAdd("invite", {
+        controls.child(this.button(t, `st-add-herd-${m.name}`, "Add to machines", () => this.openMachineAdd("invite", {
           name: m.name, target: m.target, existing: true,
         })));
       }
@@ -226,7 +226,7 @@ export const herdPage = {
           .child(h_flex().gap(6).items_center()
             .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(m.name))
             .child(this.pill(t, "SSH")))
-          .child(div().text_size(12).line_height("17px").text_color(t.muted).child(`${m.target ?? ""}${shadow ? " · Also in your herd" : ""} · ${state} · ${m.version ? `hc ${m.version}` : "hc version unknown"}`)))
+          .child(div().text_size(12).line_height("17px").text_color(t.muted).child(`${m.target ?? ""}${shadow ? " · Also in your machines" : ""} · ${state} · ${m.version ? `hc ${m.version}` : "hc version unknown"}`)))
         .when(m.keeps_running_after_logout === false, el => el.child(div().id(`st-m-logout-${m.name}`)
           .text_color(t.danger).cursor_pointer().tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click(() => this.openMachineAdd("ssh")).child("⚠")))
@@ -350,18 +350,18 @@ export const herdPage = {
 
   herdStatus(t) {
     const status = this.herd;
-    let title = "Reading herd status…";
+    let title = "Reading machine status…";
     let subtitle = "";
     let color = t.dim;
     let cloud = false;
     let paused = false;
     if (status?.error) {
       const unsupported = ["usage", "unknown_method", "method_not_found"].includes(status.error.kind);
-      title = unsupported ? "Update herdr-core" : "Herd status unavailable";
-      subtitle = unsupported ? "Install the latest herdr-core to use Your herd." : status.error.message;
+      title = unsupported ? "Update herdr-core" : "Machine status unavailable";
+      subtitle = unsupported ? "Install the latest herdr-core to use Your machines." : status.error.message;
     } else if (status?.sync_state === "removed") {
       title = "Removed";
-      subtitle = "This computer was removed from the herd and needs a new invite to rejoin.";
+      subtitle = "This computer was removed from the network and needs a new invite to rejoin.";
       color = t.blocked;
     } else if (status?.equivocated || status?.sync_state === "equivocated") {
       title = "Quarantined";
@@ -386,10 +386,10 @@ export const herdPage = {
         subtitle = cloud ? "Torcho Cloud" : ["Self-hosted", relay].filter(Boolean).join(" · ");
       } else {
         title = "Offline";
-        subtitle = "Reconnecting to herd…";
+        subtitle = "Reconnecting to machines…";
       }
     } else if (status?.joined === false) {
-      title = "Set up your herd";
+      title = "Set up your machines";
       subtitle = "Connect another computer or your phone.";
     }
 
@@ -408,7 +408,7 @@ export const herdPage = {
           .child(v_flex().gap(3).flex_1().min_w(0)
             .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(title))
             .child(subRow))))
-      .when(status?.joined && !status.admin, el => el.child(div().px(16).pb(12).text_size(12).text_color(t.muted).child("Limited access · only herd admins can invite devices and manage access.")));
+      .when(status?.joined && !status.admin, el => el.child(div().px(16).pb(12).text_size(12).text_color(t.muted).child("Limited access · only network admins can invite devices and manage access.")));
   },
 
   herdAction(args, cx, key) {
@@ -447,7 +447,7 @@ export const herdPage = {
           .child(div().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(member.name))
           .when(limited, el => el.child(this.pill(t, "Limited", "warn"))))
         .child(h_flex().gap(6).items_center().flex_wrap().text_size(11.5).text_color(t.muted)
-          .child(device ? accessLabel(member) : "Your herd")
+          .child(device ? accessLabel(member) : "Your machines")
           .when(Boolean(machine?.version), el => el.child(div().font_family(MONO).child("· hc " + machine.version)))))
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().size(7).rounded_full().bg(member.blocked ? t.blocked : online ? t.ansi2 : t.dim))
@@ -474,7 +474,7 @@ export const herdPage = {
     const accessRows = [
       this.row(t, limited ? "Limited access" : "Full access",
         limited ? "Access can be limited by machine or expiry." : "Every machine, no end", div()),
-      this.row(t, "Manage the herd", lastAdmin ? "At least one admin is required." : limited ? "Admins need full access with no expiry." : "", admin),
+      this.row(t, "Manage the network", lastAdmin ? "At least one admin is required." : limited ? "Admins need full access with no expiry." : "", admin),
     ];
     if (error(adminKey)) accessRows.push(div().px(16).py(8).child(this.notice(t, error(adminKey))));
     if (machines.length) {
@@ -517,7 +517,7 @@ export const herdPage = {
         .child(div().text_size(12).max_w_full().min_w(0).font_family(MONO).text_color(t.muted).child(key))
         .child(this.button(t, "st-device-copy", this.copied === key ? "Copied" : "Copy",
           (_e, cx) => this.copyHerdText(key, cx))))]))
-      .when(this.herd.admin, el => el.child(this.herdDanger(t, "Remove from herd",
+      .when(this.herd.admin, el => el.child(this.herdDanger(t, "Remove from network",
         "Remove " + member.name + "? This device will need a new invite to rejoin.",
         ["machine", "rm", member.key])));
   },
@@ -594,7 +594,7 @@ export const herdPage = {
     const rows = [
       localRow,
       ...((hasWsl && this.wslListError) || this.settingsErrors?.wsl ? [this.row(t, "WSL", this.wslListError, div(), "wsl")] : []),
-      ...remote.filter(m => m.network && !members.some(member => member.key === m.key)).map(m => this.row(t, m.name, "Your herd", div())),
+      ...remote.filter(m => m.network && !members.some(member => member.key === m.key)).map(m => this.row(t, m.name, "Your machines", div())),
       ...members.filter(m => !m.is_self && m.inbound !== "nobody" && !m.blocked && !hidden.has(m.key)
         && !ssh.some(s => s.shadows_network === m.name)).map(m => this.memberRow(t, m, remote)),
       ...ssh.map(m => this.machineRow(t, m, version)),
@@ -613,7 +613,7 @@ export const herdPage = {
       .child(this.group(t, "Machines", [...rows, ...footer], null, "Shown in your sidebar"))
       .when(devices.length > 0, el => el.child(this.group(t, "Other devices",
         devices.map(m => this.memberRow(t, m, allMachines, true)), null, "Not shown in sidebar")))
-      .when(this.herd?.joined, el => el.child(this.herdDanger(t, "Leave this herd",
-        "This computer will lose access to your herd and need a new invite to rejoin.", ["network", "leave"])));
+      .when(this.herd?.joined, el => el.child(this.herdDanger(t, "Leave this network",
+        "This computer will lose access to your machines and need a new invite to rejoin.", ["network", "leave"])));
   },
 };

@@ -183,7 +183,7 @@ the highlighted line shows where it will land.
 
 Each file is one whole window. `layout.switch` (`ctrl-shift-l`) cycles
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
-shown one's name. The default is `torcho` ("Torcho"), with `main` ("Herdr") as
+shown one's name. The default is `torcho` ("Torcho"), with `main` ("Torcho Classic") as
 the base layout. Its active tab joins the terminal surface, with Files and
 Changes beside the panes when open. `sheet-side-roles` is the default
 sidebar preset (a fork of `sheet-side`) and groups spaces by machine, shows
@@ -209,9 +209,9 @@ remembers its size, and machine groups remember their folds. The Idle
 section remembers whether it is
 open. Other agent groups fold for the current session.
 
-The shipped layouts are `torcho` ("Torcho", the default), `main` ("Herdr",
-the base Herdr layout with `sheet-side`), `terminals` ("Terminals", with
-tabs in the title bar and a space picker) and `win98` ("Herdr 98", a
+The shipped layouts are `torcho` ("Torcho", the default), `main` ("Torcho Classic",
+the base layout with `sheet-side`), `terminals` ("Terminals", with
+tabs in the title bar and a space picker) and `win98` ("Torcho 98", a
 desktop in the `win98` mod).
 Add a layout by writing a new file. The Files panel supports Windows folder paths with spaces,
 parentheses and apostrophes, and preserves Unicode file and folder names
@@ -227,8 +227,8 @@ Personal layouts can also use the shipped `spaces`, `agents`, `tabs`,
 
 **Torcho's own layouts and mods are read-only.** They are replaced whole
 on every start. Use settings.json for look (fonts, sizes, theme, colors,
-sounds), where the layout leaves them unset. Torcho (`torcho`) and Herdr
-(`main`) have no look of their own, so your settings decide it; Herdr 98
+sounds), where the layout leaves them unset. Torcho (`torcho`) and Torcho Classic
+(`main`) have no look of their own, so your settings decide it; Torcho 98
 and Terminals bring their own look. The theme picker overrides any layout. To
 change a shipped layout's look beyond that, or its structure/code, clone it
 and edit the clone:
@@ -513,13 +513,13 @@ layout's look and a block can differ:
   diff's (px at zoom 1); `ui_font`: the mods' (their text sizes are their own,
   in px, and follow zoom). Optional: without them a layout uses settings.json's,
   else Torcho's (JetBrains Mono 14, Geist).
-  Torcho (`torcho`) and Herdr (`main`) leave these unset; Terminals sets text
-  size 15, and Herdr 98 brings its own fonts.
+  Torcho (`torcho`) and Torcho Classic (`main`) leave these unset; Terminals sets text
+  size 15, and Torcho 98 brings its own fonts.
   JetBrains Mono, Geist Mono and Geist ship with Torcho; any installed font
   works (a terminal font the machine lacks falls back to JetBrains Mono).
   A layout brings its own fonts: `.ttf`/`.otf` files in a mod's `fonts/`
   folder (or the home's `fonts/`) load at start and on the next look change,
-  so a layout and its mod folder travel together (Herdr 98's do: its pixel
+  so a layout and its mod folder travel together (Torcho 98's do: its pixel
   fonts are in `mods/win98/fonts/`).
 - `font_weight` (100..900): the terminals' text weight. Default 500
   (Medium); 400 is Regular, 300 Light, using the family's nearest face.
@@ -903,28 +903,28 @@ The main ones:
   `app.update` (restart into a downloaded update),
   `app.restart` (save layout documents and restart without requiring an update;
   terminals keep running).
-  Add a machine opens Your herd by default. Sign in to start a herd, paste an
+  Add a machine opens Your machines by default. Sign in to start a network, paste an
   invite to join one, or create a one-time QR and join command for another
   device. Closing an open invite cancels its code. The Over SSH tab lists all
   named ssh-config hosts in a scrollable list. Machines
   that need a password, a new host key or herdr-core installed show what to run
   in your own terminal; the picker updates once it is added. Other machines are
-  added quietly. Update remote cores older than 0.1.13 from Settings → Your herd so children started there end with their parent by default.
+  added quietly. Update remote cores older than 0.1.13 from Settings → Your machines so children started there end with their parent by default.
   If a Linux server reports that programs stop at logout, its
   added card warns that agents stop when you disconnect and offers the administrator's
   `sudo loginctl enable-linger -- <user>` command with Copy. A warning mark in
-  Settings > Your herd and the sidebar opens that card; it clears automatically
+  Settings > Your machines and the sidebar opens that card; it clears automatically
   after the administrator enables lingering. Older cores show no warning.
   Login guidance includes Copy. A machine that needs a login shows
-  `hc machine login <name>` with Copy in Settings > Your herd, its sidebar group,
+  `hc machine login <name>` with Copy in Settings > Your machines, its sidebar group,
   the welcome screen and the failed New space toast. If a remote machine was rebuilt
   or replaced and a different core answers there, its sidebar offers Connect:
   explicitly forget the old identity and pair again with the same name and target.
   Other unreachable machines don't offer this.
-  Settings > Your herd keeps the section id "machines". It shows herd status,
+  Settings > Your machines keeps the section id "machines". It shows machine status,
   machines, and outbound-only members under Other devices. Those devices stay
-  out of the sidebar and machine pickers. When an SSH entry shadows a herd
-  member, Switch to herd removes only the SSH entry.
+  out of the sidebar and machine pickers. When an SSH entry shadows a network
+  member, Switch to machines removes only the SSH entry.
 - Window: `window.minimize`, `window.maximize` (or back), `window.close`.
 - macOS: `app.quit`, `app.hide`, `app.hide_others`, `app.show_all`.
 
@@ -971,7 +971,7 @@ What's about the user, never a look:
 - `core`: the herdr-core binary to use, when it isn't where Torcho looks
   (PATH, the login shell's PATH, `~/.local/bin`, Homebrew, mise, Nix,
   cargo). Read at start.
-- `wsl`: Windows only. Choose the distro for **This computer** in Settings → Your herd,
+- `wsl`: Windows only. Choose the distro for **This computer** in Settings → Your machines,
   then Restart (or run `app.restart`). The app and `appHome()` stay on Windows.
   Setup can install `hc` in the distro or continue without WSL. Torcho keeps the
   distro running after the window closes and releases it when you switch environments.
@@ -989,7 +989,7 @@ What's about the user, never a look:
   terminal row height, column width and wheel/trackpad speed, used where the
   layout leaves them unset.
 - `font`, `font_size`, `font_weight`, `font_weight_bold`, `ui_font`: used where
-  the layout doesn't set its own. Torcho (`torcho`) and Herdr (`main`) leave
+  the layout doesn't set its own. Torcho (`torcho`) and Torcho Classic (`main`) leave
   these unset. Bigger panels: `zoom`.
 - `font_ligatures`: programming ligatures are off by default; set `true` to
   enable them in terminal fonts such as JetBrains Mono and Fira Code. The cursor

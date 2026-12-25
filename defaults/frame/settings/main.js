@@ -13,7 +13,7 @@ import { privacyPage } from "./pages/privacy.js";
 const sections = () => [
   { id: "look", title: "Look", icon: "palette" },
   ...(window()?.platform === "macos" ? [{ id: "keyboard", title: "Keyboard", icon: "keyboard" }] : []),
-  { id: "machines", title: herdEnabled() ? "Your herd" : "Machines", icon: "server" },
+  { id: "machines", title: "Machines", icon: "server" },
   { id: "alerts", title: "Alerts", icon: "bell" },
   { id: "updates", title: "Updates", icon: "refresh" },
   { id: "privacy", title: "Privacy", icon: "shield" },
@@ -110,7 +110,7 @@ export default class Settings extends View {
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => this.popPage(cx))
           .child(svg("mods/workspace-chrome/chevron-left.svg").size(13))
-          .child("Your herd"))
+          .child("Your machines"))
         .child(div().text_size(12.5).text_color(t.dim).child("/")))
       .child(div().flex_1().min_w(0).truncate().text_size(detail ? 15 : 17)
         .font_semibold().text_color(t.foreground).child(title))

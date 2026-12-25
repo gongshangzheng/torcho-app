@@ -111,7 +111,7 @@ export class SidebarMenu {
           close();
           openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { tab: "herd" } });
         } },
-        { label: "Your herd settings", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
+        { label: "Machine settings", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
       ] : [
         { label: "Add a machine", icon: "plus", separated: true, action: () => { close(); run("mod.open", { name: "machine-add" }); } },
         { label: "Manage machines", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
