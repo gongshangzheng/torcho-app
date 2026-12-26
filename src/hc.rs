@@ -274,6 +274,33 @@ pub fn error_kind(error: &anyhow::Error) -> Option<&str> {
     error.downcast_ref::<RpcError>().and_then(RpcError::kind)
 }
 
+/// A call that got no reply before its deadline. The core may still be working
+/// on it: `terminal.run`, for one, can have started its terminal already.
+#[derive(Debug)]
+pub struct NoReply;
+
+impl std::fmt::Display for NoReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no reply from core")
+    }
+}
+
+impl std::error::Error for NoReply {}
+
+pub fn no_reply(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.downcast_ref::<NoReply>().is_some())
+}
+
+/// How long this app waits for a `terminal.run` before it treats the outcome as
+/// unknown: the core saves its state (up to 10 s), waits for the holder to spawn
+/// (`HC_SPAWN_MS`, 10 s), and saves again. On another machine it first dials
+/// (20 s) and applies that machine's deadline: `machine_timeout` (30 s) and
+/// template readiness (`HC_READY_MS`, 60 s). The app's own deadline is only the
+/// last resort; the core's reply is what decides.
+fn run_timeout(on: Option<&str>) -> Duration {
+    if on.is_some() { Duration::from_secs(180) } else { Duration::from_secs(60) }
+}
+
 /// Why a running core can't serve this app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mismatch {
@@ -535,7 +562,7 @@ impl Core {
             Ok(Err(e)) => Err(anyhow::Error::new(RpcError(e)).context(method.to_owned())),
             Err(_) => {
                 self.routes.lock().unwrap().replies.remove(&id);
-                Err(anyhow!("{method}: no reply from core"))
+                Err(anyhow::Error::new(NoReply).context(method.to_owned()))
             },
         }
     }
@@ -549,11 +576,33 @@ impl Core {
         if let Some((cols, rows)) = size {
             params["size"] = json!({"cols": cols, "rows": rows});
         }
-        let r = self.call("terminal.run", params)?;
+        let r = self.call_timeout("terminal.run", params, run_timeout(on))?;
         r.get("address")
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| anyhow!("terminal.run returned no address: {r}"))
+    }
+
+    /// The one live terminal carrying the label this launch set (`herdr.launch`),
+    /// as `terminal.list` finds it: a `terminal.run` whose reply never came may
+    /// still have started one. Two matches are a duplicate and none is a lost
+    /// launch; the caller places no pane for either.
+    pub fn launched(&self, pane: &str, on: Option<&str>) -> anyhow::Result<Option<String>> {
+        let params = json!({"labels": {"herdr.launch": pane}, "on": on});
+        let listed = self.call_timeout("terminal.list", params, Duration::from_secs(10))?;
+        let found: Vec<&str> = listed["terminals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["state"] == "live")
+            .filter(|t| t.pointer("/labels/herdr.launch").and_then(Value::as_str) == Some(pane))
+            .filter_map(|t| t["address"].as_str())
+            .collect();
+        Ok(match found.as_slice() {
+            [] => None,
+            [address] => Some(address.to_string()),
+            several => anyhow::bail!("the core started {} terminals for one launch ({several:?})", several.len()),
+        })
     }
 
     /// One subscription includes local and forwarded remote events.

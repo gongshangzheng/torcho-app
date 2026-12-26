@@ -3000,35 +3000,14 @@ impl AppWindow {
                     }
                     result => result,
                 }
-            }).map_err(|e| format!("cannot start a terminal: {e:#}"));
+            });
+            let result = launch_outcome(&core, &launch, result);
             (launch, result)
         });
         cx.spawn_in(window, async move |this, cx| {
             let (launch, result) = job.await;
             let result = this.update_in(cx, |this, window, cx| {
-                this.pending_launches.remove(&launch.pane);
-                let result = result.and_then(|(address, cwd)| {
-                    let fresh = FreshLaunch { pane: launch.pane.clone(), address: &address, size: launch.size };
-                    let committed = if generation != this.core_generation || this.draining {
-                        Err("the core connection changed during launch".into())
-                    } else {
-                        this.track_launch_view();
-                        this.commit_launch(launch, &address, cwd, revision == this.navigation_revision)
-                    };
-                    match committed {
-                        Ok(value) => {
-                            this.sync_with_launch(Some(fresh), window, cx);
-                            this.flush_documents(false, window, cx);
-                            Ok(value)
-                        }
-                        Err(error) => {
-                            if this.model.pane_of(&address).is_none() {
-                                this.kill(vec![address], cx);
-                            }
-                            Err(error)
-                        }
-                    }
-                });
+                let result = this.complete_launch(launch, generation, revision, result, window, cx);
                 if let Err(error) = &result {
                     tracing::warn!("{name} failed: {error}");
                     if reply.is_none() && !this.draining {
@@ -3041,6 +3020,48 @@ impl AppWindow {
                 let _ = reply.send(result.unwrap_or_else(|error| json!({ "error": error })));
             }
         }).detach();
+    }
+
+    /// Places a terminal the launch's `terminal.run` returned, or one the core
+    /// started anyway when the reply never came (`terminal.list` by `herdr.launch`).
+    /// A terminal that is not placed is never killed here: a program it started
+    /// is the person's, and the next listing adopts it by its `herdr.space` label.
+    fn complete_launch(
+        &mut self,
+        launch: TerminalLaunch,
+        generation: u64,
+        revision: u64,
+        result: anyhow::Result<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let (pane, size) = (launch.pane.clone(), launch.size);
+        self.pending_launches.remove(&pane);
+        // The core that answered may be the one before a restart: the terminal it
+        // started still runs, and the next listing adopts it by its `herdr.space`
+        // label. Killing it would end a program the person asked for.
+        if generation != self.core_generation || self.draining {
+            return Err("the core connection changed during launch".into());
+        }
+        let (address, cwd) = result.map_err(|error| format!("cannot start a terminal: {error:#}"))?;
+        // A layout not read yet (a machine reconnecting) is the same kind of reason.
+        if let Err(error) = self.require_document(launch.machine.as_deref()) {
+            return Err(error);
+        }
+        let same_view = revision == self.navigation_revision;
+        self.track_launch_view();
+        let value = match self.commit_launch(launch, &address, cwd, same_view) {
+            Ok(value) => value,
+            Err(error) => {
+                if self.model.pane_of(&address).is_none() {
+                    self.kill(vec![address], cx);
+                }
+                return Err(error);
+            }
+        };
+        self.sync_with_launch(Some(FreshLaunch { pane: pane.clone(), address: &address, size }), window, cx);
+        self.flush_documents(false, window, cx);
+        Ok(value)
     }
 
     fn commit_launch(&mut self, launch: TerminalLaunch, address: &str, cwd: String, same_view: bool) -> Result<Value, String> {
@@ -6316,6 +6337,29 @@ fn run_following_folder(mut folder: String, follow: bool, on: Option<&str>, mut 
         result => result?,
     };
     Ok((address, folder))
+}
+
+/// What a `terminal.run` left: the address and folder of the terminal it started.
+/// A run whose reply never came may still have started one, so it is looked up by
+/// the label that run set (`herdr.launch`). It is never run again: a blind retry
+/// would start a second terminal for one launch.
+fn launch_outcome(
+    core: &Core,
+    launch: &TerminalLaunch,
+    result: anyhow::Result<(String, String)>,
+) -> anyhow::Result<(String, String)> {
+    let error = match result {
+        Ok(started) => return Ok(started),
+        Err(error) => error,
+    };
+    if !crate::hc::no_reply(&error) {
+        return Err(error);
+    }
+    match core.launched(&launch.pane, launch.machine.as_deref()) {
+        Ok(Some(address)) => Ok((address, launch.cwd.clone())),
+        Ok(None) => Err(error.context("no terminal carries this launch's label")),
+        Err(e) => Err(e.context("cannot list terminals to find this launch")),
+    }
 }
 
 fn new_space_machine(args: &Value, person: bool, model: &Model) -> Option<String> {
@@ -10800,5 +10844,108 @@ export default class Probe extends View { render() { return div().child("probe")
             "popup lost its left margin: left = {:?}",
             bounds.left(),
         );
+    }
+
+    /// A `terminal.run` that timed out may still have started a terminal. The app
+    /// finds it by its `herdr.launch` label, places it once, and never runs the
+    /// launch again or kills what it started.
+    #[test]
+    fn a_launch_whose_reply_never_came_is_found_by_its_label() {
+        use serde_json::json;
+        use super::{LaunchTarget, TerminalLaunch, launch_outcome};
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = asked.clone();
+        let core = crate::hc::with_test_rpc(move |request| {
+            seen.lock().unwrap().push(request["method"].as_str().unwrap_or_default().to_owned());
+            match request["method"].as_str() {
+                // The core started it after this app gave up: only its label says so.
+                Some("terminal.list") => {
+                    assert_eq!(request["params"]["labels"]["herdr.launch"], "p-launch");
+                    Some(Ok(json!({"terminals":[{
+                        "address":"t-new", "state":"live", "labels":{"herdr.launch":"p-launch"},
+                    },{
+                        "address":"t-old", "state":"finished", "labels":{"herdr.launch":"p-launch"},
+                    },{
+                        "address":"t-other", "state":"live", "labels":{"herdr.launch":"another"},
+                    }]})))
+                }
+                Some("terminal.run") => Some(Ok(json!({"address":"t-second"}))),
+                _ => Some(Ok(json!({}))),
+            }
+        });
+        let launch = TerminalLaunch {
+            target: LaunchTarget::Space { name: "one".into(), tab_name: String::new() },
+            machine: None, space: "sp".into(), tab: "tb".into(), pane: "p-launch".into(),
+            focus: true, argv: None, cwd: "/tmp".into(), follow: false, size: None,
+        };
+        let lost = Err(anyhow::Error::new(crate::hc::NoReply).context("terminal.run"));
+        let found = launch_outcome(&core, &launch, lost).unwrap();
+        assert_eq!(found, ("t-new".to_owned(), "/tmp".to_owned()), "the live terminal with this launch's label");
+        assert_eq!(asked.lock().unwrap().as_slice(), ["terminal.list"], "one lookup, no second run");
+    }
+
+    /// Two live terminals with one launch's label are a duplicate: no pane is
+    /// placed for either, so the app never shows the same launch twice.
+    #[test]
+    fn a_launch_with_two_labeled_terminals_places_none() {
+        use serde_json::json;
+        use super::{LaunchTarget, TerminalLaunch, launch_outcome};
+        let core = crate::hc::with_test_rpc(|request| match request["method"].as_str() {
+            Some("terminal.list") => Some(Ok(json!({"terminals":[
+                {"address":"t-a", "state":"live", "labels":{"herdr.launch":"p-launch"}},
+                {"address":"t-b", "state":"live", "labels":{"herdr.launch":"p-launch"}},
+            ]}))),
+            _ => Some(Ok(json!({}))),
+        });
+        let launch = TerminalLaunch {
+            target: LaunchTarget::Space { name: "one".into(), tab_name: String::new() },
+            machine: None, space: "sp".into(), tab: "tb".into(), pane: "p-launch".into(),
+            focus: true, argv: None, cwd: "/tmp".into(), follow: false, size: None,
+        };
+        let lost = Err(anyhow::Error::new(crate::hc::NoReply).context("terminal.run"));
+        let error = format!("{:#}", launch_outcome(&core, &launch, lost).unwrap_err());
+        assert!(error.contains("2 terminals for one launch"), "{error}");
+    }
+
+    #[test]
+    fn a_launch_across_a_core_restart_is_not_killed() {
+        in_own_process("launch_reconnect");
+    }
+
+    /// The core that answered may be the one before a restart. Its terminal still
+    /// runs and its `herdr.space` label places it: the app reports the changed
+    /// connection, releases the launch for the next listing to adopt, and kills nothing.
+    #[gpui::test]
+    fn launch_reconnect(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        if !running_alone("launch_reconnect") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let kills = std::sync::Arc::new(AtomicUsize::new(0));
+        let killed = kills.clone();
+        let core = crate::hc::with_test_rpc(move |request| match request["method"].as_str() {
+            Some("terminal.run") => Some(Ok(json!({"address":"t-old"}))),
+            Some("terminal.kill") => { killed.fetch_add(1, Ordering::SeqCst); Some(Ok(json!({}))) }
+            _ => Some(Ok(json!({}))),
+        });
+        let result = view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.documents.entry(String::new()).or_default().available = true;
+            let launch = this.prepare_space("one", None, None, None, None, None, true, window);
+            let (send, result) = std::sync::mpsc::channel();
+            this.start_launch(launch, "space.new", Some(send), window, cx);
+            // The connection changes while the reply is on its way.
+            this.core_generation += 1;
+            result
+        });
+        cx.run_until_parked();
+        let reply = result.try_recv().unwrap();
+        assert_eq!(reply["error"], "the core connection changed during launch");
+        assert_eq!(kills.load(Ordering::SeqCst), 0, "a terminal started before the reconnect is never killed");
+        assert!(
+            view.read_with(cx, |this, _| this.model.pane_of("t-old").is_none()),
+            "the next listing places it by its labels"
+        );
+        assert!(view.read_with(cx, |this, _| this.pending_launches.is_empty()), "the launch is no longer pending");
     }
 }
