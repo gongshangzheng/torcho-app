@@ -25,7 +25,7 @@ use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
 #[cfg(target_os = "macos")]
 use std::ptr::NonNull;
 
-const PROBE_JS: &str = r#"JSON.stringify({title: document.title, readyState: document.readyState, url: location.href, text: (document.body && document.body.innerText ? document.body.innerText.slice(0, 300) : ""), graphNodes: document.querySelectorAll("[data-task-id], .react-flow__node, svg g").length})"#;
+const PROBE_JS: &str = r#"JSON.stringify({title: document.title, readyState: document.readyState, url: location.href, text: (document.body && document.body.innerText ? document.body.innerText.slice(0, 300) : ""), graphNodes: document.querySelectorAll(".react-flow__node").length, graphEdges: document.querySelectorAll(".react-flow__edge").length})"#;
 
 #[derive(Clone, Debug, Default)]
 pub struct WebViewStatus {
