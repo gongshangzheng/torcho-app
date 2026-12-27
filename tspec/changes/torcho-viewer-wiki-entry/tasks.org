@@ -8,6 +8,7 @@
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: 上游 8a61232c/e7fdd66f/验收任务未完成，且 task_graph.* 删除提案与冻结任务 c67bc4de 冲突未裁决
+:HANDLE: wiki
 :END:
 外部裁决门：2026-12-27 核对跨仓主线（~torcho-spec@35f81d07~、~torcho-core origin/master@c435eba9~），~task-graph-design-wiki~ 中 tspec 四项实施任务（~b820f36b~、~3cdbfd82~、~8b293cf3~、~36ed519d~）已 4/4 ~DONE~，Core ~wiki-core-boundary~ 已对齐冻结契约（~wcb00001~ ~DONE~、~wcb00002~ ~TODO~，冲突解除）。仍待完成：App active core 固定（~8a61232c-cec6-42d2-8c69-2bc11ca47ab7~）、Core 发布核验（~1469ef27~/~e7fdd66f~）与验收任务（~cd8b0c87~/~c67bc4de~）；并待 owner/Can 裁决 ~gpui-native-diagram-panel~ 删除 ~task_graph.*~ 与冻结任务 ~c67bc4de~ 的冲突，以及新入口是否只到页面工具栏还是需要上游深链后继 delta。
 ** Criteria
@@ -16,6 +17,7 @@
 :PROPERTIES:
 :ID: fce621cc-4e40-46fd-bdac-49868e9f1557
 :DEPENDS_ON: 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a
+:HANDLE: app-active-core
 :END:
 核对并衔接冻结任务 8a61232c 在 src/core_bin.rs、src/main.rs、src/extensions/task_graph_host.rs 的产物，保证所有 App 托管 ~tspec graph~ 会话（含多视图或 React Flow 入口复用的会话）走同一成功/失败互斥参数分支，重开会话不重新发现 core。
 ** Criteria
@@ -24,6 +26,7 @@
 :PROPERTIES:
 :ID: 9a74fe41-e704-498c-8b05-5ade4deb267d
 :DEPENDS_ON: fce621cc-4e40-46fd-bdac-49868e9f1557
+:HANDLE: react-flow-wiki
 :END:
 在 task_graph.open、torcho-viewer（若获准）和 209 React Flow/菜单动作中接入统一 Wiki 承载会话打开逻辑，遵循 wiki-host-session FSM，不复制 Wiki 渲染器、不注入私有 DOM 点击脚本；同步 defaults/AGENTS.md 与 src/SKILL.md（若新增命令）。
 ** Criteria
@@ -32,6 +35,7 @@
 :PROPERTIES:
 :ID: ad776ff2-f9a9-48a4-bf42-1d177f777e23
 :DEPENDS_ON: fce621cc-4e40-46fd-bdac-49868e9f1557
+:HANDLE: ad776ff2-f9a9-48a4-bf42-1d177f777e23
 :END:
 实现会话 10s 超时、子进程早退/退出、非支持平台等宿主错误面板与重试（沿用启动期固定 core 结果），确保 App 不缓存 Wiki 正文、不放宽 CSP、关闭最后视图回收子进程与端口。
 ** Criteria
@@ -40,6 +44,7 @@
 :PROPERTIES:
 :ID: aed4a267-4dd6-49f0-a10f-bde0e94a8a09
 :DEPENDS_ON: 9a74fe41-e704-498c-8b05-5ade4deb267d, ad776ff2-f9a9-48a4-bf42-1d177f777e23
+:HANDLE: wk-web-view-gui
 :END:
 用安装脚本安装的 tspec 与已安装 torcho-core，在隔离 App home 与临时 PATH/Git worktree 夹具中打开 WKWebView，逐项验证入口可达、目录/版本/完整摘要、刷新更新、五种原因码、版本不匹配、断网且无守护进程与返回任务图状态保留。
 ** Criteria
@@ -48,6 +53,7 @@
 :PROPERTIES:
 :ID: f268c2ab-9922-46a3-979e-6887e158ab15
 :DEPENDS_ON: aed4a267-4dd6-49f0-a10f-bde0e94a8a09
+:HANDLE: app
 :END:
 使用最终安装的 Torcho App 版本、安装脚本实际安装的 tspec 与 torcho-core（区分 macOS 应用包/独立二进制分支与批准的 Windows 范围）完成真实运行验收，并核对上游 cd8b0c87 与 c67bc4de 独立验收结论。
 ** Criteria

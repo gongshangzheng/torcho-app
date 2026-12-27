@@ -8,6 +8,7 @@
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: Core terminal-launch-timeout-placement 已完成；App place/pane 兼容、未落位呈现与 222/230 编号映射待裁决
+:HANDLE: core-owner-can
 :END:
 外部裁决门：Core 侧已于 2026-12-27（~torcho-core origin/master@c435eba9~）完成 ~terminal-launch-timeout-placement~（~state: completed~，2/2 ~DONE~：~tlt00001~、~tlt00002~）。仍待 owner/Can 裁决 ~terminal.open~ 非法 ~place~ 是否报错、是否支持显式 ~pane~ 参数、已启动未落位进程的可见回退/收养呈现，以及协调者核对 Core 主索引中 222 与 230 的编号映射（App 保持本事项 222 编号并保留依赖等待，不自行改号）。
 ** Criteria
@@ -16,6 +17,7 @@
 :PROPERTIES:
 :ID: 1f9e9a41-a43a-4a22-af48-3175225868a8
 :DEPENDS_ON: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
+:HANDLE: src-hc-rs-no-reply-attempt
 :END:
 实现类型化无回复/超时错误（不用消息子串比较），把 Core 启动请求结果 coreRequestResult（含 timeout/unknown）作为不可变字段保存，后续对账只写 appObservation，绝不把 timeout 重算为 launched；支持带超时的 terminal.run 与按唯一 herdr.launch attempt 标签只读查询 terminal.list（同时识别 live 与刚 finished 记录），设计宽限窗口内的事件+查询对账，绝不重新发送 terminal.run。
 ** Criteria
@@ -24,6 +26,7 @@
 :PROPERTIES:
 :ID: 08119d05-9aa6-49d3-9cc4-84f47c2c264d
 :DEPENDS_ON: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
+:HANDLE: start-launch-commit-launch-complete-launch
 :END:
 实现准备期目标 pane/machine/space/cwd 意图固定、显式 pane/place 参数按裁决处理、唯一 complete_launch 路径，统一 same_view 不抢焦点、连接代际变化/draining 处理以及已启动未落位进程绝不 kill；按 launch-attempt FSM 使用 ObservedPlaced/ObservedUnplaced/RequestUnknown 观测状态并在 UI/返回值同时呈现原 Core 请求终态（timeout 不改写）与后续观测事实；删除与注释矛盾的 kill 分支，重写 run_following_folder 的严格目录回退条件。
 ** Criteria
@@ -32,6 +35,7 @@
 :PROPERTIES:
 :ID: a0d335ec-6545-40a1-80eb-6f15cd7a6283
 :DEPENDS_ON: 1f9e9a41-a43a-4a22-af48-3175225868a8, 08119d05-9aa6-49d3-9cc4-84f47c2c264d
+:HANDLE: core
 :END:
 启动真实隔离 Core 进程与可控延迟/故障夹具，在临时卷/模拟挂载点（不触碰真实外盘）与合成 Space 上跑全部超时、迟到 spawn、目标关闭、EINTR/目录/程序失败矩阵，检查 Core 进程存活与窗口 cwds/布局一致性。
 ** Criteria
@@ -40,6 +44,7 @@ Scenario: right 与 down 分栏落在发起时的目标 pane 而非完成时焦�
 :PROPERTIES:
 :ID: 6ef785db-4ed3-4cdd-970e-1add1155d2ad
 :DEPENDS_ON: a0d335ec-6545-40a1-80eb-6f15cd7a6283
+:HANDLE: 222-app
 :END:
 将正式签名 App 安装到隔离目录并使用实际安装的 Core 版本，在隔离 App home 下完成全部端到端启动与外盘场景，核对无生产进程干扰；区分未提交 launch-reconcile 候选、主线现状与最终安装版。
 ** Criteria

@@ -9,6 +9,7 @@
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: 头部标签涉及 188 品牌口径，空白字符串处理影响复制精确性，需 owner 明确裁决后再实现。
+:HANDLE: id
 :END:
 右键菜单左上 ID 标签文案与 188 品牌白名单对齐（不得硬编码 Herdr Core Terminal ID）；含首尾空白但 trim 后非空的 terminalId 采用 trim 后值、拒绝展示还是原样复制。
 ** Criteria
@@ -17,6 +18,7 @@
 :PROPERTIES:
 :ID: d650d4ea-db82-4895-8def-4bb0d8d815b8
 :DEPENDS_ON: d08eab97-3817-40d2-ae9d-446dfa710db6
+:HANDLE: terminal-id-id
 :END:
 在 agents.js 的 agent 行与 helper 行右键 props 中传各自的 terminalId（a.address / k.address）并按地址存在与否增加弹窗高度；在 row-menu.js 的 agent-colors 色板之前渲染 agent-terminal-id、agent-terminal-value（截断显示+完整 tooltip）与 agent-terminal-copy，使用 workspace-chrome files/check 图标。标签文案与空白字符串策略按 owner 裁决结果落实测试。
 ** Criteria
@@ -26,6 +28,7 @@ Bun 测试与 render 测试验证 agent-terminal-id 位于 agent-colors 之前�
 :PROPERTIES:
 :ID: f2c2ce19-1297-4a6a-a468-479fa993e046
 :DEPENDS_ON: d08eab97-3817-40d2-ae9d-446dfa710db6, d650d4ea-db82-4895-8def-4bb0d8d815b8
+:HANDLE: id-f2c2ce19
 :END:
 在 row-menu.js 复制点击中执行 stop_propagation、仅把该行 terminalId 传给 write_to_clipboard、不关闭 overlay、切换到 check.svg 与 Copied tooltip；关闭并重开菜单时复制图标复位。验证非聚焦行、无父顶层行和 finished helper 行绑定正确，颜色、角色、重命名、nest、independent、park 与 helper 裁剪不变；与 210 联合测试左键不触发 focus/peek。
 ** Criteria
@@ -34,6 +37,7 @@ Bun 测试与 render 测试验证 agent-terminal-id 位于 agent-colors 之前�
 :PROPERTIES:
 :ID: ca38ef93-221c-444d-8625-dec326d7457b
 :DEPENDS_ON: d08eab97-3817-40d2-ae9d-446dfa710db6, d650d4ea-db82-4895-8def-4bb0d8d815b8, f2c2ce19-1297-4a6a-a468-479fa993e046
+:HANDLE: gui
 :END:
 在隔离 TORCHO_APP_CONFIG_DIR 与隔离 Core 上运行真实 GUI，覆盖非聚焦、无父、finished helper、超长远程 ID 截断与 tooltip、重开复位、无效 ID 隐藏及既有菜单项；核对 owner 对标签文案与首尾空白字符串的裁决已落实；安装到隔离目录后在最终安装版读回系统剪贴板。
 ** Criteria
