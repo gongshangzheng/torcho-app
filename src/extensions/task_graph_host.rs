@@ -64,6 +64,7 @@ impl TaskGraphHost {
         if std::env::var_os("TSPEC_DIR").is_none() && cwd.join(".torcho/tspec").is_dir() {
             command.env("TSPEC_DIR", ".torcho/tspec");
         }
+        apply_task_graph_core_args(&mut command, &crate::core_bin::pinned_task_graph_core());
         let mut child = command
             .spawn()
             .with_context(|| format!("cannot run {} graph", tspec.display()))?;
@@ -208,9 +209,35 @@ pub fn discover_change(cwd: &Path) -> Option<String> {
     None
 }
 
+fn apply_task_graph_core_args(command: &mut std::process::Command, core: &crate::core_bin::TaskGraphCore) {
+    command.env("TORCHO_TASK_GRAPH_CORE_MODE", "app");
+    match core {
+        crate::core_bin::TaskGraphCore::Ready(path) if path.is_absolute() => {
+            command.arg("--torcho-core").arg(path);
+            command.env_remove("TORCHO_TASK_GRAPH_CORE_STATUS");
+        }
+        crate::core_bin::TaskGraphCore::Ready(_) => {
+            command.env(
+                "TORCHO_TASK_GRAPH_CORE_STATUS",
+                crate::core_bin::TaskGraphCoreFailure::FixedFailed.code(),
+            );
+        }
+        crate::core_bin::TaskGraphCore::Unavailable(reason) => {
+            command.env("TORCHO_TASK_GRAPH_CORE_STATUS", reason.code());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn environment(command: &std::process::Command) -> std::collections::HashMap<std::ffi::OsString, Option<std::ffi::OsString>> {
+        command
+            .get_envs()
+            .map(|(key, value)| (key.to_owned(), value.map(|value| value.to_owned())))
+            .collect()
+    }
 
     #[test]
     fn parses_the_serving_line_from_tspec_graph() {
@@ -227,5 +254,71 @@ mod tests {
             parse_serving_url("serving http://127.0.0.1:4318/?change=demo", 4317),
             None
         );
+    }
+
+    #[test]
+    fn passes_an_absolute_pinned_core_without_a_status() {
+        let path = std::env::temp_dir().join("torcho-core");
+        let mut command = std::process::Command::new("tspec");
+        command.env("TORCHO_TASK_GRAPH_CORE_STATUS", "stale");
+        apply_task_graph_core_args(&mut command, &crate::core_bin::TaskGraphCore::Ready(path.clone()));
+        let expected: [&std::ffi::OsStr; 2] = [std::ffi::OsStr::new("--torcho-core"), path.as_os_str()];
+        let args: Vec<&std::ffi::OsStr> = command.get_args().collect();
+        assert_eq!(args, expected);
+        let envs = environment(&command);
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new("TORCHO_TASK_GRAPH_CORE_MODE")).and_then(|value| value.as_deref()),
+            Some(std::ffi::OsStr::new("app"))
+        );
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new("TORCHO_TASK_GRAPH_CORE_STATUS")),
+            Some(&None),
+            "a successful pin must clear an inherited status"
+        );
+    }
+
+    #[test]
+    fn failure_reasons_become_status_codes_without_a_core_argument() {
+        for (reason, code) in [
+            (crate::core_bin::TaskGraphCoreFailure::Unavailable, "active_core_unavailable"),
+            (crate::core_bin::TaskGraphCoreFailure::NotExecutable, "active_core_not_executable"),
+            (crate::core_bin::TaskGraphCoreFailure::OutsideRepository, "active_core_outside_repository"),
+            (crate::core_bin::TaskGraphCoreFailure::WslGuestPath, "wsl_guest_path_unsupported"),
+            (crate::core_bin::TaskGraphCoreFailure::FixedFailed, "active_core_fixed_failed"),
+        ] {
+            let mut command = std::process::Command::new("tspec");
+            apply_task_graph_core_args(&mut command, &crate::core_bin::TaskGraphCore::Unavailable(reason));
+            assert!(command.get_args().next().is_none(), "{code}: must not pass an executable path");
+            let envs = environment(&command);
+            assert_eq!(
+                envs.get(std::ffi::OsStr::new("TORCHO_TASK_GRAPH_CORE_MODE")).and_then(|value| value.as_deref()),
+                Some(std::ffi::OsStr::new("app"))
+            );
+            assert_eq!(
+                envs.get(std::ffi::OsStr::new("TORCHO_TASK_GRAPH_CORE_STATUS")).and_then(|value| value.as_deref()),
+                Some(std::ffi::OsStr::new(code))
+            );
+        }
+    }
+
+    #[test]
+    fn relative_or_bare_hc_paths_are_not_passed_to_the_page() {
+        for path in ["hc", "bin/herdr-core"] {
+            let mut command = std::process::Command::new("tspec");
+            apply_task_graph_core_args(
+                &mut command,
+                &crate::core_bin::TaskGraphCore::Ready(std::path::PathBuf::from(path)),
+            );
+            assert!(command.get_args().next().is_none(), "{path}: must not be passed as --torcho-core");
+            let envs = environment(&command);
+            assert_eq!(
+                envs.get(std::ffi::OsStr::new("TORCHO_TASK_GRAPH_CORE_MODE")).and_then(|value| value.as_deref()),
+                Some(std::ffi::OsStr::new("app"))
+            );
+            assert_eq!(
+                envs.get(std::ffi::OsStr::new("TORCHO_TASK_GRAPH_CORE_STATUS")).and_then(|value| value.as_deref()),
+                Some(std::ffi::OsStr::new("active_core_fixed_failed"))
+            );
+        }
     }
 }

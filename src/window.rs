@@ -8497,7 +8497,7 @@ export default class TestSettings extends Settings {
         cx.update(|window, cx| view.update(cx, |this, cx| {
             this.terminals_listed(json!({"terminals": [
                 {"address": "t1", "state": "live", "status": null, "argv": [], "labels": {}},
-                {"address": "t3", "state": "finished", "status": null, "argv": [], "parent": "t1", "labels": {},
+                {"address": "t3", "state": "finished", "status": {"state": "working"}, "argv": [], "parent": "t1", "labels": {},
                  "reason": "exited", "exit_code": 0, "finished_ms": 1700000000000i64}
             ]}), window, cx);
             assert!(this.live.contains_key("t1"), "a live terminal stays attachable");
@@ -8507,6 +8507,8 @@ export default class TestSettings extends Settings {
                 .map(|t| (t["address"].as_str().unwrap(), t["state"].as_str().unwrap())).collect();
             assert_eq!(states, [("t1", "live"), ("t3", "finished")], "mods see live and finished history");
             assert_eq!(published[1]["parent"], "t1", "the finished child keeps its core parent");
+            assert_eq!(published[1]["status"], "working", "mods keep the stale status word for a finished terminal");
+            assert_eq!(published[1]["report"]["state"], "working", "mods keep the raw status report for a finished terminal");
             assert_eq!(crate::mods::terminal_address("t3", "t9"), None, "finished addresses are not link targets");
             assert_eq!(crate::mods::terminal_address("t1", "t9").as_deref(), Some("t1"));
         }));

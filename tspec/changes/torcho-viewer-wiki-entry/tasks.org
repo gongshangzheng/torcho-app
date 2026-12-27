@@ -22,6 +22,14 @@
 核对并衔接冻结任务 8a61232c 在 src/core_bin.rs、src/main.rs、src/extensions/task_graph_host.rs 的产物，保证所有 App 托管 ~tspec graph~ 会话（含多视图或 React Flow 入口复用的会话）走同一成功/失败互斥参数分支，重开会话不重新发现 core。
 ** Criteria
 隔离子进程参数/环境捕获验证成功只有 --torcho-core 与 TORCHO_TASK_GRAPH_CORE_MODE=app、失败只有模式和五个原因码之一；覆盖 Scenario: 切换入口重开会话不重选 core 及冻结场景 app 成功启动只传路径且不传状态、app 失败启动只传原因码且不传路径。
+** Evidences
+*** App active-core pinning implemented; Cargo tests pending
+:PROPERTIES:
+:ID: b114ad61-dd5c-4669-8f98-aa09dc3a65b2
+:SLUG: app-active-core-pinning-implemented-cargo-tests-pending
+:END:
+Implemented the App side of frozen task 8a61232c in src/core_bin.rs, src/main.rs, and src/extensions/task_graph_host.rs: the startup cwd resolves configured or discovered candidates once, path and Git-worktree checks run before hc --version, failures stay structured and never fall back, and ~tspec graph~ receives either --torcho-core with TORCHO_TASK_GRAPH_CORE_MODE=app or only TORCHO_TASK_GRAPH_CORE_MODE=app plus one reason code. Added real-filesystem, real-Git, and subprocess-argument tests. Cargo tests have not been run in this code-only phase; task status remains TODO.
+
 * TODO 实现多视图与 React Flow/菜单入口到冻结 Wiki 承载页的可达路由
 :PROPERTIES:
 :ID: 9a74fe41-e704-498c-8b05-5ade4deb267d

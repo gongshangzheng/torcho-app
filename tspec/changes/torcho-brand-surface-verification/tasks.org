@@ -13,6 +13,14 @@
 外部裁决门：owner 裁决 App 布局显示名 Herdr/Herdr 98 与 Win98 内字样、欢迎页 Coming from herdr? 迁移文案、Herd/cloud.herdr.dev 的 allowlist。Core 侧已于 2026-12-27（~torcho-core@f4f8cbca~）收敛为 ~Torcho Core.app~（基线规格 0 处 ~Herdr Core.app~、17 处 ~Torcho Core.app~；~$HOME/.local/bin/herdr-core~ 仅缺失时创建软链），~torcho-debrand-herdr~ 已达 6/6 ~DONE~ 且 ~state: completed~；仍待 App 侧 allowlist 裁决与 ~src/core_bin.rs:193,407~ 旧路径清理。
 ** Criteria
 书面 allowlist 与 Core 包/路径/软链唯一结论齐全，Core 实施合入 SHA 及冻结 Wiki 后继 delta（如需）可查证；覆盖 Scenario: Core 三方命名冲突未裁决时阻断联合品牌验收。
+** Evidences
+*** Stale core bundle fallback removed; Cargo tests pending
+:PROPERTIES:
+:ID: a064b6bf-227e-4431-8f74-6cf6772c54aa
+:SLUG: stale-core-bundle-fallback-removed-cargo-tests-pending
+:END:
+Removed the stale $HOME/.local/share/herdr-core/Herdr Core.app discovery fallback and its usual_dirs test reference in src/core_bin.rs, and aligned the task-graph extension data_contract in src/extensions/task_graph.rs to ~tspec graph~ snapshot JSON. Cargo tests have not been run in this code-only phase. This decision gate stays WAITING for the remaining App brand allowlist decisions.
+
 * TODO 实现双仓上下文白名单静态品牌审计与技术标识不变量测试
 :PROPERTIES:
 :ID: 77d7b289-f2cc-40aa-ad78-fce5bccb30d3

@@ -154,6 +154,214 @@ fn find_host(configured: Option<&str>) -> Option<PathBuf> {
     pick(quick).or_else(|| pick(dirs_on(&login_shell_path()?).flat_map(|d| names(&d)).collect()))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskGraphCore {
+    Ready(PathBuf),
+    Unavailable(TaskGraphCoreFailure),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskGraphCoreFailure {
+    Unavailable,
+    NotExecutable,
+    OutsideRepository,
+    WslGuestPath,
+    FixedFailed,
+}
+
+impl TaskGraphCoreFailure {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Unavailable => "active_core_unavailable",
+            Self::NotExecutable => "active_core_not_executable",
+            Self::OutsideRepository => "active_core_outside_repository",
+            Self::WslGuestPath => "wsl_guest_path_unsupported",
+            Self::FixedFailed => "active_core_fixed_failed",
+        }
+    }
+}
+
+static TASK_GRAPH_CORE: Mutex<Option<TaskGraphCore>> = Mutex::new(None);
+
+pub fn pinned_task_graph_core() -> TaskGraphCore {
+    TASK_GRAPH_CORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .unwrap_or(TaskGraphCore::Unavailable(TaskGraphCoreFailure::FixedFailed))
+}
+
+pub fn pin_task_graph_core(configured: Option<&str>, startup_cwd: &Path) {
+    if TASK_GRAPH_CORE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() {
+        return;
+    }
+    let selection = if crate::wsl::active().is_some() {
+        TaskGraphCore::Unavailable(TaskGraphCoreFailure::WslGuestPath)
+    } else {
+        let home = crate::mods::home();
+        let usual = usual_dirs(&home);
+        let path = std::env::var_os("PATH");
+        let core_dirs = std::env::var_os("HERDR_CORE_DIRS");
+        select_task_graph_core(
+            configured,
+            startup_cwd,
+            &TaskGraphCoreSearch {
+                home: &home,
+                path: path.as_deref(),
+                core_dirs: core_dirs.as_deref(),
+                usual: &usual,
+                wsl: false,
+            },
+            login_shell_path,
+        )
+    };
+    let mut pinned = TASK_GRAPH_CORE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if pinned.is_none() {
+        *pinned = Some(selection);
+    }
+}
+
+struct TaskGraphCoreSearch<'a> {
+    home: &'a Path,
+    path: Option<&'a std::ffi::OsStr>,
+    core_dirs: Option<&'a std::ffi::OsStr>,
+    usual: &'a [PathBuf],
+    wsl: bool,
+}
+
+fn select_task_graph_core<F>(
+    configured: Option<&str>,
+    startup_cwd: &Path,
+    search: &TaskGraphCoreSearch<'_>,
+    login_path: F,
+) -> TaskGraphCore
+where
+    F: FnOnce() -> Option<std::ffi::OsString>,
+{
+    if search.wsl {
+        return TaskGraphCore::Unavailable(TaskGraphCoreFailure::WslGuestPath);
+    }
+    if let Some(configured) = configured.map(str::trim).filter(|value| !value.is_empty()) {
+        let expanded = expand(configured, search.home);
+        if is_wsl_guest_path(&expanded) {
+            return TaskGraphCore::Unavailable(TaskGraphCoreFailure::WslGuestPath);
+        }
+        return validate_task_graph_core(&resolve_dir(&expanded, startup_cwd), startup_cwd);
+    }
+    if let Some(core_dirs) = search.core_dirs {
+        let candidates = std::env::split_paths(core_dirs)
+            .map(|dir| resolve_dir(&dir, startup_cwd))
+            .flat_map(|dir| names(&dir));
+        return match first_existing(candidates) {
+            Some(candidate) => validate_task_graph_core(&candidate, startup_cwd),
+            None => TaskGraphCore::Unavailable(TaskGraphCoreFailure::Unavailable),
+        };
+    }
+    let mut quick_dirs: Vec<PathBuf> = search.path.map(|path| dirs_on(path).collect()).unwrap_or_default();
+    quick_dirs.extend(search.usual.iter().cloned());
+    let mut candidate = first_existing(
+        quick_dirs
+            .into_iter()
+            .map(|dir| resolve_dir(&dir, startup_cwd))
+            .flat_map(|dir| names(&dir)),
+    );
+    if candidate.is_none()
+        && let Some(login) = login_path()
+    {
+        candidate = first_existing(
+            dirs_on(&login)
+                .map(|dir| resolve_dir(&dir, startup_cwd))
+                .flat_map(|dir| names(&dir)),
+        );
+    }
+    match candidate {
+        Some(candidate) => validate_task_graph_core(&candidate, startup_cwd),
+        None => TaskGraphCore::Unavailable(TaskGraphCoreFailure::Unavailable),
+    }
+}
+
+fn first_existing(mut candidates: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    candidates.find(|candidate| candidate.symlink_metadata().is_ok())
+}
+
+fn resolve_dir(dir: &Path, startup_cwd: &Path) -> PathBuf {
+    if dir.is_absolute() || is_wsl_guest_path(dir) {
+        dir.to_path_buf()
+    } else {
+        startup_cwd.join(dir)
+    }
+}
+
+fn is_wsl_guest_path(path: &Path) -> bool {
+    let normalized = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    normalized.starts_with("\\\\wsl$\\") || normalized.starts_with("\\\\wsl.localhost\\")
+}
+
+fn validate_task_graph_core(candidate: &Path, startup_cwd: &Path) -> TaskGraphCore {
+    if is_wsl_guest_path(candidate) {
+        return TaskGraphCore::Unavailable(TaskGraphCoreFailure::WslGuestPath);
+    }
+    if !candidate.is_absolute() {
+        return TaskGraphCore::Unavailable(TaskGraphCoreFailure::Unavailable);
+    }
+    let Ok(real) = std::fs::canonicalize(candidate) else {
+        return TaskGraphCore::Unavailable(TaskGraphCoreFailure::Unavailable);
+    };
+    if is_wsl_guest_path(&real) {
+        return TaskGraphCore::Unavailable(TaskGraphCoreFailure::WslGuestPath);
+    }
+    let Ok(metadata) = std::fs::metadata(&real) else {
+        return TaskGraphCore::Unavailable(TaskGraphCoreFailure::Unavailable);
+    };
+    if !is_executable(&metadata) {
+        return TaskGraphCore::Unavailable(TaskGraphCoreFailure::NotExecutable);
+    }
+    if let Some(top) = git_worktree_top(startup_cwd)
+        && real.starts_with(&top)
+    {
+        return TaskGraphCore::Unavailable(TaskGraphCoreFailure::OutsideRepository);
+    }
+    match version(&real) {
+        Some(_) => TaskGraphCore::Ready(real),
+        None => TaskGraphCore::Unavailable(TaskGraphCoreFailure::FixedFailed),
+    }
+}
+
+fn is_executable(metadata: &std::fs::Metadata) -> bool {
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn git_worktree_top(cwd: &Path) -> Option<PathBuf> {
+    let output = crate::spawn::command("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--show-toplevel"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let top = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if top.is_empty() {
+        return None;
+    }
+    let top = PathBuf::from(top);
+    Some(std::fs::canonicalize(&top).unwrap_or(top))
+}
+
 fn expand(p: &str, home: &Path) -> PathBuf {
     match p.strip_prefix("~/") {
         Some(rest) => home.join(rest),
@@ -190,7 +398,6 @@ fn usual_dirs(home: &Path) -> Vec<PathBuf> {
         dirs.push(home.join(".local/share/torcho-core/current/Contents/MacOS"));
         // Older herdr-core installers kept the bundle under herdr-core.
         dirs.push(home.join(".local/share/herdr-core/current/Contents/MacOS"));
-        dirs.push(home.join(".local/share/herdr-core/Herdr Core.app/Contents/MacOS"));
     }
     dirs
 }
@@ -404,9 +611,8 @@ mod tests {
         let home = Path::new("/Users/test");
         let dir = home.join(".local/share/torcho-core/current/Contents/MacOS");
         let legacy = home.join(".local/share/herdr-core/current/Contents/MacOS");
-        let older = home.join(".local/share/herdr-core/Herdr Core.app/Contents/MacOS");
         let dirs = usual_dirs(home);
-        assert_eq!(&dirs[dirs.len() - 3..], &[dir.clone(), legacy, older]);
+        assert_eq!(&dirs[dirs.len() - 2..], &[dir.clone(), legacy]);
         assert_eq!(names(&dir)[0], dir.join("herdr-core"));
     }
 
@@ -610,5 +816,333 @@ mod tests {
         let root = bin_dirs("empty", &[("core", &["herdr-core", "hc"])]);
         let path = path_for_core(std::ffi::OsStr::new(""), &core_in(&root, "core"), &hc_names());
         assert_eq!(path, Some(root.join("core").into_os_string()));
+    }
+
+    #[cfg(unix)]
+    fn temp_root(test: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("torcho-app-task-graph-core-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[cfg(unix)]
+    fn fake_core(path: &Path, version: &str, sentinel: Option<&Path>) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let touch = sentinel.map_or_else(String::new, |sentinel| {
+            format!("printf ran > '{}'\n", sentinel.to_string_lossy().replace('\'', "'\\''"))
+        });
+        std::fs::write(path, format!("#!/bin/sh\n{touch}if [ \"$1\" = --version ]; then echo 'hc {version}'; exit 0; fi\nexit 1\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_path_buf()
+    }
+
+    #[cfg(unix)]
+    fn select_with(
+        configured: Option<&str>,
+        startup_cwd: &Path,
+        home: &Path,
+        path: Option<&std::ffi::OsStr>,
+        core_dirs: Option<&std::ffi::OsStr>,
+        usual: &[PathBuf],
+        login_path: Option<&Path>,
+    ) -> TaskGraphCore {
+        select_task_graph_core(
+            configured,
+            startup_cwd,
+            &TaskGraphCoreSearch { home, path, core_dirs, usual, wsl: false },
+            || login_path.map(|path| path.as_os_str().to_os_string()),
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_graph_core_expands_home_and_resolves_relative_configured_paths() {
+        let root = temp_root("configured");
+        let home = root.join("home");
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let from_home = fake_core(&home.join("bin/herdr-core"), "0.1.2", None);
+        let from_cwd = fake_core(&cwd.join("bin/herdr-core"), "0.1.1", None);
+        assert_eq!(
+            select_with(Some("~/bin/herdr-core"), &cwd, &home, None, None, &[], None),
+            TaskGraphCore::Ready(from_home.canonicalize().unwrap())
+        );
+        assert_eq!(
+            select_with(Some("bin/herdr-core"), &cwd, &home, None, None, &[], None),
+            TaskGraphCore::Ready(from_cwd.canonicalize().unwrap())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_graph_core_herdr_core_dirs_is_the_only_source() {
+        let root = temp_root("core-dirs");
+        let cwd = root.join("work");
+        let path_dir = root.join("path");
+        let core_dirs = root.join("dirs");
+        std::fs::create_dir_all(&cwd).unwrap();
+        fake_core(&path_dir.join("herdr-core"), "0.1.1", None);
+        std::fs::create_dir_all(&core_dirs).unwrap();
+        let path = path_dir.as_os_str();
+        assert_eq!(
+            select_with(None, &cwd, &root.join("home"), Some(path), Some(core_dirs.as_os_str()), &[], None),
+            TaskGraphCore::Unavailable(TaskGraphCoreFailure::Unavailable),
+            "HERDR_CORE_DIRS replaces PATH even when it finds nothing"
+        );
+        let chosen = fake_core(&core_dirs.join("herdr-core"), "0.1.3", None);
+        assert_eq!(
+            select_with(None, &cwd, &root.join("home"), Some(path), Some(core_dirs.as_os_str()), &[], None),
+            TaskGraphCore::Ready(chosen.canonicalize().unwrap())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_graph_core_resolves_relative_path_and_uses_login_path_last() {
+        let root = temp_root("relative-path");
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let relative = fake_core(&cwd.join("relbin/herdr-core"), "0.1.1", None);
+        let relative_path = std::ffi::OsString::from("relbin");
+        assert_eq!(
+            select_with(None, &cwd, &root.join("home"), Some(relative_path.as_os_str()), None, &[], None),
+            TaskGraphCore::Ready(relative.canonicalize().unwrap())
+        );
+        let login_dir = root.join("login");
+        let login_core = fake_core(&login_dir.join("hc"), "0.1.2", None);
+        assert_eq!(
+            select_with(None, &cwd, &root.join("home"), Some(std::ffi::OsStr::new("missing")), None, &[], Some(login_dir.as_path())),
+            TaskGraphCore::Ready(login_core.canonicalize().unwrap())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_graph_core_stops_at_the_first_existing_candidate() {
+        let root = temp_root("no-fallback");
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::create_dir_all(first.join("herdr-core")).unwrap();
+        let sentinel = root.join("second-ran");
+        let valid = fake_core(&second.join("herdr-core"), "0.1.1", Some(&sentinel));
+        let path = std::env::join_paths([&first, &second]).unwrap();
+        assert_eq!(
+            select_with(None, &cwd, &root.join("home"), Some(path.as_os_str()), None, &[], None),
+            TaskGraphCore::Unavailable(TaskGraphCoreFailure::NotExecutable),
+            "the first existing candidate is validated without trying later ones"
+        );
+        assert!(!sentinel.exists(), "a rejected candidate must not fall back to a later core");
+        let login_dir = root.join("login");
+        fake_core(&login_dir.join("herdr-core"), "0.1.2", None);
+        let mut login_called = false;
+        let result = select_task_graph_core(
+            None,
+            &cwd,
+            &TaskGraphCoreSearch { home: &root.join("home"), path: Some(path.as_os_str()), core_dirs: None, usual: &[], wsl: false },
+            || {
+                login_called = true;
+                Some(login_dir.as_os_str().to_os_string())
+            },
+        );
+        assert_eq!(result, TaskGraphCore::Unavailable(TaskGraphCoreFailure::NotExecutable));
+        assert!(!login_called, "the login shell is not consulted after a candidate exists");
+        assert_eq!(valid, second.join("herdr-core"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_graph_core_tries_herdr_core_before_hc_in_each_directory() {
+        let root = temp_root("names");
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let dir = root.join("bin");
+        let preferred = fake_core(&dir.join("herdr-core"), "0.1.2", None);
+        let hc = fake_core(&dir.join("hc"), "0.1.1", None);
+        let path = dir.as_os_str().to_os_string();
+        assert_eq!(
+            select_with(None, &cwd, &root.join("home"), Some(path.as_os_str()), None, &[], None),
+            TaskGraphCore::Ready(preferred.canonicalize().unwrap())
+        );
+        std::fs::remove_file(&preferred).unwrap();
+        assert_eq!(
+            select_with(None, &cwd, &root.join("home"), Some(path.as_os_str()), None, &[], None),
+            TaskGraphCore::Ready(hc.canonicalize().unwrap())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_graph_core_reports_missing_directory_and_non_executable_candidates() {
+        let root = temp_root("bad-candidates");
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let home = root.join("home");
+        let missing = root.join("missing/herdr-core");
+        assert_eq!(
+            select_with(Some(missing.to_str().unwrap()), &cwd, &home, None, None, &[], None),
+            TaskGraphCore::Unavailable(TaskGraphCoreFailure::Unavailable)
+        );
+        let directory = root.join("directory/herdr-core");
+        std::fs::create_dir_all(&directory).unwrap();
+        assert_eq!(
+            select_with(Some(directory.to_str().unwrap()), &cwd, &home, None, None, &[], None),
+            TaskGraphCore::Unavailable(TaskGraphCoreFailure::NotExecutable)
+        );
+        let not_executable = root.join("plain/herdr-core");
+        std::fs::create_dir_all(not_executable.parent().unwrap()).unwrap();
+        std::fs::write(&not_executable, "#!/bin/sh\necho 'hc 0.1.1'\n").unwrap();
+        assert_eq!(
+            select_with(Some(not_executable.to_str().unwrap()), &cwd, &home, None, None, &[], None),
+            TaskGraphCore::Unavailable(TaskGraphCoreFailure::NotExecutable)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_graph_core_rejects_git_worktree_candidates_before_version() {
+        let root = temp_root("worktree");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        assert!(Command::new("git").arg("init").arg("-q").arg(&repo).status().unwrap().success());
+        let inside = repo.join("tools/herdr-core");
+        let direct_sentinel = root.join("direct-ran");
+        fake_core(&inside, "0.1.1", Some(&direct_sentinel));
+        assert_eq!(
+            select_with(Some(inside.to_str().unwrap()), &repo.join("sub"), &root.join("home"), None, None, &[], None),
+            TaskGraphCore::Unavailable(TaskGraphCoreFailure::OutsideRepository)
+        );
+        assert!(!direct_sentinel.exists(), "a worktree candidate must be rejected before --version");
+        let link = root.join("links/core");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&inside, &link).unwrap();
+        assert_eq!(
+            select_with(Some(link.to_str().unwrap()), &repo.join("sub"), &root.join("home"), None, None, &[], None),
+            TaskGraphCore::Unavailable(TaskGraphCoreFailure::OutsideRepository)
+        );
+        assert!(!direct_sentinel.exists(), "a symlink into the worktree must be rejected before --version");
+
+        let outside = root.join("outside/herdr-core");
+        let outside_sentinel = root.join("outside-ran");
+        fake_core(&outside, "0.1.2", Some(&outside_sentinel));
+        let inside_link = repo.join("tools/link-hc");
+        std::os::unix::fs::symlink(&outside, &inside_link).unwrap();
+        assert_eq!(
+            select_with(Some(inside_link.to_str().unwrap()), &repo, &root.join("home"), None, None, &[], None),
+            TaskGraphCore::Ready(outside.canonicalize().unwrap())
+        );
+        assert!(outside_sentinel.exists(), "a symlink inside the worktree pointing outside is accepted");
+
+        let sibling = root.join("bin/herdr-core");
+        fake_core(&sibling, "0.1.3", None);
+        assert_eq!(
+            select_with(Some(sibling.to_str().unwrap()), &repo, &root.join("home"), None, None, &[], None),
+            TaskGraphCore::Ready(sibling.canonicalize().unwrap())
+        );
+        let plain = root.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let plain_core = fake_core(&plain.join("bin/herdr-core"), "0.1.4", None);
+        assert_eq!(
+            select_with(Some(plain_core.to_str().unwrap()), &plain, &root.join("home"), None, None, &[], None),
+            TaskGraphCore::Ready(plain_core.canonicalize().unwrap())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_graph_core_version_failure_does_not_fall_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_root("version-failure");
+        let cwd = root.join("work");
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&first).unwrap();
+        let bad_sentinel = root.join("bad-ran");
+        let good_sentinel = root.join("good-ran");
+        let bad = first.join("herdr-core");
+        std::fs::write(
+            &bad,
+            format!(
+                "#!/bin/sh\nprintf ran > '{}'\necho 'unrelated 1.0'\nexit 0\n",
+                bad_sentinel.to_string_lossy().replace('\'', "'\\''")
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake_core(&second.join("herdr-core"), "0.1.1", Some(&good_sentinel));
+        let path = std::env::join_paths([&first, &second]).unwrap();
+        assert_eq!(
+            select_with(None, &cwd, &root.join("home"), Some(path.as_os_str()), None, &[], None),
+            TaskGraphCore::Unavailable(TaskGraphCoreFailure::FixedFailed)
+        );
+        assert!(bad_sentinel.exists());
+        assert!(!good_sentinel.exists(), "a failed --version must not fall back to another candidate");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn task_graph_core_rejects_wsl_guest_paths() {
+        for path in [
+            r"\\wsl$\Ubuntu\bin\herdr-core",
+            r"\\WSL.LOCALHOST\Ubuntu\bin\herdr-core",
+            "//wsl$/Ubuntu/bin/herdr-core",
+            r"\\wsl$/Ubuntu\bin\herdr-core",
+        ] {
+            assert!(is_wsl_guest_path(Path::new(path)), "{path}");
+            assert_eq!(
+                validate_task_graph_core(Path::new(path), Path::new("/")),
+                TaskGraphCore::Unavailable(TaskGraphCoreFailure::WslGuestPath),
+                "{path}"
+            );
+        }
+        assert!(!is_wsl_guest_path(Path::new("/usr/local/bin/herdr-core")));
+        let search = TaskGraphCoreSearch { home: Path::new("/home/test"), path: None, core_dirs: None, usual: &[], wsl: true };
+        assert_eq!(
+            select_task_graph_core(Some("/usr/local/bin/herdr-core"), Path::new("/"), &search, || None),
+            TaskGraphCore::Unavailable(TaskGraphCoreFailure::WslGuestPath)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pinned_task_graph_core_keeps_the_first_selection() {
+        const CHILD: &str = "HERDR_TEST_PIN_TASK_GRAPH_CORE";
+        if std::env::var_os(CHILD).is_none() {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "core_bin::tests::pinned_task_graph_core_keeps_the_first_selection", "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let root = temp_root("pin-once");
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let first = fake_core(&root.join("first/herdr-core"), "0.1.1", None);
+        let second = fake_core(&root.join("second/herdr-core"), "0.1.2", None);
+        assert_eq!(pinned_task_graph_core(), TaskGraphCore::Unavailable(TaskGraphCoreFailure::FixedFailed));
+        pin_task_graph_core(Some(first.to_str().unwrap()), &cwd);
+        let expected = TaskGraphCore::Ready(first.canonicalize().unwrap());
+        assert_eq!(pinned_task_graph_core(), expected);
+        pin_task_graph_core(Some(second.to_str().unwrap()), &cwd);
+        assert_eq!(pinned_task_graph_core(), expected);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
