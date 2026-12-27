@@ -9,7 +9,7 @@
 :OPTIONS: approve, revise, defer
 :REASON: 布局显示名与 Core 包名/软链三方冲突未裁决
 :END:
-外部裁决门：owner 裁决 App 布局显示名 Herdr/Herdr 98 与 Win98 内字样、欢迎页 Coming from herdr? 迁移文案、Herd/cloud.herdr.dev 的 allowlist。Core 侧已于 2026-12-27（~torcho-core origin/master@120e46fd~）收敛为 ~Torcho Core.app~（基线规格 0 处 ~Herdr Core.app~、17 处 ~Torcho Core.app~；~$HOME/.local/bin/herdr-core~ 仅缺失时创建软链），~torcho-debrand-herdr~ 已达 5/6 ~DONE~（末项 ~6f7a8b9c~ 处于 ~VERIFY~ 待独立验收）；仍待 App 侧 allowlist 裁决与 Core ~6f7a8b9c~ 结清。
+外部裁决门：owner 裁决 App 布局显示名 Herdr/Herdr 98 与 Win98 内字样、欢迎页 Coming from herdr? 迁移文案、Herd/cloud.herdr.dev 的 allowlist。Core 侧已于 2026-12-27（~torcho-core@f4f8cbca~）收敛为 ~Torcho Core.app~（基线规格 0 处 ~Herdr Core.app~、17 处 ~Torcho Core.app~；~$HOME/.local/bin/herdr-core~ 仅缺失时创建软链），~torcho-debrand-herdr~ 已达 6/6 ~DONE~ 且 ~state: completed~；仍待 App 侧 allowlist 裁决与 ~src/core_bin.rs:193,407~ 旧路径清理。
 ** Criteria
 书面 allowlist 与 Core 包/路径/软链唯一结论齐全，Core 实施合入 SHA 及冻结 Wiki 后继 delta（如需）可查证；覆盖 Scenario: Core 三方命名冲突未裁决时阻断联合品牌验收。
 * TODO 实现双仓上下文白名单静态品牌审计与技术标识不变量测试
