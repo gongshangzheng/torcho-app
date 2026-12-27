@@ -8,6 +8,7 @@
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: 上游 browser-task-graph-compute 契约未冻结且 Can 宿主扩展与旧命令兼容裁决未完成
+:HANDLE: worktree-can
 :END:
 外部裁决门：确认候选 A 页面内纯计算契约（173f2f4e）还是候选 B tspec 共享快照契约；确认每 worktree 逻辑会话还是独立回环服务实例；确认 Windows 范围；取得 Can 对 task-graph 原生 block 宿主扩展、api-update 和旧 task_graph.open/close/status 去留/别名方案的书面批准。未满足前保持 WAITING，后继任务不得解锁。
 ** Criteria
@@ -16,6 +17,7 @@
 :PROPERTIES:
 :ID: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9
 :DEPENDS_ON: 0a3af266-9937-43af-a22f-a94a1b869d58
+:HANDLE: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9
 :END:
 依据裁决结果实现唯一生效的共享快照消费契约；若选候选 A，固定上游 compute 包与 ComputeResponseV1 类型并完成纯函数契约测试；若选候选 B，实现 tspec 快照到 React Flow 的只读适配层。不得同时保留两套隐式回退计算。
 ** Criteria
@@ -24,6 +26,7 @@
 :PROPERTIES:
 :ID: dedc448f-0b3f-4648-96e1-4943031ceeb8
 :DEPENDS_ON: 0a3af266-9937-43af-a22f-a94a1b869d58
+:HANDLE: task-graph-mod-block
 :END:
 实现 defaults/mods/task-graph/mod.json 与经 Can 批准的 Content::Mod 原生视图挂载分支，接入 pane.split/tab.new props {root,change} 和机器级 block ID 分配，按 graph-block FSM 管理打开、刷新、错误、重载握手和关闭。同步 defaults/AGENTS.md 与 src/SKILL.md。
 ** Criteria
@@ -32,6 +35,7 @@
 :PROPERTIES:
 :ID: 561fd52d-4b18-48ef-a8ad-69936a5a74d1
 :DEPENDS_ON: 0a3af266-9937-43af-a22f-a94a1b869d58, dedc448f-0b3f-4648-96e1-4943031ceeb8
+:HANDLE: worktree
 :END:
 按 canonical worktree 根建立注册表、视图引用计数、授权上下文与实例句柄；第一个视图按需打开，最后一个视图（含隐藏 tab/Space 关闭）释放 watcher、缓存、WebView 以及所选架构下的子进程和端口。实现跨 worktree 授权过滤。
 ** Criteria
@@ -40,6 +44,7 @@
 :PROPERTIES:
 :ID: d6490ca8-39a2-4ceb-87f5-b3eb98be8c60
 :DEPENDS_ON: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9, dedc448f-0b3f-4648-96e1-4943031ceeb8
+:HANDLE: d6490ca8-39a2-4ceb-87f5-b3eb98be8c60
 :END:
 实现 canonical root 校验、目录相对 no-follow 读取、符号链接/穿越拒绝、文件身份前后核对、父目录 notify 监听与 generation 取消；失败显示错误或 stale 标记，绝不越权读取。
 ** Criteria
@@ -48,6 +53,7 @@
 :PROPERTIES:
 :ID: 742224a0-b409-43f7-96a5-374f5816e609
 :DEPENDS_ON: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9
+:HANDLE: 742224a0-b409-43f7-96a5-374f5816e609
 :END:
 实现固定 SpecViz/compute 版本的页面构建、资产 manifest（修订、schema、lockfile、构建工具、许可证、逐文件 SHA-256 与长度）及打包在 mac-sign 前注入资源目录；验证包内无 Node/Bun 二进制。
 ** Criteria
@@ -56,6 +62,7 @@
 :PROPERTIES:
 :ID: 6e1c7e31-5e53-4241-a483-ba780d81a124
 :DEPENDS_ON: 561fd52d-4b18-48ef-a8ad-69936a5a74d1, d6490ca8-39a2-4ceb-87f5-b3eb98be8c60, 742224a0-b409-43f7-96a5-374f5816e609
+:HANDLE: mac-os-gui
 :END:
 使用独立 TORCHO_APP_CONFIG_DIR、隔离 core session、构建产物实跑 macOS WKWebView 集成场景；对比 tspec 权威 waves 与 SpecViz 展示 waves 各自基线，保存截图、进程/端口、watcher 与日志证据。
 ** Criteria
@@ -64,6 +71,7 @@
 :PROPERTIES:
 :ID: d8e7fc05-7d2b-4de3-ac02-26fec9fc5fc8
 :DEPENDS_ON: 0a3af266-9937-43af-a22f-a94a1b869d58, 6e1c7e31-5e53-4241-a483-ba780d81a124
+:HANDLE: windows-web-view2
 :END:
 若批准 WebView2 同构实现，在真实 Windows 系统完成与 macOS 等价的生命周期、桥与刷新验收；若批准首版不支持，验证 Windows 明确错误提示及现有安装、升级、卸载行为无回归。
 ** Criteria
@@ -72,6 +80,7 @@ Windows 实机证据齐全且覆盖 Scenario: Windows scope unresolved、Scenari
 :PROPERTIES:
 :ID: 89e80eb9-712c-495d-b81d-5141d7b7927f
 :DEPENDS_ON: 6e1c7e31-5e53-4241-a483-ba780d81a124, d8e7fc05-7d2b-4de3-ac02-26fec9fc5fc8
+:HANDLE: 209
 :END:
 仅在正式签名安装包安装到隔离目录并运行最终安装版后执行端到端验收；核对版本号、签名、离线资源、三入口行为与无残留进程。明确区分 193 原型、198 设计与开发构建。
 ** Criteria

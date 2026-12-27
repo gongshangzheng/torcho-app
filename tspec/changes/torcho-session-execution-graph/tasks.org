@@ -8,6 +8,7 @@
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: Core runtime-node-graph 全部任务未完成且页面载体、接管/复用字段未定稿
+:HANDLE: core-runtime-node-graph-session
 :END:
 外部裁决门：确认 torcho-core runtime-node-graph（node.graph、边方向、按认证主体过滤的授权投影查询、跨 worktree 授权与按 worktree 服务、一般节点 worktree_uuid 归属字段或等效 Core scope 归属契约、非 command 节点结果视图字段是否扩展及明确字段名、复用/接管字段）已在主线实现并通过独立验收；owner/Can 确认独立页面与 torcho-viewer 多视图宿主（gpui-native-diagram-panel）的挂载形态；确认与 specviz-research-graphs 跨图引用字段。未满足前保持 WAITING。
 ** Criteria
@@ -16,6 +17,7 @@
 :PROPERTIES:
 :ID: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
 :DEPENDS_ON: 22ef97be-af49-4cb3-aba4-b498da5ce21f
+:HANDLE: node-graph
 :END:
 实现 App 到 Core node.graph 授权投影的只读查询与事件刷新客户端、会话身份校验、UUID 唯一性/根存在检查、spawned 主父链完整性失败关闭与非 spawned 普通跨边越界隐藏计数分离、termination_reason/exit_code 仅限 Core 结果视图节点展示以及 spawned 主树与五类跨边的显式映射；不在前端推导运行、权限或 worktree 归属。
 ** Criteria
@@ -24,6 +26,7 @@
 :PROPERTIES:
 :ID: 48383330-08b1-4408-ac1b-033e1e03c245
 :DEPENDS_ON: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
+:HANDLE: session-stale
 :END:
 实现独立页面入口、当前 Session 根与 worktree 范围显示、面包屑根切换、折叠/缩放视图态隔离及 session-execution-page FSM 生命周期；按批准方案衔接 torcho-viewer 命令入口和旧命令隔离。
 ** Criteria
@@ -32,6 +35,7 @@
 :PROPERTIES:
 :ID: f1b0d661-38fe-4d45-b781-fcd40c264bfb
 :DEPENDS_ON: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
+:HANDLE: worktree-research
 :END:
 实现宿主侧目标 worktree 权限预检、Core/服务端二次过滤、独立目标 scope 页面打开与 authorization_missing 提示；实现 EXP-runtime、CONC-acceptance 等显式引用与 Specviz 问题/知识/执行三图的双向跳转和失败关闭。
 ** Criteria
@@ -40,6 +44,7 @@
 :PROPERTIES:
 :ID: 85ab94b1-229e-470c-ac93-80d8599b76d7
 :DEPENDS_ON: 48383330-08b1-4408-ac1b-033e1e03c245, f1b0d661-38fe-4d45-b781-fcd40c264bfb
+:HANDLE: gui
 :END:
 在隔离 TORCHO_APP_CONFIG_DIR、隔离 Core socket 与多 worktree 合成会话上运行真实 GUI：派发、复用、重试、接管、跨 worktree 授权跳转、Core 断连 stale 与重启后全量快照复原；保存截图与事件日志。
 ** Criteria
@@ -48,6 +53,7 @@ spec 全部场景在真实实现上通过且无部分泄漏；Core 重启后拓�
 :PROPERTIES:
 :ID: 728d45a8-2366-40e0-8763-b85ef1c3ad32
 :DEPENDS_ON: 85ab94b1-229e-470c-ac93-80d8599b76d7
+:HANDLE: session
 :END:
 将签名安装包安装到隔离目录并启动最终安装版，连接真实安装版 Core 完成 Session 根、worktree 范围、无悬空、跨边语义和授权跳转验收。开发构建、原型或设计文档均不得替代。
 ** Criteria

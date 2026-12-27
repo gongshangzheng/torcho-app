@@ -8,6 +8,7 @@
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: HERDR_APP_RELEASE 发布通道、卸载注册失败策略与历史暂存归属规则待 owner/Can 裁决
+:HANDLE: windows
 :END:
 外部裁决门（只解锁后续实现任务，不代表已授权执行 Windows 部署）：1) owner/Can 裁决正式包启用 HERDR_APP_RELEASE 应用内更新并配匹配的 app/latest.json，还是仅交付脚本升级并修正 README 与脚本注释；2) 裁决归档缺 uninstall.ps1 或 -RegisterVersion 失败时安装是否整体失败并回滚；3) 裁决暂存归属标记格式与历史无归属标记 .old/.new 目录的一次性兼容清理规则。
 ** Criteria
@@ -16,6 +17,7 @@
 :PROPERTIES:
 :ID: 801c92e3-6bab-45d8-8587-331abf169e75
 :DEPENDS_ON: 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:HANDLE: install-ps1
 :END:
 修改 distribution/install.ps1：暂存阶段验证归档顶层相对路径无绝对路径/.. 逃逸、SHA-256 匹配、torcho-app/torcho-app.exe 与 uninstall.ps1 存在；提交阶段进入 RollingBack 补偿恢复原 $dir、旧快捷方式与已改动的 DisplayVersion（校验有效后落回 Installed，不进 Partial），首次安装无旧根且清洁清理时落回 Absent，仅残余且保留恢复入口时进 Partial，并向调用方抛 torcho: 前缀非零错误。保留 DoNotExpandEnvironmentNames 的 PATH 类型保护、大小写/尾斜杠去重、同源纯 URL 才加 src=install|reinstall 查询参数，以及已有 Core 时不下载/覆盖 Core、Core 安装失败不回滚 App。按 WAITING 门裁决落实缺 uninstall.ps1 与 RegisterVersion 失败策略。
 ** Criteria
@@ -24,6 +26,7 @@
 :PROPERTIES:
 :ID: 9f437837-55dd-4a61-87bd-f5b60f17f6e5
 :DEPENDS_ON: 801c92e3-6bab-45d8-8587-331abf169e75, 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:HANDLE: old-new
 :END:
 修改 distribution/install.ps1 与 distribution/uninstall.ps1 的附属物识别：移除无归属限制的 $name.old*、$name.new* 通配，只处理精确 $name.old/$name.new 或带可验证安装根与产品归属标记的暂存目录；路径比较使用规范化完整路径并拒绝空路径/盘根，无法确认归属时只警告保留。与 src/update.rs 创建的 .new/.old 命名及标记策略对齐。
 ** Criteria
@@ -32,6 +35,7 @@ Scenario: 同名前缀诱饵目录与外部同名进程不受损 中 torcho-app.
 :PROPERTIES:
 :ID: 8ae5a46d-ee4e-46be-96a7-ad4056dc75b2
 :DEPENDS_ON: 9f437837-55dd-4a61-87bd-f5b60f17f6e5, 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:HANDLE: core
 :END:
 修改 distribution/uninstall.ps1：只匹配可执行文件父目录位于安装根或已确认归属暂存目录内的 torcho-app 进程；先 CloseMainWindow 等最多 3s、再必要时 Kill 并等 5s，仍不退出则抛错中止；关闭后重枚举附属物覆盖退出时落盘的更新。调整文件清理、脚本自删除（或 TEMP 卸载副本接管）与 HKCU 注册表删除顺序，使最后删 $dir 因外部 CWD/文件句柄锁定失败时仍保留可用 Installed Apps 或等价恢复入口与明确残余路径提示。全程不停止 Core/Core 托管终端、不删 Core 目录、$HOME\.config\torcho-app 或 TORCHO_APP_CONFIG_DIR 目录。
 ** Criteria
@@ -40,6 +44,7 @@ Scenario: 同名前缀诱饵目录与外部同名进程不受损 中 torcho-app.
 :PROPERTIES:
 :ID: 0c54b3c0-47ff-4010-97a2-b5cc94638957
 :DEPENDS_ON: 801c92e3-6bab-45d8-8587-331abf169e75, 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:HANDLE: owner-herdr-app-release
 :END:
 依据 proposal Open Questions 的 owner/Can 裁决执行二选一：路线 A 在 scripts/package 或发布流水线设置与发布源一致的 HERDR_APP_RELEASE 并发布匹配的 app/latest.json（url/sha256），保留 checks_app 通道验证；路线 B 保持正式包应用内更新关闭并同步修改 README.md Updates 章节与 install.ps1/scripts/package 注释，明确脚本升级语义。核对 src/update.rs 的 .new.json receipt 与暂存 --version 一致性、swap 失败 .old->root 回滚、子终端 cd 锁安装目录时错误可恢复且不死循环、leave_install_folder、HERDR_APP_UPDATE_EXPECTED 启动即移除不传给子终端、register_windows_install 更新 DisplayVersion。
 ** Criteria
@@ -48,6 +53,7 @@ Scenario: 通道未启用时文档如实描述脚本升级 与 Scenario: 启用�
 :PROPERTIES:
 :ID: 4273881a-ed00-4551-9aac-aeaa0dcfb185
 :DEPENDS_ON: 8ae5a46d-ee4e-46be-96a7-ad4056dc75b2, 0c54b3c0-47ff-4010-97a2-b5cc94638957, 8f1a6ad5-2a05-4d04-a098-64c970951f74
+:HANDLE: windows-x64-vm
 :END:
 在一次性干净 Windows 10(1803+)/11 x64 VM 的普通非管理员账户中，使用正式打包并记录 SHA-256 的安装包及指向本地隔离镜像的 HERDR_RELEASES_URL/TORCHO_RELEASES_URL，在 Windows PowerShell 5.1 与 PowerShell 7、irm|iex 与 -File 两种方式下跑完整矩阵：无 Core 首装（隔离 Core 镜像）/已有 Core 重装不覆盖 Core、运行中 v1 升级 v2、Move 注入失败回滚、ARM64 模拟拒绝、签名/带 query URL 原样使用、诱饵目录保护、外部同名进程保护、文件锁/CWD 锁失败保留重试入口、完全卸载后无 PATH/快捷方式/注册表/目录残留且重装重连原 Core 终端、按已裁决路线跑应用内更新或确认关闭。本任务本轮不执行。
 ** Criteria
