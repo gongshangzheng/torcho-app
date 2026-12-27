@@ -38,8 +38,7 @@
 依赖与等待条件由首个 ~WAITING~ 决策门承载：
 
 - owner 对 App 布局显示名（~Herdr~/~Herdr 98~）、Win98 皮肤字样、欢迎页迁移文案、~Herd~/~cloud.herdr.dev~ 给出 allowlist 裁决。
-- owner 与 Core 维护者裁决 Core ~torcho-debrand-herdr~ vs ~install-torcho-core-app~ vs 冻结 ~task-graph-design-wiki~ 的三方包名/路径/软链冲突，并为 Core 195 补齐可执行任务包或明确废弃其提案；若冻结 Wiki 的路径/软链假设需变，先走其正式后继 delta。
-- Core 侧 ~torcho-debrand-herdr~（当前全 ~TODO~）按裁决实施并合入 Core 主线后，双仓安装版联合核验才能解锁。
+- owner 与 Core 维护者已完成 Core 包名/路径收敛（2026-12-27 核对 ~torcho-core origin/master@120e46fd~）：Core 基线规格与 ~distribution/macos-Info.plist~ 均已采用 ~Torcho Core.app~（0 处 ~Herdr Core.app~、17 处 ~Torcho Core.app~），~$HOME/.local/bin/herdr-core~ 仅在缺失时创建软链且不覆盖已有文件；~torcho-debrand-herdr~ 已达 5/6 ~DONE~（~6f7a8b9c~ 处于 ~VERIFY~ 待独立验收）。待双仓安装版联合核验解锁前仍需收口 ~6f7a8b9c~ 验收及 App ~src/core_bin.rs:193,407~ 旧路径清理。
 
 未验场景：全部用户可见 GUI 表面截图核验、Windows Installed Apps 与开始菜单项实查、macOS Info.plist 与 codesign 身份实查、Core 权限弹窗文案实查（macOS TCC 提示需在隔离测试应用或明确不触发系统授权的受控环境验证）、技术标识不变量与跨机配对不受影响验证、最终安装版联合验收。本轮均未执行。
 
