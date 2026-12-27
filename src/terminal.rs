@@ -3829,7 +3829,7 @@ mod tests {
             assert_eq!(missing.handlers[0].1, json!({"kind":"file", "raw":"./gone.png", "path":null}));
             assert!(missing.native.is_none());
 
-            mods::publish_terminals(json!([{"address":"peer.test/t7"}]));
+            mods::publish_terminals(json!([{"address":"peer.test/t7","state":"live"}]));
             assert!(matches!(hit(view, 7.0, 1.0), Some(LinkTarget::Terminal(address)) if address == "peer.test/t7"));
             mods::publish_terminals(json!([]));
 
