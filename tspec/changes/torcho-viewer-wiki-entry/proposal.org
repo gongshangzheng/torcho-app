@@ -43,3 +43,4 @@
 - Core 作者未跟踪草案 ~wiki-core-boundary~（Core 只给元数据、App/Research 画页面）与已冻结的 ~task-graph-design-wiki~ 冲突。按边界规则本设计遵循已冻结契约，~wiki-core-boundary~ 只能作为待撤销或需正式变更冻结契约的冲突提案上报协调者。
 - 从新 React Flow block 或 ~torcho-viewer~ 点击“设计原则”是否只打开任务图宿主页面（用户在页面工具栏再点一次），还是要求冻结上游补充直达 Wiki 的 URL hash/启动参数契约？未获上游契约扩展前只做打开宿主页面与显式提示，不注入脚本模拟点击。
 - Windows 下 ~src/extensions/webview.rs~ 当前仅支持 macOS WKWebView；Wiki 在 Windows App 内嵌 WebView 的可用性与冻结 Change 的 Windows 浏览器验收分别记录，不能相互替代。
+- 跨仓基线同步（2026-12-27）：~torcho-spec@35f81d07~ 已合入 ~GET /api/fsms~、~GET /api/research~ 及 ~packages/spec-viz/src/viewer/main.tsx~ 的 viewer 接线（上游报告 54/54 通过）；~torcho-core@c435eba9~ 已将 ~web/task-graph-host/src/snapshotSource.ts~ 迁移至 ~torcho-spec/org-task-graph~（~loadProjectedOrgTaskGraph~，替换已退役的 ~tspec task graph~ CLI），并在 ~.torcho/tspec/fsms/~ 发布 7 份拆分基线 FSM。Wiki 内容契约仍以已冻结的 ~task-graph-design-wiki~（~GET /api/wiki~）为准，上述新增端点与主机迁移不改变 App 入口裁决门。

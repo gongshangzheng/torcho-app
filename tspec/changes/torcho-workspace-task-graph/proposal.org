@@ -48,3 +48,4 @@
 - Can 是否批准 ~task-graph~ mod block 原生挂载这一 app-core 扩展？旧 ~task_graph.open/close/status~ 是保留别名、迁移到新 block，还是按 Core ~gpui-native-diagram-panel~ 提案无别名删除？
 - Windows 是否实现 WebView2 块，还是首版在 Windows 显式报不支持并保留旧安装/升级行为？~src/extensions/webview.rs~ 当前非 macOS 返回错误。
 - 顶层 ~tspec graph~ 页面内 Wiki 工具栏与新 React Flow 页面入口如何并存？在 ~torcho-viewer-wiki-entry~ 和冻结的 ~task-graph-design-wiki~ 下对齐，不修改冻结契约。
+- 跨仓基线同步（2026-12-27）：~torcho-spec@35f81d07~ 已合入 ~GET /api/fsms~（~src/core/org-task-graph-serve.ts~）、~GET /api/research~ 及 ~packages/spec-viz/src/viewer/main.tsx~ 的 viewer 接线（上游报告 54/54 通过）；~torcho-core@c435eba9~ 已将 ~web/task-graph-host/src/snapshotSource.ts~ 迁移为只读调用 ~torcho-spec/org-task-graph~（~loadProjectedOrgTaskGraph~，替换已退役的 ~tspec task graph~ CLI），并在 ~.torcho/tspec/fsms/~ 发布 7 份拆分基线 FSM（~agent~、~decision-cursor~、~decision-tree~、~group~、~node~、~recovery-barrier~、~worktree~）。App 侧仍待共享计算契约、按 worktree 服务形态与 ~task_graph.*~ 兼容性裁决，本条不改变既有待决状态。
