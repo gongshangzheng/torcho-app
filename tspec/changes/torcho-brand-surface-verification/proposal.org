@@ -33,9 +33,9 @@
 
 * Open Questions
 
-- Core macOS 包名与入口三方冲突（必须 owner 裁决，裁决前不得声称双仓品牌一致）：
-  1. Core ~torcho-debrand-herdr~（Core ~origin/master~ 有完整包、6 个任务全 ~TODO~）明确要求保留 ~Herdr Core.app~（bundle id ~dev.herdr.core~）以及 ~$HOME/.local/share/herdr-core/...~，二进制 ~herdr-core~、~hc~ 不变。
-  2. Core ~install-torcho-core-app~（item 195，Core ~origin/master~ 只有 ~proposal.org~，无 ~design.org~、spec 或 ~tasks.org~）要求改为 ~$HOME/.local/share/torcho-core/active/Torcho Core.app~、显示名 ~Torcho Core~、移除 ~$HOME/.local/bin/herdr-core~ 兼容软链，bundle id 保留 ~dev.herdr.core~、包内可执行文件保留 ~herdr-core~。
-  3. 已冻结的 torcho-spec Change ~task-graph-design-wiki~（已合入 ~origin/main~）在正文采用 ~$HOME/.local/share/torcho-core/active/Torcho Core.app~ 路径，却又写明安装脚本在 ~$bin/herdr-core~ 不存在时创建指向 ~current/Contents/MacOS/herdr-core~ 的软链——与 ~install-torcho-core-app~“不保留 ~$bin/herdr-core~ 软链”直接矛盾，与 ~torcho-debrand-herdr~ 的 ~Herdr Core.app~ 也矛盾。
+- Core macOS 包名与入口基线更新（2026-12-27 核对 ~torcho-core origin/master@120e46fd~）：
+  1. Core 已在基线规格与实现中收敛为 ~Torcho Core.app~（~$HOME/.local/share/torcho-core/active/Torcho Core.app~，~CFBundleName~/~CFBundleDisplayName~ 为 ~Torcho Core~，bundle id 保持 ~dev.herdr.core~，包内可执行文件保持 ~herdr-core~）；Core ~.torcho/tspec/specs/~ 基线规格中 ~Herdr Core.app~ 为 0 处、~Torcho Core.app~ 为 17 处。
+  2. Core ~torcho-debrand-herdr~ 已进展到 5/6 ~DONE~（第 6 项 ~6f7a8b9c~ 处于 ~VERIFY~ 待独立验收），不再与 ~Torcho Core.app~ 冲突；~distribution/macos-Info.plist~ 17 条隐私用途说明均已使用 ~Programs running in Torcho terminals~。
+  3. ~$HOME/.local/bin/herdr-core~ 兼容软链按现行基线规格（~distribution/release-channel~）在缺失时创建指向 ~current/Contents/MacOS/herdr-core~，已存在则原样保留不覆盖；App ~src/core_bin.rs:193,407~ 仍包含旧 ~$HOME/.local/share/herdr-core/Herdr Core.app~ 路径，待后续 App 裁决/实施同步。
 - App 布局显示名与 Win98 皮肤字样：~look.js:7~ 与 ~palette/main.js:157~ 的 ~LOOKS~ 把布局 ID ~main~ 显示为 ~Herdr~、~win98~ 显示为 ~Herdr 98~（~README.md:89~ 亦如此描述），~defaults/mods/win98/~ 内 About、欢迎、任务栏、游戏菜单等十余处用户可见标题写 ~Herdr 98~。owner 需要决定：布局 ID 保持 ~main~/~win98~ 不变的同时，显示名是否改为如 ~Classic~ / ~Torcho Classic~ 与 ~Win98~ / ~Torcho 98~，还是作为布局主题专名豁免。~install-torcho-core-app~ 之外 App 既有布局分支 ~0ea4aa5~ 已合入主线，不能当作未合入候选忽略。
 - 迁移来源与外部域名文案：欢迎页 ~defaults/frame/welcome/main.js:320,322~ 的 “Coming from herdr?”、“Your herdr workspaces stay where they are” 属于指向旧产品的迁移说明还是需改写的品牌露出？~defaults/frame/settings/pages/herd.js:401-402~ 的 ~https://cloud.herdr.dev~ 和显示文案 ~cloud.herdr.dev ↗~ 是否为仍有效的外部服务域名（未在本轮联网核验，不应改写成未确认的域名）？“Herd status”等 ~Herd~ 字样是否属于产品品牌展示？
