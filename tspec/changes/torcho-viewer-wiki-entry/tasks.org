@@ -7,9 +7,9 @@
 :ID: 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a
 :KIND: decision
 :OPTIONS: approve, revise, defer
-:REASON: 冻结 task-graph-design-wiki 全部任务未实施且 task_graph.* 删除提案、wiki-core-boundary 草案与冻结契约冲突
+:REASON: 上游 8a61232c/e7fdd66f/验收任务未完成，且 task_graph.* 删除提案与冻结任务 c67bc4de 冲突未裁决
 :END:
-外部裁决门：确认 torcho-spec 冻结 Change task-graph-design-wiki 的 Core（c7be87d4/1469ef27/e7fdd66f）、App active core 固定（8a61232c-cec6-42d2-8c69-2bc11ca47ab7）与 tspec（f7db223f/b820f36b/3cdbfd82/8b293cf3/36ed519d）任务均已实现、独立验收并合入主线；owner/Can 裁决 gpui-native-diagram-panel 删除 task_graph.* 与冻结任务 c67bc4de 的冲突，以及 wiki-core-boundary 草案冲突；决定新入口是否只到页面工具栏还是需要上游深链后继 delta。
+外部裁决门：2026-12-27 核对跨仓主线（~torcho-spec@35f81d07~、~torcho-core origin/master@c435eba9~），~task-graph-design-wiki~ 中 tspec 四项实施任务（~b820f36b~、~3cdbfd82~、~8b293cf3~、~36ed519d~）已 4/4 ~DONE~，Core ~wiki-core-boundary~ 已对齐冻结契约（~wcb00001~ ~DONE~、~wcb00002~ ~TODO~，冲突解除）。仍待完成：App active core 固定（~8a61232c-cec6-42d2-8c69-2bc11ca47ab7~）、Core 发布核验（~1469ef27~/~e7fdd66f~）与验收任务（~cd8b0c87~/~c67bc4de~）；并待 owner/Can 裁决 ~gpui-native-diagram-panel~ 删除 ~task_graph.*~ 与冻结任务 ~c67bc4de~ 的冲突，以及新入口是否只到页面工具栏还是需要上游深链后继 delta。
 ** Criteria
 核对上游合入 SHA、冻结任务仍为 DONE（在 torcho-spec 仓核实）及 owner/Can 对 task_graph.open 兼容路径与 wiki-core-boundary 处置的书面结论；覆盖 Scenario: 未获批删除旧命令时阻断集成验收。
 * TODO 让 App 会话启动链统一消费冻结的启动期 active core 结果

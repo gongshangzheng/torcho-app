@@ -8,7 +8,7 @@
 - 唯一内容源是已安装 ~torcho-core~ 内嵌的 ~docs/design-principles.org~，通过不连守护进程、不联网的 ~hc design-principles --json~ 输出（~schemaVersion~、~coreVersion~、64 位小写 ~contentSha256~、~content~）；每次打开或刷新重新读取（~GET /api/wiki~，~Cache-Control: no-store~），不缓存、不读本地副本。
 - App 侧只负责在启动时固定一次 active core：成功时传 ~--torcho-core <绝对路径>~ 与 ~TORCHO_TASK_GRAPH_CORE_MODE=app~（不设 ~TORCHO_TASK_GRAPH_CORE_STATUS~），失败时只传 ~TORCHO_TASK_GRAPH_CORE_MODE=app~ 与五个固定原因码之一（~active_core_unavailable~、~active_core_not_executable~、~active_core_outside_repository~、~wsl_guest_path_unsupported~、~active_core_fixed_failed~，绝不传路径），打开 Wiki 时不重新发现。冻结任务包括 App 固定逻辑 ~8a61232c-cec6-42d2-8c69-2bc11ca47ab7~ 和 App WKWebView 验收 ~c67bc4de-ad3d-49ab-be91-32cefdf17aed~（使用 ~task_graph.open~）。
 
-本 App Change 只补“前端入口可达性、宿主会话衔接、torcho-viewer 多视图与 209 新前端接入冲突”的 App 侧设计，不复制或改写冻结内容契约。已核实的跨仓冲突：Core ~gpui-native-diagram-panel~（已合入 Core ~origin/master~ 但任务全 ~TODO~）计划删除 App ~task_graph.*~ 且无别名；同时 Core 作者未跟踪草案 ~wiki-core-boundary~ 主张 Core 只传 Wiki 元数据、页面归 App/Research，与冻结契约把页面放在 ~tspec graph~ 工具栏直接冲突。冻结 Change 未经后继 delta 不得被静默修改。
+本 App Change 只补“前端入口可达性、宿主会话衔接、torcho-viewer 多视图与 209 新前端接入冲突”的 App 侧设计，不复制或改写冻结内容契约。2026-12-27 核对跨仓主线（~torcho-spec@35f81d07~、~torcho-core origin/master@c435eba9~）：torcho-spec 四项实施任务（~b820f36b~、~3cdbfd82~、~8b293cf3~、~36ed519d~）已 4/4 ~DONE~；Core ~wiki-core-boundary~ 已对齐冻结的 ~task-graph-design-wiki~（~wcb00001~ ~DONE~、~wcb00002~ ~TODO~），不再与“页面由 ~tspec graph~ 承载”冲突。仍待解决：Core ~gpui-native-diagram-panel~（0/6 ~DONE~）计划删除 App ~task_graph.*~ 且无别名，以及冻结任务 ~8a61232c~、~1469ef27~/~e7fdd66f~、~cd8b0c87~/~c67bc4de~ 尚未结清。冻结 Change 未经后继 delta 不得被静默修改。
 
 * What Changes
 
@@ -40,7 +40,7 @@
 * Open Questions
 
 - ~gpui-native-diagram-panel~ 计划无别名删除 ~task_graph.open/close/status~，而冻结任务 ~c67bc4de-ad3d-49ab-be91-32cefdf17aed~ 明确以 ~task_graph.open~ 做 WKWebView 验收。owner 与 Can 必须裁决：保留 ~task_graph.open~ 兼容别名、用 ~torcho_viewer.open~ 承接并在冻结 Change 归档前批准后继 delta 更新验收命令，还是先完成冻结 Wiki 再迁移。裁决前不得删除旧入口。
-- Core 作者未跟踪草案 ~wiki-core-boundary~（Core 只给元数据、App/Research 画页面）与已冻结的 ~task-graph-design-wiki~ 冲突。按边界规则本设计遵循已冻结契约，~wiki-core-boundary~ 只能作为待撤销或需正式变更冻结契约的冲突提案上报协调者。
+- Core ~wiki-core-boundary~（2026-12-27 核对 ~torcho-core origin/master@c435eba9~）已对齐已冻结的 ~task-graph-design-wiki~（以 ~docs/design-principles.org~ 为唯一源、页面由 ~tspec graph~ 承载；~wcb00001~ ~DONE~、~wcb00002~ ~TODO~），不再构成契约冲突。
 - 从新 React Flow block 或 ~torcho-viewer~ 点击“设计原则”是否只打开任务图宿主页面（用户在页面工具栏再点一次），还是要求冻结上游补充直达 Wiki 的 URL hash/启动参数契约？未获上游契约扩展前只做打开宿主页面与显式提示，不注入脚本模拟点击。
 - Windows 下 ~src/extensions/webview.rs~ 当前仅支持 macOS WKWebView；Wiki 在 Windows App 内嵌 WebView 的可用性与冻结 Change 的 Windows 浏览器验收分别记录，不能相互替代。
 - 跨仓基线同步（2026-12-27）：~torcho-spec@35f81d07~ 已合入 ~GET /api/fsms~、~GET /api/research~ 及 ~packages/spec-viz/src/viewer/main.tsx~ 的 viewer 接线（上游报告 54/54 通过）；~torcho-core@c435eba9~ 已将 ~web/task-graph-host/src/snapshotSource.ts~ 迁移至 ~torcho-spec/org-task-graph~（~loadProjectedOrgTaskGraph~，替换已退役的 ~tspec task graph~ CLI），并在 ~.torcho/tspec/fsms/~ 发布 7 份拆分基线 FSM。Wiki 内容契约仍以已冻结的 ~task-graph-design-wiki~（~GET /api/wiki~）为准，上述新增端点与主机迁移不改变 App 入口裁决门。

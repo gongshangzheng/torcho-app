@@ -3,12 +3,15 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* WAITING 裁决 peek 结束行为与 finished 菜单管理范围
+* DONE 裁决 peek 结束行为与 finished 菜单管理范围
 :PROPERTIES:
 :ID: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d
 :KIND: decision
 :OPTIONS: approve, revise, defer
+:BRANCH_approve: d1b5bf4d-4efd-48ca-80a1-87598df31837
+:DRIVER: orca
 :REASON: peek 结束行为、finished 菜单动作范围与非默认布局口径存在产品取舍，owner 未裁决前下游实现与验收任务保持等待。
+:HANDLE: peek-finished
 :END:
 owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[*]，无 Absent 占位，UI 不暴露双 state/status）：peek 目标进入 Exited 时自动关闭；Exited 行右键菜单仅允许只读动作（如复制 ID）；非默认布局继续隐藏 Exited。正式决策记录回写后推进下游任务。
 ** Criteria
@@ -19,10 +22,31 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :VERIFIER: intelligence
 :END:
 裁决记录明确 peek 结束策略、finished 菜单动作白名单与非默认布局口径；裁决前所有既有任务 DEPENDS_ON 本门且不进入实现。
+** Evidences
+*** [PASS] 2026-12-27T03:36:29.440Z Owner-approved decision recorded in decisions.yaml and proposal.org
+:PROPERTIES:
+:ID: 02c01e9b-d763-4ae4-bbfd-c9d345d9383d
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 8af80094a372ff4eed9caf6f6e11ba9ae90cd08e5ae240c28a6b1c7ecd2bd432
+:RECORDED_AT: 2026-12-27T03:36:29.440Z
+:END:
+Recorded approve decision in decisions.yaml (node_id 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d) matching the owner approval in the node body: unified single-state lifecycle (Working/Idle/Blocked/Exited/[*]), peek auto-closes when target enters Exited, Exited row context menu allows read-only actions only (copy ID), and non-default layouts keep hiding Exited. Aligned proposal.org Open Questions phrasing with the approved decision. Recorder: coordinator.
+*** [PASS] 2026-12-27T03:36:31.446Z Accepted by coordinator
+:PROPERTIES:
+:ID: 99d8b363-dd67-4273-98f1-1025213dad96
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 8af80094a372ff4eed9caf6f6e11ba9ae90cd08e5ae240c28a6b1c7ecd2bd432
+:RECORDED_AT: 2026-12-27T03:36:31.446Z
+:RECORDER: coordinator
+:END:
+Accepted by coordinator after independent verification.
 * TODO 发布 live 与 finished Core 终端并保持 live-only attach 集合
 :PROPERTIES:
 :ID: d1b5bf4d-4efd-48ca-80a1-87598df31837
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d
+:HANDLE: live-finished-core-live-only-attach
 :END:
 按候选 57c019f 更新 src/hc.rs（listed/listed_for/normalized）、src/window.rs（订阅循环使用 listed_for，terminals_listed 中 self.live 仅收 state == live）和 src/mods.rs（terminal_address 严格只放行 state == live）。补真实事件流测试：finished 保留旧 status 字段时 listed_for 与 self.live 分离、removed 清理、missed 全量替换、本地与远端机器前缀 parent 规范化。
 ** Criteria
@@ -38,6 +62,7 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :PROPERTIES:
 :ID: 85980e5c-5934-4f44-bbfd-5d054d598e84
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, d1b5bf4d-4efd-48ca-80a1-87598df31837
+:HANDLE: sheet-side-roles-helper-status
 :END:
 更新 defaults/mods/sheet-side-roles/agent-status.js、agents.js 与 row-menu.js，对齐统一单状态生命周期（Working/Idle/Blocked/Exited/[*]）：Exited helper 暗色显示 Exited、左键不 focus/peek、右键开只读菜单（仅复制 ID）；summarize 将 exited 成员从 aggregate 与 below.worst 同时排除，忽略残留旧 status；同步 defaults/AGENTS.md、src/SKILL.md 和 defaults/herdr.d.ts 注释。
 ** Criteria
@@ -53,6 +78,7 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :PROPERTIES:
 :ID: 6e6d0bcc-568c-463b-8ed3-b2f5abf80ddb
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, d1b5bf4d-4efd-48ca-80a1-87598df31837
+:HANDLE: 6e6d0bcc-568c-463b-8ed3-b2f5abf80ddb
 :END:
 覆盖无 parent finished、父为未显示普通终端、父记录已被 Core removed 但子仍在（漏父中间态）、多级 finished 中间节点下的后代与循环 parent 引用防护，确认不生成顶层 agent 行、不虚构父节点且 UI 不死循环。
 ** Criteria
@@ -67,6 +93,7 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :PROPERTIES:
 :ID: 4b3dd3ba-3682-4aac-b70c-df419aab20b8
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, d1b5bf4d-4efd-48ca-80a1-87598df31837, 85980e5c-5934-4f44-bbfd-5d054d598e84
+:HANDLE: terminals-peek
 :END:
 修改 defaults/mods/menu/main.js 使 Send back 父查找仅匹配 live 父记录；修改 defaults/mods/win98/dialog.js About 与任务计数仅计入 live 终端；修改 defaults/mods/peek/main.js 在目标进入 Exited（finished）时自动关闭并阻止 attach/keep；为非默认 agents/sheet-side 树补不回归测试。
 ** Criteria
@@ -81,6 +108,7 @@ owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[
 :PROPERTIES:
 :ID: acf06d39-6a3f-4a09-8a24-e7294a46283d
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, 6e6d0bcc-568c-463b-8ed3-b2f5abf80ddb, 4b3dd3ba-3682-4aac-b70c-df419aab20b8
+:HANDLE: gui
 :END:
 使用隔离 TORCHO_APP_CONFIG_DIR、隔离 Core socket 与合成父子代理流，先在隔离构建随后在安装到隔离目录的最终版本上验收 live/finished/removed/missed、左键与右键、无父/多级/缺父树、聚合状态与旁路菜单/About/peek 行为；与 213 合入后联合复跑。
 ** Criteria

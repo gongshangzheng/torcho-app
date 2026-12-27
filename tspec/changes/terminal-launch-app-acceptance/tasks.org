@@ -7,9 +7,9 @@
 :ID: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
 :KIND: decision
 :OPTIONS: approve, revise, defer
-:REASON: Core 结构化启动结果与超时契约未定稿且 place 兼容与未落位呈现待裁决
+:REASON: Core terminal-launch-timeout-placement 已完成；App place/pane 兼容、未落位呈现与 222/230 编号映射待裁决
 :END:
-外部裁决门：上游 Core terminal-launch-timeout-placement 等 Change 明确 launched/timeout/failed/unknown 终态不可被迟到证据覆盖的契约、cwd 缺失 vs 缺程序 vs EINTR 的结构化区分、无进程保证与超时默认；owner/Can 裁决 terminal.open 非法 place 是否报错、是否支持显式 pane 参数、已启动未落位进程的可见回退/收养呈现；协调者核对 Core 主索引（Core 侧修订）中 222 与 230 的编号映射（App 保持本事项 222 编号并保留依赖等待，不自行改号）。
+外部裁决门：Core 侧已于 2026-12-27（~torcho-core origin/master@c435eba9~）完成 ~terminal-launch-timeout-placement~（~state: completed~，2/2 ~DONE~：~tlt00001~、~tlt00002~）。仍待 owner/Can 裁决 ~terminal.open~ 非法 ~place~ 是否报错、是否支持显式 ~pane~ 参数、已启动未落位进程的可见回退/收养呈现，以及协调者核对 Core 主索引中 222 与 230 的编号映射（App 保持本事项 222 编号并保留依赖等待，不自行改号）。
 ** Criteria
 记录 Core 主线 commit 与结构化字段定义、owner/Can 对 place/pane/未落位呈现的批准结论及编号对齐说明；覆盖 Scenario: 非法 place 的处理有明确契约依据。
 * TODO 在 src/hc.rs 区分 NoReply/超时类型与按 attempt 标签只读对账
