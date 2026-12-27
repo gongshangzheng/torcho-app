@@ -39,8 +39,8 @@
 
 * Open Questions
 
-以下 owner 决策统一由首个 ~WAITING~ 决策门阻断，门未批准前所有实现/测试任务均保持 TODO 且直接依赖该门（~task next~ 返回 ~decision_pending~）：
+已于 2026-12-27 由 owner 裁决并写入决策节点 ~3411c4bd~（统一单状态生命周期 ~Working/Idle/Blocked/Exited/[*]~，无 ~Absent~ 占位，UI 不暴露双 ~state~ / ~status~）：
 
-- ~defaults/mods/peek/main.js:24~ 用 ~terminals().find(...)~ 会找到 finished 记录：对已经打开的 peek overlay 在子代理结束后是自动关闭，还是显示明确的“已结束”只读提示并禁用操作按钮？由 owner/设计复核确认，验收禁止其对 finished 发起成功 attach/keep。
-- 候选右键菜单动作是否对所有 finished helper 禁用“更改角色/颜色以外的管理动作”？本 Change 保持候选允许右键打开菜单与颜色/角色入口的行为，涉及写标签的菜单项由 Core 对 finished 目标的拒绝结果兜底并显示错误，不静默假装成功。
-- 非默认布局（~main~、~terminals~）的侧栏是否也需要展示 finished helper？候选明确不做，保持待 owner 后续另提需求。
+- peek 结束行为：已打开的 peek overlay 在目标进入 ~Exited~ 时自动关闭，禁止对 ~Exited~ 目标发起 attach/keep。
+- ~Exited~ 行右键菜单动作范围：仅允许只读动作（如复制 ID），不提供更改角色/颜色或其他写管理动作。
+- 非默认布局（~main~、~terminals~）：继续隐藏 ~Exited~ helper，后续如有需要另开 Change。

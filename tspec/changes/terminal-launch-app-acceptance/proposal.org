@@ -49,3 +49,4 @@
 - 上游 Core 错误细分契约：Core 何时把“cwd 不存在”“程序不存在”“EINTR/spawn 中断”“holder 无响应”用结构化字段区分（当前 ~spawn_failed~ 混用缺目录与缺程序）？若 Core 短期只给字符串，App 保守策略是除明确目录错误外一律不按 cwd 回退重试。
 - 超时与对账窗口：60s/180s 只是未提交候选的取值；最终本地/远端 ~terminal.run~ App 等待上限、超时后查询标签的宽限窗口与轮询/事件触发条件由上游 Change ~terminal-launch-timeout-placement~ 与 owner 确认。
 - 事项编号映射不一致：Core 作者的 ~design-233-core-master-index~ 把 222 映射到 ~core-executable-self-autostart~、把 230 映射到 ~terminal-launch-timeout-placement~；本任务书明确把 222 定义为“新建终端落位、超时、外盘问题的 App 侧验收”。本 Change 遵循本任务书编号，请协调者在总索引统一编号映射。
+- 上游基线更新（2026-12-27 核对 ~torcho-core origin/master@c435eba9~）：Core Change ~terminal-launch-timeout-placement~ 已达 ~state: completed~（2/2 ~DONE~：~tlt00001~、~tlt00002~）；App 侧 ~terminal.open~ 非法 ~place~ 处理、显式 ~pane~ 参数、已启动未落位进程呈现以及 222/230 编号映射仍待 owner/Can 裁决。

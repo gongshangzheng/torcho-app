@@ -1,0 +1,16 @@
+format_version: 2
+history:
+  - outcome: decided
+    node_id: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d
+    title: 裁决 peek 结束行为与 finished 菜单管理范围
+    question: owner 已批准统一单状态生命周期对齐（Working/Idle/Blocked/Exited/[*]，无 Absent 占位，UI
+      不暴露双 state/status）：peek 目标进入 Exited 时自动关闭；Exited 行右键菜单仅允许只读动作（如复制
+      ID）；非默认布局继续隐藏 Exited。正式决策记录回写后推进下游任务。
+    reason: peek 结束行为、finished 菜单动作范围与非默认布局口径存在产品取舍，owner 未裁决前下游实现与验收任务保持等待。
+    resume_state: Executing
+    selected_slug: approve
+    decision_reason: "owner approved unified single-state lifecycle: Exited closes
+      peek, Exited row context menu is read-only (copy ID only), non-default
+      layouts keep hiding Exited"
+    decider: planner_or_coordinator
+    decided_at: 2026-12-27T03:35:58.914Z
