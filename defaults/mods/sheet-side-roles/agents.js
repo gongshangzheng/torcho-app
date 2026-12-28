@@ -372,7 +372,7 @@ export class AgentList {
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         const headerHeight = typeof a.address === "string" && a.address.trim() ? 42 : 0;
-        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : (parent ? 389 : 358) + headerHeight,
+        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : (parent ? 429 : 398) + headerHeight,
           props: exited
             ? { roles: true, exited: true, address: a.address, terminalId: a.address, name: a.pane_name ?? "", roleLabel: role.label }
             : { roles: true, pane: a.pane, tab: a.tab, address: a.address, terminalId: a.address, name: a.pane_name ?? "", rest: paneRole?.rest ?? "",
@@ -447,7 +447,7 @@ export class AgentList {
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         const headerHeight = typeof k.address === "string" && k.address.trim() ? 42 : 0;
-        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : 224 + headerHeight,
+        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : 264 + headerHeight,
           props: { roles: true, helper: true, exited, address: k.address, terminalId: k.address, name: k.name ?? "", roleLabel: role.label } });
       })
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
