@@ -1,5 +1,6 @@
 // The right-click menu on an agent row: a colour tag, its role badge,
-// whether it is parked, and how long an idle agent waits before it parks itself.
+// whether it is parked, how long an idle agent waits before it parks itself,
+// and how to kill its terminal.
 // Opens from the row with { roles: true, pane, address, terminalId, name, rest,
 // parked, pinned, active, exited }, so it can act on the row it was opened from.
 
@@ -42,6 +43,8 @@ export class RowMenu {
         this.parkItem(),
         this.autoParkItem(),
       ]),
+      { kind: "separator" },
+      this.killItem(),
     ];
     this.at = Math.max(0, this.items().findIndex(item => item.kind === "role" && item.role.label === current?.label));
     this.focus = cx.focus_handle();
@@ -97,6 +100,16 @@ export class RowMenu {
     const next = PARK_TIMEOUTS[(PARK_TIMEOUTS.findIndex(option => option.min === timeout) + 1) % PARK_TIMEOUTS.length];
     const label = PARK_TIMEOUTS.find(option => option.min === timeout)?.label ?? "30 minutes";
     return { kind: "auto", icon: "archive", label: `Auto-park idle: ${label}`, action: () => setShared("agents.parkTimeoutMin", next.min) };
+  }
+
+  // Ends this row's terminal; without an address there is nothing to kill.
+  killItem() {
+    const address = typeof this.options.address === "string" && this.options.address.trim() ? this.options.address : null;
+    if (!address) return { kind: "kill", id: "row-kill", icon: "x", label: "Kill", disabled: true };
+    return { kind: "kill", id: "row-kill", icon: "x", label: "Kill", action: () => {
+      closeOverlay(props().overlay);
+      run("terminal.kill", { terminal: address });
+    } };
   }
 
   // Update the torcho.role label so both regular rows and pane-less helpers reflect

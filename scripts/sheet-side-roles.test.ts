@@ -424,7 +424,7 @@ test("existing top-level and helper menu items remain intact", () => {
     terminalId: "remote/t7",
     parent: null,
   }).render());
-  for (const id of ["agent-terminal-id", "agent-colors", "agent-role-E", "row-rename-tab", "row-nest", "row-park", "agent-row-auto"]) {
+  for (const id of ["agent-terminal-id", "agent-colors", "agent-role-E", "row-rename-tab", "row-nest", "row-park", "agent-row-auto", "row-kill"]) {
     expect(topIds).toContain(id);
   }
   expect(topIds).not.toContain("row-independent");
@@ -435,7 +435,7 @@ test("existing top-level and helper menu items remain intact", () => {
     address: "remote/t3",
     terminalId: "remote/t3",
   }).render());
-  for (const id of ["agent-terminal-id", "agent-colors", "agent-role-E"]) {
+  for (const id of ["agent-terminal-id", "agent-colors", "agent-role-E", "row-kill"]) {
     expect(helperIds).toContain(id);
   }
   for (const id of ["row-rename-tab", "row-nest", "row-independent", "row-park"]) {
@@ -468,7 +468,7 @@ test("agent and helper row right-click bind their own terminalId and height with
     mod: "sheet-side-roles",
     kind: "popup",
     width: 268,
-    height: 400,
+    height: 440,
     props: { roles: true, address: "remote/t7", terminalId: "remote/t7", parent: null },
   });
 
@@ -485,7 +485,7 @@ test("agent and helper row right-click bind their own terminalId and height with
   ).node as Node;
   nestedRow.mouseDown!.right(null, cx);
   expect(overlays.at(-1)).toMatchObject({
-    height: 431,
+    height: 471,
     props: { roles: true, address: "t1", terminalId: "t1", parent: "t0" },
   });
 
@@ -502,7 +502,7 @@ test("agent and helper row right-click bind their own terminalId and height with
   ).node as Node;
   blankRow.mouseDown!.right(null, cx);
   expect(overlays.at(-1)).toMatchObject({
-    height: 358,
+    height: 398,
     props: { roles: true, address: "   ", terminalId: "   " },
   });
 
@@ -520,6 +520,20 @@ test("agent and helper row right-click bind their own terminalId and height with
     props: { roles: true, helper: true, exited: true, address: "remote/t3", terminalId: "remote/t3" },
   });
 
+  const liveHelperRow = list.subRow(
+    theme,
+    "t1",
+    { terminal: { address: "remote/t3", state: "live", name: "live-helper", labels: {} }, state: "idle", lines: ["└"] },
+    "t2",
+    new Map(),
+    true,
+  ).node as Node;
+  liveHelperRow.mouseDown!.right(null, cx);
+  expect(overlays.at(-1)).toMatchObject({
+    height: 306,
+    props: { roles: true, helper: true, exited: false, address: "remote/t3", terminalId: "remote/t3" },
+  });
+
   const blankHelperRow = list.subRow(
     theme,
     "t1",
@@ -530,12 +544,78 @@ test("agent and helper row right-click bind their own terminalId and height with
   ).node as Node;
   blankHelperRow.mouseDown!.right(null, cx);
   expect(overlays.at(-1)).toMatchObject({
-    height: 224,
+    height: 264,
     props: { roles: true, helper: true, exited: false, address: " \t ", terminalId: " \t " },
   });
 
-  expect(calls).toEqual(["stop_propagation", "stop_propagation", "stop_propagation", "stop_propagation", "stop_propagation"]);
+  expect(calls).toEqual(["stop_propagation", "stop_propagation", "stop_propagation", "stop_propagation", "stop_propagation", "stop_propagation"]);
   expect(runs).toEqual([]);
+});
+
+test("live row Kill closes the menu and kills that row's terminal", () => {
+  const { menu, render, cx, state } = createRowMenu({
+    roles: true,
+    pane: "p1",
+    tab: "tab-1",
+    address: "remote/t7",
+    terminalId: "remote/t7",
+  });
+  const items = menu.items();
+  expect(items.at(-2)).toEqual({ kind: "separator" });
+  expect(items.at(-1)).toMatchObject({ kind: "kill", id: "row-kill", label: "Kill" });
+
+  const tree = render();
+  const kill = findById(tree, "row-kill")!;
+  expect(kill).not.toBeNull();
+  expect(textOf(kill)).toBe("Kill");
+  expect((kill.children[0] as Node).src).toBe("mods/workspace-chrome/x.svg");
+  expect(kill.textColor).toBe(theme.foreground);
+  kill.click!(null, cx);
+  expect(state.closed).toEqual(["row-menu-overlay"]);
+  expect(state.runs).toEqual([["terminal.kill", { terminal: "remote/t7" }]]);
+});
+
+test("live helper row Kill targets the helper's own terminal and leaves parent actions out", () => {
+  const { render, cx, state } = createRowMenu({
+    roles: true,
+    helper: true,
+    exited: false,
+    address: "remote/t3",
+    terminalId: "remote/t3",
+  });
+  const tree = render();
+  const kill = findById(tree, "row-kill")!;
+  expect(kill).not.toBeNull();
+  expect(textOf(kill)).toBe("Kill");
+  for (const id of ["row-rename-tab", "row-nest", "row-independent", "row-park"]) {
+    expect(findById(tree, id)).toBeNull();
+  }
+  kill.click!(null, cx);
+  expect(state.closed).toEqual(["row-menu-overlay"]);
+  expect(state.runs).toEqual([["terminal.kill", { terminal: "remote/t3" }]]);
+});
+
+test("row Kill is disabled without an address and keyboard navigation skips it", () => {
+  const { menu, render, cx, state } = createRowMenu({
+    roles: true,
+    address: "  \t ",
+    terminalId: "  \t ",
+  });
+  const tree = render();
+  const kill = findById(tree, "row-kill")!;
+  expect(kill).not.toBeNull();
+  expect(kill.textColor).toBe(theme.dim);
+  expect(kill.cursor).toBeUndefined();
+  kill.click!(null, cx);
+  expect(state.runs).toEqual([]);
+  expect(state.closed).toEqual([]);
+
+  const items = menu.items();
+  const killIndex = items.findIndex(item => item.id === "row-kill");
+  const next = menu.step(0, -1);
+  expect(next).not.toBe(killIndex);
+  expect(items[next].kind).not.toBe("separator");
+  expect(items[next].disabled).toBeUndefined();
 });
 
 // --- Wave 21: Unified single-state lifecycle tests ---
@@ -706,7 +786,7 @@ test("exited RowMenu is strictly read-only and only allows copying Torcho Termin
   const ids = collectIds(tree);
   expect(textOf(findById(tree, "agent-terminal-id")!)).toContain("Torcho Terminal ID");
   expect(textOf(findById(tree, "agent-terminal-id")!)).toContain("remote/t7");
-  for (const forbidden of ["agent-colors", "agent-role-E", "row-rename-tab", "row-nest", "row-independent", "row-park", "agent-row-auto"]) {
+  for (const forbidden of ["agent-colors", "agent-role-E", "row-rename-tab", "row-nest", "row-independent", "row-park", "agent-row-auto", "row-kill"]) {
     expect(ids).not.toContain(forbidden);
   }
   findById(tree, "agent-terminal-copy")!.click!(null, cx);

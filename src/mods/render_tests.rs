@@ -700,9 +700,10 @@ fn sheet_side_roles_row_menu_renders_terminal_id_header(cx: &mut TestAppContext)
         assert!(tree.contains(":id[Str(\"agent-terminal-copy\")]"), "{tree}");
         assert!(tree.contains("mods/workspace-chrome/files.svg"), "{tree}");
         assert!(tree.contains(":tooltip[Str(\"Copy terminal ID\")]"), "{tree}");
-        for id in ["agent-role-E", "row-rename-tab", "row-nest", "row-park"] {
+        for id in ["agent-role-E", "row-rename-tab", "row-nest", "row-park", "row-kill"] {
             assert!(tree.contains(id), "missing {id}: {tree}");
         }
+        assert!(tree.contains("Kill"), "missing Kill label: {tree}");
     }
 
     let mut helper_values = fixture(
@@ -723,6 +724,7 @@ fn sheet_side_roles_row_menu_renders_terminal_id_header(cx: &mut TestAppContext)
     for omitted in ["row-rename-tab", "row-nest", "row-independent", "row-park"] {
         assert!(!helper_tree.contains(omitted), "helper must omit {omitted}: {helper_tree}");
     }
+    assert!(helper_tree.contains("row-kill"), "helper must keep Kill: {helper_tree}");
 
     for invalid in [json!(null), json!(""), json!("  \t\n "), json!(42), json!({})] {
         let mut values = fixture(
@@ -761,6 +763,22 @@ fn sheet_side_roles_row_menu_renders_terminal_id_header(cx: &mut TestAppContext)
     assert!(!missing_tree.contains("agent-terminal-id"), "{missing_tree}");
     assert!(!missing_tree.contains("agent-terminal-copy"), "{missing_tree}");
     assert!(!missing_tree.contains("Torcho Terminal ID"), "{missing_tree}");
+
+    let mut exited = fixture(
+        true,
+        json!({
+            "overlay": "o5",
+            "roles": true,
+            "exited": true,
+            "address": "remote/t3",
+            "terminalId": "remote/t3",
+        }),
+        updates("current", "current"),
+    );
+    exited.insert("checking".into(), json!(true));
+    let exited_tree = describe_with_values(cx, &staged, "mods/sheet-side-roles", exited, None).unwrap();
+    assert!(!exited_tree.contains("row-kill"), "exited menu must not offer Kill: {exited_tree}");
+    assert!(!exited_tree.contains("Kill"), "exited menu must not name Kill: {exited_tree}");
 }
 
 /// A mod's localStorage write lands on the executor; one that lands after the
