@@ -22,6 +22,13 @@
 修改 distribution/install.ps1：暂存阶段验证归档顶层相对路径无绝对路径/.. 逃逸、SHA-256 匹配、torcho-app/torcho-app.exe 与 uninstall.ps1 存在；提交阶段进入 RollingBack 补偿恢复原 $dir、旧快捷方式与已改动的 DisplayVersion（校验有效后落回 Installed，不进 Partial），首次安装无旧根且清洁清理时落回 Absent，仅残余且保留恢复入口时进 Partial，并向调用方抛 torcho: 前缀非零错误。保留 DoNotExpandEnvironmentNames 的 PATH 类型保护、大小写/尾斜杠去重、同源纯 URL 才加 src=install|reinstall 查询参数，以及已有 Core 时不下载/覆盖 Core、Core 安装失败不回滚 App。按 WAITING 门裁决落实缺 uninstall.ps1 与 RegisterVersion 失败策略。
 ** Criteria
 覆盖 Scenario: 干净非管理员环境全新安装、Scenario: 非 x64 或损坏归档不产生半安装、Scenario: 重命名后 Move 失败自动回滚旧安装、Scenario: 首次安装提交失败清洁回退到未安装态、Scenario: 旧版运行中重装或升级，并在隔离 PowerShell 5.1 与 7 测试夹具通过；本阶段任务保持 TODO 直到实跑。
+** Evidences
+*** Code-only audit recorded; blocked on decision gate 8f1a6ad5 and Windows runner
+:PROPERTIES:
+:ID: 52bb9ddb-7cb1-4945-91e4-4f0c2184acd7
+:SLUG: code-only-audit-blocked-on-gate-and-windows
+:END:
+Audited distribution/install.ps1, distribution/uninstall.ps1, scripts/install-windows.ps1, scripts/test-install-windows.ps1, scripts/test-uninstall-windows.ps1, scripts/test_distribution.py, and README.md. No JS/TS tests exist for this change and no unambiguous standalone JS/TS fixes apply without resolving decision gate 8f1a6ad5. Remaining gaps await owner decisions and Windows PowerShell 5.1/7 execution: distribution/install.ps1 lines 61-64 lack atomic rollback and lines 75-78 skip missing uninstall.ps1, distribution/uninstall.ps1 lines 29-30 still use $name.old*/$name.new* wildcards, and README.md line 106 still describes hourly automatic updates while HERDR_APP_RELEASE routing is undecided. Status remains TODO.
 * TODO 收窄暂存与 .old/.new 清理归属规则并补诱饵目录回归
 :PROPERTIES:
 :ID: 9f437837-55dd-4a61-87bd-f5b60f17f6e5

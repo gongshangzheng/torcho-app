@@ -396,8 +396,6 @@ fn usual_dirs(home: &Path) -> Vec<PathBuf> {
     ];
     if cfg!(target_os = "macos") {
         dirs.push(home.join(".local/share/torcho-core/current/Contents/MacOS"));
-        // Older herdr-core installers kept the bundle under herdr-core.
-        dirs.push(home.join(".local/share/herdr-core/current/Contents/MacOS"));
     }
     dirs
 }
@@ -612,7 +610,8 @@ mod tests {
         let dir = home.join(".local/share/torcho-core/current/Contents/MacOS");
         let legacy = home.join(".local/share/herdr-core/current/Contents/MacOS");
         let dirs = usual_dirs(home);
-        assert_eq!(&dirs[dirs.len() - 2..], &[dir.clone(), legacy]);
+        assert_eq!(dirs.last(), Some(&dir));
+        assert!(!dirs.contains(&legacy));
         assert_eq!(names(&dir)[0], dir.join("herdr-core"));
     }
 

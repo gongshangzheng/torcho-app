@@ -20,6 +20,12 @@
 :SLUG: stale-core-bundle-fallback-removed-cargo-tests-pending
 :END:
 Removed the stale $HOME/.local/share/herdr-core/Herdr Core.app discovery fallback and its usual_dirs test reference in src/core_bin.rs, and aligned the task-graph extension data_contract in src/extensions/task_graph.rs to ~tspec graph~ snapshot JSON. Cargo tests have not been run in this code-only phase. This decision gate stays WAITING for the remaining App brand allowlist decisions.
+*** Obsolete herdr-core/current bundle fallback removed; Cargo tests pending
+:PROPERTIES:
+:ID: 33917cf1-7909-4f05-900b-df41100ba95d
+:SLUG: obsolete-herdr-core-current-fallback-removed
+:END:
+Removed the remaining obsolete $HOME/.local/share/herdr-core/current/Contents/MacOS discovery fallback from usual_dirs in src/core_bin.rs and updated the_independent_core_bundle_is_a_discovery_fallback to assert that only $HOME/.local/share/torcho-core/current/Contents/MacOS is discovered. Kept bundle_completion_skips_managed_and_system_paths negative assertion unchanged. Cargo tests were not run while nuckelavee holds the serial Cargo lock; this gate stays WAITING for App brand allowlist decisions.
 
 * TODO 实现双仓上下文白名单静态品牌审计与技术标识不变量测试
 :PROPERTIES:
