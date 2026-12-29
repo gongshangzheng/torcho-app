@@ -64,6 +64,12 @@ Accepted by coordinator after independent verification.
 :SLUG: code-only-implementation-recorded-cargo-tests-pending
 :END:
 Completed the two-test gap for d1b5bf4d in src/hc.rs and src/window.rs: finished terminals retain a stale working status while live_for and self.live exclude them, listed_for and published_terminals keep them, and terminal_address still rejects them. Cargo tests have not been run in this code-only phase.
+*** Code-only coverage completed for expired finished removal, FSM transitions, and non-string state; Cargo tests pending
+:PROPERTIES:
+:ID: 96d4d19d-e956-4183-8393-88b928989efa
+:SLUG: code-only-fsm-expired-finished-and-state-gating
+:END:
+Production code for d1b5bf4d was already landed in src/hc.rs (listed/listed_for/normalized), src/window.rs (listed_for subscription loop and live-only self.live in terminals_listed), and src/mods.rs (strict state == "live" in terminal_address). Added remaining code-only unit test coverage for expired finished record removal, subagent-visibility FSM transitions (Working/Idle/Blocked/Exited/[*] including stale working/blocked status and missed replacement), matching local-id/host-alpha parent normalization across live_for and listed_for, null/non-string state rejection in terminal_address and terminals_listed, and live->finished->removed transitions in window.rs. Note: src/hc.rs apply() allows a lost event to set state back to "live" on any existing record; left untouched as Core protocol behavior. Cargo tests were not run because nuckelavee holds the serial Cargo lock.
 
 
 * TODO 在 sheet-side-roles 渲染结束 helper 并修正残留 status 聚合漏判

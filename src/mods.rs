@@ -2279,12 +2279,16 @@ mod tests {
                 {"address":"t1", "state":"live"},
                 {"address":"t2", "state":"finished"},
                 {"address":"t3", "state":""},
+                {"address":"t4", "state":null},
+                {"address":"t5", "state":1},
                 {"address":"peer.test/t7", "state":"live"},
                 {"address":"t8"}
             ]));
             assert_eq!(terminal_address("t1", "t9").as_deref(), Some("t1"));
             assert_eq!(terminal_address("t2", "t9"), None, "finished terminals are not attach targets");
             assert_eq!(terminal_address("t3", "t9"), None, "empty state is not live");
+            assert_eq!(terminal_address("t4", "t9"), None, "null state is not live");
+            assert_eq!(terminal_address("t5", "t9"), None, "non-string state is not live");
             assert_eq!(terminal_address("peer.test/t7", "t9").as_deref(), Some("peer.test/t7"));
             assert_eq!(terminal_address("t8", "t9"), None, "missing state is not live");
         }).join().unwrap();

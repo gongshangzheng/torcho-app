@@ -8497,6 +8497,20 @@ export default class TestSettings extends Settings {
         cx.update(|window, cx| view.update(cx, |this, cx| {
             this.terminals_listed(json!({"terminals": [
                 {"address": "t1", "state": "live", "status": null, "argv": [], "labels": {}},
+                {"address": "t3", "state": "live", "status": {"state": "working"}, "argv": [], "parent": "t1", "labels": {}},
+                {"address": "t4", "state": null, "status": null, "argv": [], "labels": {}},
+                {"address": "t5", "state": 1, "status": null, "argv": [], "labels": {}}
+            ]}), window, cx);
+            assert!(this.live.contains_key("t1"));
+            assert!(this.live.contains_key("t3"));
+            assert!(!this.live.contains_key("t4"), "null state is not attachable");
+            assert!(!this.live.contains_key("t5"), "non-string state is not attachable");
+            assert_eq!(crate::mods::terminal_address("t3", "t9").as_deref(), Some("t3"));
+            assert_eq!(crate::mods::terminal_address("t4", "t9"), None, "null state is not a link target");
+            assert_eq!(crate::mods::terminal_address("t5", "t9"), None, "non-string state is not a link target");
+
+            this.terminals_listed(json!({"terminals": [
+                {"address": "t1", "state": "live", "status": null, "argv": [], "labels": {}},
                 {"address": "t3", "state": "finished", "status": {"state": "working"}, "argv": [], "parent": "t1", "labels": {},
                  "reason": "exited", "exit_code": 0, "finished_ms": 1700000000000i64}
             ]}), window, cx);
@@ -8511,6 +8525,16 @@ export default class TestSettings extends Settings {
             assert_eq!(published[1]["report"]["state"], "working", "mods keep the raw status report for a finished terminal");
             assert_eq!(crate::mods::terminal_address("t3", "t9"), None, "finished addresses are not link targets");
             assert_eq!(crate::mods::terminal_address("t1", "t9").as_deref(), Some("t1"));
+
+            this.terminals_listed(json!({"terminals": [
+                {"address": "t1", "state": "live", "status": null, "argv": [], "labels": {}}
+            ]}), window, cx);
+            let after_remove = crate::mods::published_terminals();
+            let after_states: Vec<(&str, &str)> = after_remove.as_array().unwrap().iter()
+                .map(|t| (t["address"].as_str().unwrap(), t["state"].as_str().unwrap())).collect();
+            assert_eq!(after_states, [("t1", "live")], "removing a finished record drops it from mods");
+            assert!(this.live.contains_key("t1"));
+            assert!(!this.live.contains_key("t3"));
         }));
     }
 

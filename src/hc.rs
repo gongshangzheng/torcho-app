@@ -901,16 +901,86 @@ mod tests {
         let lines = EventLines::new(&json!({"terminals": [
             {"address": "beta/t2", "state": "live", "parent": "host-local/t1"},
             {"address": "beta/t3", "state": "finished", "parent": "host-local/t1"},
-            {"address": "t4", "state": "finished", "parent": "alpha-id/t5"}
+            {"address": "t4", "state": "finished", "parent": "alpha-id/t5"},
+            {"address": "t6", "state": "live", "parent": "local-id/t1"},
+            {"address": "t7", "state": "finished", "parent": "local-id/t1"},
+            {"address": "t8", "state": "live", "parent": "host-alpha/t5"},
+            {"address": "t9", "state": "finished", "parent": "host-alpha/t5"}
         ]}));
         let hello = json!({"core": {"id": "local-id", "name": "host-local"}});
         let machines = json!({"machines": [{"name": "alpha", "id": "alpha-id", "host": "host-alpha"}]});
         let listed = lines.listed_for(&hello, &machines);
+        let live = lines.live_for(&hello, &machines);
         let terminals = listed["terminals"].as_array().unwrap();
-        assert_eq!(terminals.len(), 3, "finished records are included");
+        let live_terminals = live["terminals"].as_array().unwrap();
+        assert_eq!(terminals.len(), 7, "finished records are included");
+        assert_eq!(live_terminals.len(), 3, "live_for excludes finished records");
         assert_eq!(terminals[1]["parent"], "t1");
+        assert_eq!(terminals[1]["parent"], live_terminals[0]["parent"]);
         assert_eq!(terminals[2]["parent"], "alpha/t5");
-        assert_eq!(lines.live_for(&hello, &machines)["terminals"].as_array().unwrap().len(), 1);
+        assert_eq!(terminals[4]["parent"], "t1");
+        assert_eq!(terminals[4]["parent"], live_terminals[1]["parent"]);
+        assert_eq!(terminals[6]["parent"], "alpha/t5");
+        assert_eq!(terminals[6]["parent"], live_terminals[2]["parent"]);
+    }
+
+    #[test]
+    fn subagent_visibility_lifecycle_and_expired_finished_removal() {
+        let event = |seq: u64, kind: &str, t: &str, data: Value| {
+            format!("{}\n", json!({"method": "event", "params": {"seq": seq, "type": kind, "terminal": t, "data": data}}))
+        };
+        let status = |state: &str| json!({"status": {"state": state}, "records": {}, "reported": true});
+        let finished = || json!({"reason": "exited", "exit_code": 0, "signal": null, "finished_ms": 1});
+        let addresses = |value: Value| {
+            value["terminals"].as_array().unwrap().iter().map(|t| t["address"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let record = |lines: &EventLines, addr: &str| {
+            lines.listed()["terminals"].as_array().unwrap().iter().find(|t| t["address"] == addr).cloned().unwrap()
+        };
+        let hello = json!({"core": {"id": "local-id", "name": "host-local"}});
+        let machines = json!({"machines": []});
+        let mut lines = EventLines::new(&json!({"seq": 1, "terminals": [
+            {"address": "t0", "state": "finished", "title": "", "labels": {}, "status": {"state": "working"}, "reason": "exited", "exit_code": 0, "signal": null, "finished_ms": 1},
+            {"address": "t1", "state": "live", "title": "", "labels": {}, "status": {"state": "working"}, "foreground": {"pid": 7, "name": "vim"}},
+            {"address": "t2", "state": "live", "title": "", "labels": {}, "status": {"state": "idle"}},
+            {"address": "t3", "state": "live", "title": "", "labels": {}, "status": {"state": "blocked"}}
+        ]}));
+        assert_eq!(addresses(lines.live_for(&hello, &machines)), ["t1", "t2", "t3"], "initial finished record is not live");
+        assert_eq!(addresses(lines.listed_for(&hello, &machines)), ["t0", "t1", "t2", "t3"], "initial finished record reaches mods");
+
+        // Working -> Idle -> Blocked -> Working -> Exited, plus Idle -> Exited and Blocked -> Exited.
+        lines.push(event(2, "status", "t1", status("idle")).as_bytes());
+        assert_eq!(record(&lines, "t1")["status"]["state"], "idle");
+        lines.push(event(3, "status", "t1", status("blocked")).as_bytes());
+        assert_eq!(record(&lines, "t1")["status"]["state"], "blocked");
+        lines.push(event(4, "status", "t1", status("working")).as_bytes());
+        assert_eq!(record(&lines, "t1")["status"]["state"], "working");
+        lines.push(event(5, "finished", "t1", finished()).as_bytes());
+        lines.push(event(6, "finished", "t2", finished()).as_bytes());
+        lines.push(event(7, "finished", "t3", finished()).as_bytes());
+
+        assert!(addresses(lines.live_for(&hello, &machines)).is_empty(), "all exited records leave live_for");
+        assert_eq!(addresses(lines.listed_for(&hello, &machines)), ["t0", "t1", "t2", "t3"]);
+        let t1 = record(&lines, "t1");
+        assert_eq!(t1["state"], "finished");
+        assert_eq!(t1["status"]["state"], "working", "stale working status remains on finished record");
+        assert!(t1["foreground"].is_null(), "finished clears foreground");
+        assert_eq!(record(&lines, "t2")["status"]["state"], "idle");
+        assert_eq!(record(&lines, "t3")["status"]["state"], "blocked", "stale blocked status remains on finished record");
+
+        // Exited -> [*] via removed event for an expired finished record.
+        lines.push(event(8, "removed", "t1", json!({})).as_bytes());
+        assert_eq!(addresses(lines.listed()), ["t0", "t2", "t3"], "removed drops the expired finished record");
+        assert!(addresses(lines.live()).is_empty());
+
+        // Exited -> [*] via missed atomic snapshot replacement.
+        let missed = format!("{}\n", json!({"method": "missed", "params": {"seq": 20, "terminals": [
+            {"address": "t9", "state": "live", "title": "", "labels": {}, "status": null}
+        ]}}));
+        let got = lines.push(missed.as_bytes());
+        assert!(got.terminals && got.docs);
+        assert_eq!(addresses(lines.live()), ["t9"]);
+        assert_eq!(addresses(lines.listed()), ["t9"]);
     }
 
     #[test]
