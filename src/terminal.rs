@@ -2035,7 +2035,7 @@ fn key_bytes_with_alt_override(vt: &mut vt::Vt, ev: &KeyDownEvent, force_alt: bo
     let m = k.modifiers;
     // libghostty leaves these aliases to fixterms, but GPUI drops their
     // control text. Legacy needs explicit aliases; negotiated modes keep the chord.
-    if !vt.win32.on && vt.kitty_keyboard_flags() == 0 && m.control && !m.alt && !m.platform && !m.function {
+    if vt.kitty_keyboard_flags() == 0 && m.control && !m.alt && !m.platform && !m.function {
         let alias = match k.key.as_str() {
             "[" if !m.shift => Some((GHOSTTY_KEY_BRACKET_LEFT, GHOSTTY_KEY_ESCAPE)),
             "i" if !m.shift => Some((GHOSTTY_KEY_I, GHOSTTY_KEY_TAB)),
@@ -2043,13 +2043,21 @@ fn key_bytes_with_alt_override(vt: &mut vt::Vt, ev: &KeyDownEvent, force_alt: bo
             _ => None,
         };
         if let Some((key, alias)) = alias {
-            let legacy = vt.encode_key(alias, 0, 0, None, None);
+            // ConPTY combines a bare Escape with the next key as an Alt chord.
+            let legacy = if vt.win32.on && alias == GHOSTTY_KEY_ESCAPE {
+                crate::win32_keys::escape(false, false, false)
+            } else {
+                vt.encode_key(alias, 0, 0, None, None)
+            };
             return Some(control_alias_bytes(vt, key, &k.key, false, legacy));
         }
         if matches!(k.key.as_str(), "-" | "_") {
             let shifted = m.shift || k.key == "_";
             let text = if shifted { "_" } else { "-" };
             return Some(control_alias_bytes(vt, GHOSTTY_KEY_MINUS, text, shifted, vec![0x1f]));
+        }
+        if k.key == "/" && !m.shift {
+            return Some(control_alias_bytes(vt, GHOSTTY_KEY_SLASH, "/", false, vec![0x1f]));
         }
     }
     if vt.win32.on && vt.kitty_keyboard_flags() == 0 {
@@ -6259,6 +6267,71 @@ mod tests {
                 assert_eq!(key_bytes(&mut vt, &press(spec, typed)).as_deref(), Some(expected), "{spec}, typed={typed:?}, setup={setup:?}");
             }
         }
+    }
+
+    #[test]
+    fn slash_control_alias_respects_modify_other_keys_and_kitty() {
+        for (setup, expected) in [
+            (b"".as_slice(), b"\x1f".as_slice()),
+            (b"\x1b[>4;1m", b"\x1f"),
+            (b"\x1b[>4;2m", b"\x1b[27;5;47~"),
+            (b"\x1b[>4;2m\x1b[>4;0m", b"\x1f"),
+            (b"\x1b[>1u", b"\x1b[47;5u"),
+            (b"\x1b[>9u", b"\x1b[47;5u"),
+            (b"\x1b[>4;2m\x1b[>1u", b"\x1b[47;5u"),
+        ] {
+            let mut vt = Vt::new(20, 3);
+            vt.write(setup);
+            assert_eq!(key_bytes(&mut vt, &press("ctrl-/", None)).as_deref(), Some(expected), "setup={setup:?}");
+        }
+        let mut vt = Vt::new(20, 3);
+        vt.write(b"\x1b[>1u");
+        assert_eq!(key_bytes(&mut vt, &press("ctrl-shift-/", None)).as_deref(), Some(b"\x1b[47;6u".as_slice()));
+    }
+
+    #[test]
+    fn control_aliases_survive_win32_input_mode_without_kitty() {
+        let win32_esc = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_".as_slice();
+        for (setup, expected) in [
+            (
+                b"\x1b[?9001h".as_slice(),
+                [win32_esc, b"\t", b"\r", b"\x1f", b"\x1f", b"\x1f", b"\x1f"],
+            ),
+            (
+                b"\x1b[?9001h\x1b[>4;2m".as_slice(),
+                [
+                    b"\x1b[27;5;91~".as_slice(),
+                    b"\x1b[27;5;105~",
+                    b"\x1b[27;5;109~",
+                    b"\x1b[27;5;45~",
+                    b"\x1b[27;6;95~",
+                    b"\x1b[27;6;95~",
+                    b"\x1b[27;5;47~",
+                ],
+            ),
+            (
+                b"\x1b[?9001h\x1b[>1u".as_slice(),
+                [
+                    b"\x1b[91;5u".as_slice(),
+                    b"\x1b[105;5u",
+                    b"\x1b[109;5u",
+                    b"\x1b[45;5u",
+                    b"\x1b[45;6u",
+                    b"\x1b[45;6u",
+                    b"\x1b[47;5u",
+                ],
+            ),
+        ] {
+            let mut vt = Vt::new(20, 3);
+            vt.write(setup);
+            for (spec, want) in ["ctrl-[", "ctrl-i", "ctrl-m", "ctrl--", "ctrl-_", "ctrl-shift--", "ctrl-/"].into_iter().zip(expected) {
+                assert_eq!(key_bytes(&mut vt, &press(spec, None)).as_deref(), Some(want), "{spec}, setup={setup:?}");
+            }
+        }
+        let mut vt = Vt::new(20, 3);
+        vt.write(b"\x1b[?9001h");
+        assert_eq!(key_bytes(&mut vt, &press("ctrl-[", None)).as_deref(), Some(win32_esc));
+        assert_eq!(key_bytes(&mut vt, &press("x", Some("x"))).as_deref(), Some(b"x".as_slice()));
     }
 
     #[test]
