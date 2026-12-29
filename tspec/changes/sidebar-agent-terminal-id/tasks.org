@@ -23,6 +23,13 @@
 在 agents.js 的 agent 行与 helper 行右键 props 中传各自的 terminalId（a.address / k.address）并按地址存在与否增加弹窗高度；在 row-menu.js 的 agent-colors 色板之前渲染 agent-terminal-id、agent-terminal-value（截断显示+完整 tooltip）与 agent-terminal-copy，使用 workspace-chrome files/check 图标。标签文案与空白字符串策略按 owner 裁决结果落实测试。
 ** Criteria
 Bun 测试与 render 测试验证 agent-terminal-id 位于 agent-colors 之前、远程地址 remote/t7 原样显示与提示、无效 terminalId（undefined/null/空串/纯空白/非字符串）不渲染头部和复制按钮且无多余分隔线；覆盖 Scenario: Right-click a remote terminal row、Scenario: Right-click a non-focused agent while another terminal is focused、Scenario: Missing or invalid terminalId renders no copy affordance、Scenario: 无父顶层行头部位于左上且既有菜单项完整、Scenario: Header label comes from approved brand parameter。
+** Evidences
+*** Code-only JS coverage verified; decision gate and GUI acceptance pending
+:PROPERTIES:
+:ID: d76b588b-ddab-4194-9c4c-75e62f1d930a
+:SLUG: code-only-js-coverage-verified-gate-and-gui-pending
+:END:
+Audited defaults/mods/sheet-side-roles/{row-menu,agents}.js and scripts/sheet-side-roles.test.ts against d650d4ea and f2c2ce19: row-menu.js already renders agent-terminal-id above agent-colors using "Torcho Terminal ID", trims terminalId, hides the header on missing/blank/non-string values, writes only the trimmed ID with stop_propagation without closing the overlay, swaps to check.svg/"Copied", resets on reopen, and stays read-only when exited; agents.js binds each row's own terminalId and height without triggering focus/peek. Existing tests in scripts/sheet-side-roles.test.ts cover these behaviors. Left d08eab97 WAITING (no formal decision record yet), kept TODO status unchanged, and left Cargo/render tests and installed GUI clipboard acceptance pending.
 
 * TODO 精确复制目标 ID、保持菜单并保留既有菜单项限制
 :PROPERTIES:

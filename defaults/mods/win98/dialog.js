@@ -5,7 +5,7 @@
 //   run       Run...: a command line in a new tab
 //   shutdown  Shut Down Torcho: stand by, shut down, restart, MS-DOS mode
 //   logoff    back to the main layout
-//   about     About Herdr 98
+//   about     About Torcho 98
 //   taskman   Close Program: every terminal, End Task kills it
 //   display   Display Properties: scale, desktop color, sounds, assistant
 //   datetime  Date/Time Properties

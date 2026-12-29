@@ -39,6 +39,13 @@ Removed the stale $HOME/.local/share/herdr-core/Herdr Core.app discovery fallbac
 核对 scripts/package 的 Torcho.app/dev.torcho.app、Windows 归档内 torcho-app.exe 与 uninstall.ps1、Install/Register-TorchoUninstall 的 DisplayName/快捷方式/图标路径及 install.ps1/install.sh 的 torcho: 错误前缀；同步 README、defaults/AGENTS.md、src/SKILL.md 品牌说明。
 ** Criteria
 Scenario: Windows 安装与卸载元数据品牌核验 与 Scenario: macOS 包元数据与 Core 权限说明核验 在静态/打包测试中通过（GUI 部分留到后续实跑任务）。
+** Evidences
+*** Code-only installer contract checks and win98 comment cleanup; allowlist and Cargo/GUI pending
+:PROPERTIES:
+:ID: bd22118b-8d7e-40f0-851f-0b3371931ee6
+:SLUG: code-only-installer-contracts-and-win98-comments
+:END:
+Audited defaults/mods/win98, defaults/AGENTS.md, src/SKILL.md, README.md, scripts/package, distribution/install.sh, distribution/install.ps1, and distribution/uninstall.ps1. Cleaned 4 stale "Herdr 98" comments in defaults/mods/win98/{dialog,kit,main}.js to "Torcho 98" (code already used "Torcho 98") and extended scripts/brand-audit.test.ts with static assertions for scripts/package Windows archive contents, distribution/install.sh and install.ps1 "torcho: " error prefixes, and Torcho.lnk / Uninstall\Torcho metadata. Kept allowlist items (e.g. "Coming from herdr?" in defaults/frame/welcome/main.js) and src/core_bin.rs (legacy fallback now at line 400) untouched. Decision gate 3f18a59e remains WAITING; Cargo tests and installed GUI/CLI verification are pending.
 * TODO 在双仓最终安装产物上执行 GUI、CLI 与系统项品牌实走查
 :PROPERTIES:
 :ID: 2f1ecb2e-47c9-46e8-89ed-8d47f777bc49

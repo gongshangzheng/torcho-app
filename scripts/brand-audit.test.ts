@@ -38,7 +38,7 @@ test("approved surfaces pass while layout IDs remain exact", async () => {
 });
 
 test("brand cleanup preserves app and core contracts", async () => {
-  const [api, guide, workspace, window, commands, labels, agents, core, packageScript, installShell, uninstallPowerShell] = await Promise.all([
+  const [api, guide, workspace, window, commands, labels, agents, core, packageScript, installShell, installPowerShell, uninstallPowerShell] = await Promise.all([
     readFile(new URL("../defaults/herdr.d.ts", import.meta.url), "utf8"),
     readFile(new URL("../defaults/AGENTS.md", import.meta.url), "utf8"),
     readFile(new URL("../Cargo.toml", import.meta.url), "utf8"),
@@ -49,9 +49,10 @@ test("brand cleanup preserves app and core contracts", async () => {
     readFile(new URL("../src/core_bin.rs", import.meta.url), "utf8"),
     readFile(new URL("../scripts/package", import.meta.url), "utf8"),
     readFile(new URL("../distribution/install.sh", import.meta.url), "utf8"),
+    readFile(new URL("../distribution/install.ps1", import.meta.url), "utf8"),
     readFile(new URL("../distribution/uninstall.ps1", import.meta.url), "utf8"),
   ]);
-  const contracts = [api, guide, workspace, window, commands, labels, agents, core, packageScript, installShell, uninstallPowerShell].join("\n");
+  const contracts = [api, guide, workspace, window, commands, labels, agents, core, packageScript, installShell, installPowerShell, uninstallPowerShell].join("\n");
   for (const invariant of [
     "herdr.space", "herdr.tab", "herdr.bg", "herdr.launch", "herdr.pinned", "herdr.right-click",
     'from "herdr"', "herdr.d.ts", "HERDR_APP_NO_UPDATE", "HC_INSTALL_DIR", "TORCHO_APP_CONFIG_DIR",
@@ -61,9 +62,15 @@ test("brand cleanup preserves app and core contracts", async () => {
   expect(packageScript).toContain("<key>CFBundleIdentifier</key><string>dev.torcho.app</string>");
   expect(packageScript).toContain("<key>CFBundleName</key><string>Torcho</string>");
   expect(packageScript).toContain("<key>CFBundleDisplayName</key><string>Torcho</string>");
+  expect(packageScript).toContain('cp "$bin/torcho-app.exe" distribution/uninstall.ps1 "$dir/"');
   expect(installShell).toContain('if [ ! -e "$bin/herdr-core" ]');
   expect(installShell).toContain("$HOME/.local/share/torcho-core/current/Contents/MacOS/herdr-core");
+  expect(installShell).toContain('fail() { say "torcho: $*" >&2; exit 1; }');
+  expect(installPowerShell).toContain('function Fail($why) { throw "torcho: $why" }');
+  expect(installPowerShell).toContain('"Torcho.lnk"');
+  expect(uninstallPowerShell).toContain("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Torcho");
   expect(uninstallPowerShell).toContain("$key.SetValue('DisplayName', 'Torcho')");
+  expect(uninstallPowerShell).toContain("'Torcho.lnk'");
 
   const mods = await readFile(new URL("../src/mods.rs", import.meta.url), "utf8");
   expect(mods).toContain('config_dir(std::env::var_os("TORCHO_APP_CONFIG_DIR")');
