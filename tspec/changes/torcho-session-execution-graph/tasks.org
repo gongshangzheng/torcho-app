@@ -22,6 +22,12 @@
 实现 App 到 Core node.graph 授权投影的只读查询与事件刷新客户端、会话身份校验、UUID 唯一性/根存在检查、spawned 主父链完整性失败关闭与非 spawned 普通跨边越界隐藏计数分离、termination_reason/exit_code 仅限 Core 结果视图节点展示以及 spawned 主树与五类跨边的显式映射；不在前端推导运行、权限或 worktree 归属。
 ** Criteria
 真实 Core fixture 服务与合成运行数据覆盖 Scenario: 过滤掉对端后不产生悬空边、Scenario: 节点身份损坏拒绝整图、Scenario: 主父链缺失拒绝整图、Scenario: 重试与接管关系不覆盖历史、Scenario: 非结果视图节点不臆造结果字段、Scenario: worktree 归属缺失时不从前端猜测、Scenario: 同名 Agent 复用需显式依据。
+** Code-only progress (2026-12-29)
+已在 ~src/extensions/session_graph.rs~（并在 ~src/extensions/mod.rs~ 注册 ~pub(crate) mod session_graph~）实现 ~torcho-core~ v6 ~node.graph~ RPC 的最小只读消费适配层，保持本任务为 ~TODO~（未运行 Cargo，禁止标为 ~DONE~）：
+- 按 coordinator 提供的 ~queenfish~ v6 契约（~schema/hc.openrpc.json~ 与 ~crates/herdr-core/src/api/types/orchestration.rs~）定义请求参数（~node_id~、~session_uuid~、~worktree_uuid~、~caller~、~run_capability~、~run_generation~、~coordinator_token~）与响应类型（~root_node_uuids~、~selected_node_uuid~、~nodes~、~edges~、~omitted_edge_count~；~RuntimeEdge~ 保持 ~deny_unknown_fields~，六类 ~EdgeKind~）。
+- 实现 ~fetch(core, request)~（复用 ~crate::hc::Core::call("node.graph", ...)~，无状态副本）与 ~validate_snapshot~：拒绝空/重复 ~node_uuid~、空/重复 ~edge_uuid~、非空节点缺 ~root_node_uuids~、缺失根/选中节点、缺失 ~parent_node_uuids~、悬空/多父/成环 ~spawned~ 边；非 ~spawned~ 越界跨边不建占位节点并计入 ~hidden_cross_edge_count~（与 Core 返回的 ~core_omitted_edge_count~ 分开保留）；保留 ~worktree_uuid: Option<String>~ 与 ~command: Option<NodeGraphCommandView>~ 原值，不臆造归属或结果字段，不翻转跨边方向。
+- 未改动 ~task_graph_host.rs~、~task_graph.rs~、~window.rs~、~commands.rs~ 或 ~defaults/AGENTS.md~。
+- 尚未完成与待验证：本阶段未运行 Cargo（编译与单测未实跑）；~node_kind~ 与 ~state~ 暂保留为 ~String~（待对照 ~core_sm::NodeKind~ 与 ~NodeState~ 完整变体）；v6 ~node.graph~ 暂无契约版本字段与复用字段；订阅刷新、跨 worktree 预检、独立页面宿主与真实 Core/GUI/安装版验收均未实施，且上游 ~WAITING~ 门仍未关闭。
 * TODO 实现 Session 独立页面宿主、导航与 stale 生命周期
 :PROPERTIES:
 :ID: 48383330-08b1-4408-ac1b-033e1e03c245
