@@ -22,11 +22,13 @@ function Register-TorchoUninstall($Destination, $Version, $RegistryPath = $herdr
 }
 
 function Get-TorchoInstallArtifacts($Destination) {
-    $parent = Split-Path $Destination
-    if (-not (Test-Path -LiteralPath $parent)) { return }
-    $destinationPath = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
+    if ([string]::IsNullOrWhiteSpace($Destination)) { return }
+    $destinationPath = [IO.Path]::GetFullPath($Destination).TrimEnd('\', '/')
+    if (-not $destinationPath -or $destinationPath -eq [IO.Path]::GetPathRoot($destinationPath).TrimEnd('\', '/')) { return }
+    $parent = Split-Path -Path $destinationPath -Parent
+    if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { return }
     $artifacts = @()
-    if (Test-Path -LiteralPath $Destination) { $artifacts += Get-Item -LiteralPath $Destination }
+    if (Test-Path -LiteralPath $destinationPath) { $artifacts += Get-Item -LiteralPath $destinationPath -Force }
     $artifacts += Get-ChildItem -LiteralPath $parent -Force -Directory | Where-Object {
         Test-TorchoOwnedStaging $_ $destinationPath
     }
@@ -34,9 +36,9 @@ function Get-TorchoInstallArtifacts($Destination) {
 }
 
 function Test-TorchoOwnedStaging($Directory, $DestinationPath) {
-    $directoryPath = [IO.Path]::GetFullPath($Directory.FullName).TrimEnd('\')
+    $directoryPath = [IO.Path]::GetFullPath($Directory.FullName).TrimEnd('\', '/')
     if ($directoryPath -eq $DestinationPath) { return $false }
-    if ((Split-Path $directoryPath) -ne (Split-Path $DestinationPath)) { return $false }
+    if ((Split-Path -Path $directoryPath -Parent) -ne (Split-Path -Path $DestinationPath -Parent)) { return $false }
     if ($Directory.Name -notmatch '^torcho-app\.replaced-[0-9a-f]{32}$') { return $false }
 
     $marker = Join-Path $Directory.FullName '.torcho-owned-staging'
@@ -48,7 +50,7 @@ function Test-TorchoOwnedStaging($Directory, $DestinationPath) {
         $values[$line.Substring(0, $separator)] = $line.Substring($separator + 1)
     }
     if ($values['product'] -ne 'torcho-app' -or -not $values['install_root'] -or -not $values['staging_id']) { return $false }
-    $values['install_root'].TrimEnd('\') -eq $DestinationPath -and
+    $values['install_root'].TrimEnd('\', '/') -eq $DestinationPath -and
         $values['staging_id'] -match '^[0-9a-f]{32}$' -and
         $Directory.Name -eq "torcho-app.replaced-$($values['staging_id'])"
 }
@@ -72,10 +74,17 @@ function Remove-TorchoUserPath($Destination, $RegistryPath) {
 }
 
 function Remove-TorchoApp($Destination, $Menu, $RegistryPath, $EnvironmentPath) {
-    $dirs = @($Destination) + @(Get-TorchoInstallArtifacts $Destination | Where-Object PSIsContainer | ForEach-Object FullName)
+    if ([string]::IsNullOrWhiteSpace($Destination)) { throw "Invalid install destination." }
+    $destinationPath = [IO.Path]::GetFullPath($Destination).TrimEnd('\', '/')
+    if (-not $destinationPath -or $destinationPath -eq [IO.Path]::GetPathRoot($destinationPath).TrimEnd('\', '/')) {
+        throw "Invalid install destination: $Destination"
+    }
+    $dirs = @($destinationPath) + @(Get-TorchoInstallArtifacts $destinationPath | Where-Object PSIsContainer | ForEach-Object { $_.FullName.TrimEnd('\', '/') })
     foreach ($process in Get-Process -Name 'torcho-app' -ErrorAction SilentlyContinue) {
         $path = $process.Path
-        if (-not $path -or (Split-Path $path) -notin $dirs) { continue }
+        if (-not $path) { continue }
+        $processDir = Split-Path -Path $path -Parent
+        if (-not $processDir -or $processDir.TrimEnd('\', '/') -notin $dirs) { continue }
         if ($process.CloseMainWindow() -and $process.WaitForExit(3000)) { continue }
         if (-not $process.HasExited) {
             try { $process.Kill() }
@@ -87,11 +96,11 @@ function Remove-TorchoApp($Destination, $Menu, $RegistryPath, $EnvironmentPath) 
     # Closing the app can apply an update. Enumerate again after it exits.
     # Remove the app binary and staging folders before unregistering so a failed
     # uninstall keeps its Installed Apps entry and uninstall.ps1 for retry.
-    foreach ($artifact in Get-TorchoInstallArtifacts $Destination | Where-Object FullName -ne $Destination) {
+    foreach ($artifact in Get-TorchoInstallArtifacts $destinationPath | Where-Object { $_.FullName.TrimEnd('\', '/') -ne $destinationPath }) {
         Remove-Item -LiteralPath $artifact.FullName -Recurse -Force
     }
-    if (Test-Path -LiteralPath $Destination) {
-        foreach ($item in Get-ChildItem -LiteralPath $Destination -Force | Where-Object Name -ne 'uninstall.ps1') {
+    if (Test-Path -LiteralPath $destinationPath) {
+        foreach ($item in Get-ChildItem -LiteralPath $destinationPath -Force | Where-Object Name -ne 'uninstall.ps1') {
             Remove-Item -LiteralPath $item.FullName -Recurse -Force
         }
     }
@@ -99,11 +108,11 @@ function Remove-TorchoApp($Destination, $Menu, $RegistryPath, $EnvironmentPath) 
     if ($Menu -and (Test-Path -LiteralPath $Menu)) {
         Remove-Item -LiteralPath $Menu -Force
     }
-    Remove-TorchoUserPath $Destination $EnvironmentPath
+    Remove-TorchoUserPath $destinationPath $EnvironmentPath
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegistryPath, $false)
 
-    if (Test-Path -LiteralPath $Destination) {
-        Remove-Item -LiteralPath $Destination -Recurse -Force
+    if (Test-Path -LiteralPath $destinationPath) {
+        Remove-Item -LiteralPath $destinationPath -Recurse -Force
     }
 }
 

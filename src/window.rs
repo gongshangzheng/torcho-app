@@ -3052,12 +3052,10 @@ impl AppWindow {
         self.track_launch_view();
         let value = match self.commit_launch(launch, &address, cwd, same_view) {
             Ok(value) => value,
-            Err(error) => {
-                if self.model.pane_of(&address).is_none() {
-                    self.kill(vec![address], cx);
-                }
-                return Err(error);
+            Err(error) if self.model.pane_of(&address).is_none() => {
+                return Err(format!("{error}; terminal {address} is still running"));
             }
+            Err(error) => return Err(error),
         };
         self.sync_with_launch(Some(FreshLaunch { pane: pane.clone(), address: &address, size }), window, cx);
         self.flush_documents(false, window, cx);
@@ -9132,9 +9130,16 @@ export default class extends View {
     #[gpui::test]
     fn delayed_terminal_launch(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         if !running_alone("delayed_terminal_launch") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
-        let core = crate::hc::with_test_rpc(|request| {
+        let kills = std::sync::Arc::new(AtomicUsize::new(0));
+        let killed = kills.clone();
+        let core = crate::hc::with_test_rpc(move |request| {
+            if request["method"] == "terminal.kill" {
+                killed.fetch_add(1, Ordering::SeqCst);
+                return Some(Ok(json!({})));
+            }
             if request["method"] != "terminal.run" { return Some(Ok(json!({}))); }
             match request.pointer("/params/argv/0").and_then(serde_json::Value::as_str) {
                 Some("split") => Some(Ok(json!({"address":"t-split"}))),
@@ -9181,7 +9186,11 @@ export default class extends View {
             result
         });
         cx.run_until_parked();
-        assert_eq!(stale.try_recv().unwrap()["error"], "the target pane changed during launch");
+        assert_eq!(
+            stale.try_recv().unwrap()["error"],
+            "the target pane changed during launch; terminal t-stale is still running"
+        );
+        assert_eq!(kills.load(Ordering::SeqCst), 0, "a terminal whose placement failed is never killed");
 
         for (program, error) in [("error", "program refused to start"), ("timeout", "no reply from core")] {
             let reply = view.update_in(cx, |this, window, cx| {
