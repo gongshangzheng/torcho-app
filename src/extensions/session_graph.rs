@@ -5,6 +5,30 @@ use std::fmt;
 
 pub const NODE_GRAPH_METHOD: &str = "node.graph";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeKind {
+    Root,
+    Task,
+    Prompt,
+    Verify,
+    Command,
+    Decision,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeState {
+    Pending,
+    Ready,
+    Active,
+    Waiting,
+    Verifying,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct NodeGraphRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,11 +61,10 @@ pub struct NodeGraphResult {
 pub struct NodeGraphNodeView {
     pub node_uuid: String,
     pub handle: String,
-    // Kept as String until Core's full NodeKind and NodeState enum variants are verified.
-    pub node_kind: String,
+    pub node_kind: NodeKind,
     pub title: String,
     pub summary: String,
-    pub state: String,
+    pub state: NodeState,
     pub attempt: u32,
     pub revision: u64,
     #[serde(default)]
@@ -81,7 +104,27 @@ pub struct NodeGraphCommandView {
     pub env_keys: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+impl NodeGraphNodeView {
+    pub fn command_result(&self) -> Option<&NodeGraphCommandView> {
+        if self.node_kind == NodeKind::Command {
+            self.command.as_ref()
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeDirection {
+    CreatorToCreated,
+    VerifierToTarget,
+    RetryToOriginal,
+    NewToSuperseded,
+    DependentToPrerequisite,
+    SourceToSuccessor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EdgeKind {
     Spawned,
@@ -90,6 +133,32 @@ pub enum EdgeKind {
     Supersedes,
     DependsOn,
     HandedOffTo,
+}
+
+impl EdgeKind {
+    pub const ALL: [EdgeKind; 6] = [
+        EdgeKind::Spawned,
+        EdgeKind::Verifies,
+        EdgeKind::RetryOf,
+        EdgeKind::Supersedes,
+        EdgeKind::DependsOn,
+        EdgeKind::HandedOffTo,
+    ];
+
+    pub fn is_main_tree(self) -> bool {
+        self == Self::Spawned
+    }
+
+    pub fn direction(self) -> EdgeDirection {
+        match self {
+            Self::Spawned => EdgeDirection::CreatorToCreated,
+            Self::Verifies => EdgeDirection::VerifierToTarget,
+            Self::RetryOf => EdgeDirection::RetryToOriginal,
+            Self::Supersedes => EdgeDirection::NewToSuperseded,
+            Self::DependsOn => EdgeDirection::DependentToPrerequisite,
+            Self::HandedOffTo => EdgeDirection::SourceToSuccessor,
+        }
+    }
 }
 
 // Matches torcho-core RuntimeEdge, which enforces deny_unknown_fields.
@@ -126,11 +195,26 @@ pub struct NodeGraphExpectation {
 pub enum NodeGraphError {
     EmptyNodeUuid,
     DuplicateNodeUuid(String),
+    DuplicateRootNode(String),
     EmptyEdgeUuid,
     DuplicateEdgeUuid(String),
+    EmptyEdgeOrigin(String),
+    SelfLoopEdge {
+        edge_uuid: String,
+        node_uuid: String,
+    },
+    DuplicateEdgeRelation {
+        kind: EdgeKind,
+        from_node_uuid: String,
+        to_node_uuid: String,
+    },
     EmptyRoots,
     MissingRootNode(String),
     MissingSelectedNode(String),
+    UnexpectedResultView {
+        node_uuid: String,
+        node_kind: NodeKind,
+    },
     MissingSpawnedParent {
         node_uuid: String,
         parent_node_uuid: String,
@@ -173,11 +257,31 @@ impl fmt::Display for NodeGraphError {
         match self {
             Self::EmptyNodeUuid => write!(f, "node.graph response contains an empty node_uuid"),
             Self::DuplicateNodeUuid(uuid) => write!(f, "node.graph response contains duplicate node_uuid {uuid}"),
+            Self::DuplicateRootNode(uuid) => write!(f, "node.graph response lists duplicate root_node_uuid {uuid}"),
             Self::EmptyEdgeUuid => write!(f, "node.graph response contains an empty edge_uuid"),
             Self::DuplicateEdgeUuid(uuid) => write!(f, "node.graph response contains duplicate edge_uuid {uuid}"),
+            Self::EmptyEdgeOrigin(edge_uuid) => {
+                write!(f, "node.graph edge {edge_uuid} has an empty origin")
+            }
+            Self::SelfLoopEdge {
+                edge_uuid,
+                node_uuid,
+            } => write!(f, "node.graph edge {edge_uuid} is a self-loop on {node_uuid}"),
+            Self::DuplicateEdgeRelation {
+                kind,
+                from_node_uuid,
+                to_node_uuid,
+            } => write!(
+                f,
+                "node.graph response contains duplicate {kind:?} relation {from_node_uuid} -> {to_node_uuid}"
+            ),
             Self::EmptyRoots => write!(f, "node.graph response returned nodes without root_node_uuids"),
             Self::MissingRootNode(uuid) => write!(f, "node.graph root_node_uuid {uuid} is missing from nodes"),
             Self::MissingSelectedNode(uuid) => write!(f, "node.graph selected_node_uuid {uuid} is missing from nodes"),
+            Self::UnexpectedResultView { node_uuid, node_kind } => write!(
+                f,
+                "node.graph {node_kind:?} node {node_uuid} carries a command result view"
+            ),
             Self::MissingSpawnedParent {
                 node_uuid,
                 parent_node_uuid,
@@ -265,12 +369,22 @@ pub fn validate_snapshot(
         if !node_uuids.insert(node.node_uuid.as_str()) {
             return Err(NodeGraphError::DuplicateNodeUuid(node.node_uuid.clone()));
         }
+        if node.node_kind != NodeKind::Command && node.command.is_some() {
+            return Err(NodeGraphError::UnexpectedResultView {
+                node_uuid: node.node_uuid.clone(),
+                node_kind: node.node_kind,
+            });
+        }
     }
 
     if !raw.nodes.is_empty() && raw.root_node_uuids.is_empty() {
         return Err(NodeGraphError::EmptyRoots);
     }
+    let mut root_uuids: HashSet<&str> = HashSet::with_capacity(raw.root_node_uuids.len());
     for root in &raw.root_node_uuids {
+        if !root_uuids.insert(root.as_str()) {
+            return Err(NodeGraphError::DuplicateRootNode(root.clone()));
+        }
         if !node_uuids.contains(root.as_str()) {
             return Err(NodeGraphError::MissingRootNode(root.clone()));
         }
@@ -318,6 +432,7 @@ pub fn validate_snapshot(
     let spawned_parent: HashMap<&str, &str>;
     {
         let mut edge_uuids: HashSet<&str> = HashSet::with_capacity(raw.edges.len());
+        let mut relations: HashSet<(EdgeKind, &str, &str)> = HashSet::with_capacity(raw.edges.len());
         let mut parents: HashMap<&str, &str> = HashMap::new();
         for edge in &raw.edges {
             if edge.edge_uuid.trim().is_empty() {
@@ -326,7 +441,27 @@ pub fn validate_snapshot(
             if !edge_uuids.insert(edge.edge_uuid.as_str()) {
                 return Err(NodeGraphError::DuplicateEdgeUuid(edge.edge_uuid.clone()));
             }
-            if edge.kind == EdgeKind::Spawned {
+            if edge.origin.trim().is_empty() {
+                return Err(NodeGraphError::EmptyEdgeOrigin(edge.edge_uuid.clone()));
+            }
+            if edge.from_node_uuid == edge.to_node_uuid {
+                return Err(NodeGraphError::SelfLoopEdge {
+                    edge_uuid: edge.edge_uuid.clone(),
+                    node_uuid: edge.from_node_uuid.clone(),
+                });
+            }
+            if !relations.insert((
+                edge.kind,
+                edge.from_node_uuid.as_str(),
+                edge.to_node_uuid.as_str(),
+            )) {
+                return Err(NodeGraphError::DuplicateEdgeRelation {
+                    kind: edge.kind,
+                    from_node_uuid: edge.from_node_uuid.clone(),
+                    to_node_uuid: edge.to_node_uuid.clone(),
+                });
+            }
+            if edge.kind.is_main_tree() {
                 if !node_uuids.contains(edge.from_node_uuid.as_str())
                     || !node_uuids.contains(edge.to_node_uuid.as_str())
                 {
@@ -422,7 +557,7 @@ pub fn validate_snapshot(
     let mut cross_edges = Vec::new();
     let mut hidden_cross_edge_count = 0usize;
     for edge in raw.edges {
-        if edge.kind == EdgeKind::Spawned {
+        if edge.kind.is_main_tree() {
             spawned_edges.push(edge);
         } else if node_uuids.contains(edge.from_node_uuid.as_str())
             && node_uuids.contains(edge.to_node_uuid.as_str())
@@ -450,14 +585,19 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn node(uuid: &str, kind: &str, parents: &[&str], command: Option<NodeGraphCommandView>) -> NodeGraphNodeView {
+    fn node(
+        uuid: &str,
+        kind: NodeKind,
+        parents: &[&str],
+        command: Option<NodeGraphCommandView>,
+    ) -> NodeGraphNodeView {
         NodeGraphNodeView {
             node_uuid: uuid.to_owned(),
             handle: format!("h-{uuid}"),
-            node_kind: kind.to_owned(),
+            node_kind: kind,
             title: format!("title {uuid}"),
             summary: String::new(),
-            state: "running".to_owned(),
+            state: NodeState::Active,
             attempt: 1,
             revision: 1,
             worktree_uuid: None,
@@ -465,6 +605,26 @@ mod tests {
             agent_uuid: None,
             agent_parent_uuid: None,
             command,
+        }
+    }
+
+    fn command_view(
+        ended: bool,
+        termination_reason: Option<&str>,
+        exit_code: Option<i32>,
+    ) -> NodeGraphCommandView {
+        NodeGraphCommandView {
+            ended,
+            termination_reason: termination_reason.map(str::to_owned),
+            exit_code,
+            duration_ms: None,
+            output_summary: None,
+            failure_reason: None,
+            stdout_summary: None,
+            stderr_summary: None,
+            stdout_truncated: None,
+            stderr_truncated: None,
+            env_keys: Vec::new(),
         }
     }
 
@@ -554,11 +714,28 @@ mod tests {
         let graph = validate(raw).unwrap();
         assert_eq!(graph.root_node_uuids, vec!["r1"]);
         assert_eq!(graph.selected_node_uuid.as_deref(), Some("c1"));
+        let node_uuids: Vec<&str> = graph.nodes.iter().map(|node| node.node_uuid.as_str()).collect();
+        assert_eq!(node_uuids, ["r1", "c1"]);
+        assert_eq!(graph.nodes[0].node_kind, NodeKind::Prompt);
+        assert_eq!(graph.nodes[0].state, NodeState::Active);
         assert_eq!(graph.nodes[0].worktree_uuid, None);
         assert_eq!(graph.nodes[0].command, None);
+        assert_eq!(graph.nodes[0].command_result(), None);
+        assert_eq!(graph.nodes[1].node_kind, NodeKind::Command);
+        assert_eq!(graph.nodes[1].state, NodeState::Failed);
         assert_eq!(graph.nodes[1].command.as_ref().unwrap().exit_code, Some(1));
+        assert_eq!(
+            graph.nodes[1].command_result().and_then(|command| command.exit_code),
+            Some(1)
+        );
         assert_eq!(graph.spawned_edges.len(), 1);
         assert!(graph.cross_edges.is_empty());
+        assert!(
+            graph
+                .cross_edges
+                .iter()
+                .all(|edge| edge.from_node_uuid != "filtered-out" && edge.to_node_uuid != "filtered-out")
+        );
         assert_eq!(graph.core_omitted_edge_count, 2);
         assert_eq!(graph.hidden_cross_edge_count, 1);
     }
@@ -582,7 +759,7 @@ mod tests {
         let empty = NodeGraphResult {
             root_node_uuids: vec![],
             selected_node_uuid: None,
-            nodes: vec![node(" ", "prompt", &[], None)],
+            nodes: vec![node(" ", NodeKind::Prompt, &[], None)],
             edges: vec![],
             omitted_edge_count: 0,
         };
@@ -591,7 +768,10 @@ mod tests {
         let dup = NodeGraphResult {
             root_node_uuids: vec!["a".to_owned()],
             selected_node_uuid: None,
-            nodes: vec![node("a", "prompt", &[], None), node("a", "prompt", &[], None)],
+            nodes: vec![
+                node("a", NodeKind::Prompt, &[], None),
+                node("a", NodeKind::Prompt, &[], None),
+            ],
             edges: vec![],
             omitted_edge_count: 0,
         };
@@ -606,7 +786,7 @@ mod tests {
         let no_roots = NodeGraphResult {
             root_node_uuids: vec![],
             selected_node_uuid: None,
-            nodes: vec![node("a", "prompt", &[], None)],
+            nodes: vec![node("a", NodeKind::Prompt, &[], None)],
             edges: vec![],
             omitted_edge_count: 0,
         };
@@ -615,7 +795,7 @@ mod tests {
         let missing_root = NodeGraphResult {
             root_node_uuids: vec!["r-missing".to_owned()],
             selected_node_uuid: None,
-            nodes: vec![node("a", "prompt", &[], None)],
+            nodes: vec![node("a", NodeKind::Prompt, &[], None)],
             edges: vec![],
             omitted_edge_count: 0,
         };
@@ -627,7 +807,7 @@ mod tests {
         let missing_selected = NodeGraphResult {
             root_node_uuids: vec!["a".to_owned()],
             selected_node_uuid: Some("s-missing".to_owned()),
-            nodes: vec![node("a", "prompt", &[], None)],
+            nodes: vec![node("a", NodeKind::Prompt, &[], None)],
             edges: vec![],
             omitted_edge_count: 0,
         };
@@ -639,7 +819,7 @@ mod tests {
         let missing_parent = NodeGraphResult {
             root_node_uuids: vec!["a".to_owned()],
             selected_node_uuid: None,
-            nodes: vec![node("a", "prompt", &["p-missing"], None)],
+            nodes: vec![node("a", NodeKind::Prompt, &["p-missing"], None)],
             edges: vec![],
             omitted_edge_count: 0,
         };
@@ -657,7 +837,7 @@ mod tests {
         let dangling = NodeGraphResult {
             root_node_uuids: vec!["a".to_owned()],
             selected_node_uuid: None,
-            nodes: vec![node("a", "prompt", &[], None)],
+            nodes: vec![node("a", NodeKind::Prompt, &[], None)],
             edges: vec![edge("e1", EdgeKind::Spawned, "missing", "a")],
             omitted_edge_count: 0,
         };
@@ -674,9 +854,9 @@ mod tests {
             root_node_uuids: vec!["r1".to_owned(), "r2".to_owned()],
             selected_node_uuid: None,
             nodes: vec![
-                node("r1", "prompt", &[], None),
-                node("r2", "prompt", &[], None),
-                node("c", "command", &["r1", "r2"], None),
+                node("r1", NodeKind::Prompt, &[], None),
+                node("r2", NodeKind::Prompt, &[], None),
+                node("c", NodeKind::Command, &["r1", "r2"], None),
             ],
             edges: vec![
                 edge("e1", EdgeKind::Spawned, "r1", "c"),
@@ -695,8 +875,8 @@ mod tests {
             root_node_uuids: vec!["a".to_owned()],
             selected_node_uuid: None,
             nodes: vec![
-                node("a", "prompt", &["b"], None),
-                node("b", "prompt", &["a"], None),
+                node("a", NodeKind::Prompt, &["b"], None),
+                node("b", NodeKind::Prompt, &["a"], None),
             ],
             edges: vec![
                 edge("e1", EdgeKind::Spawned, "b", "a"),
@@ -737,24 +917,33 @@ mod tests {
             root_node_uuids: vec!["a".to_owned()],
             selected_node_uuid: None,
             nodes: vec![
-                node("a", "prompt", &[], None),
-                node("b", "verify", &["a"], None),
+                node("a", NodeKind::Prompt, &[], None),
+                node("b", NodeKind::Verify, &["a"], None),
             ],
             edges: vec![
                 edge("e-spawn", EdgeKind::Spawned, "a", "b"),
+                edge("e-verifies", EdgeKind::Verifies, "b", "a"),
+                edge("e-retry", EdgeKind::RetryOf, "b", "a"),
+                edge("e-supersedes", EdgeKind::Supersedes, "b", "a"),
                 edge("e-depends", EdgeKind::DependsOn, "b", "a"),
                 edge("e-handoff", EdgeKind::HandedOffTo, "a", "b"),
             ],
             omitted_edge_count: 0,
         };
         let validated = validate(with_visible_cross).unwrap();
-        assert_eq!(validated.cross_edges.len(), 2);
-        assert_eq!(validated.cross_edges[0].kind, EdgeKind::DependsOn);
-        assert_eq!(validated.cross_edges[0].from_node_uuid, "b");
-        assert_eq!(validated.cross_edges[0].to_node_uuid, "a");
-        assert_eq!(validated.cross_edges[1].kind, EdgeKind::HandedOffTo);
-        assert_eq!(validated.cross_edges[1].from_node_uuid, "a");
-        assert_eq!(validated.cross_edges[1].to_node_uuid, "b");
+        assert_eq!(validated.spawned_edges.len(), 1);
+        assert_eq!(validated.cross_edges.len(), 5);
+        for (edge, (kind, from, to)) in validated.cross_edges.iter().zip([
+            (EdgeKind::Verifies, "b", "a"),
+            (EdgeKind::RetryOf, "b", "a"),
+            (EdgeKind::Supersedes, "b", "a"),
+            (EdgeKind::DependsOn, "b", "a"),
+            (EdgeKind::HandedOffTo, "a", "b"),
+        ]) {
+            assert_eq!(edge.kind, kind);
+            assert_eq!(edge.from_node_uuid, from);
+            assert_eq!(edge.to_node_uuid, to);
+        }
     }
 
     #[test]
@@ -779,7 +968,7 @@ mod tests {
         let raw = NodeGraphResult {
             root_node_uuids: vec!["c1".to_owned()],
             selected_node_uuid: Some("c1".to_owned()),
-            nodes: vec![node("c1", "prompt", &[], None)],
+            nodes: vec![node("c1", NodeKind::Prompt, &[], None)],
             edges: vec![],
             omitted_edge_count: 0,
         };
@@ -821,9 +1010,9 @@ mod tests {
             root_node_uuids: vec!["r1".to_owned(), "r2".to_owned()],
             selected_node_uuid: Some("c2".to_owned()),
             nodes: vec![
-                node("r1", "prompt", &[], None),
-                node("r2", "prompt", &[], None),
-                node("c2", "command", &["r2"], None),
+                node("r1", NodeKind::Prompt, &[], None),
+                node("r2", NodeKind::Prompt, &[], None),
+                node("c2", NodeKind::Command, &["r2"], None),
             ],
             edges: vec![edge("e-spawn", EdgeKind::Spawned, "r2", "c2")],
             omitted_edge_count: 0,
@@ -850,9 +1039,9 @@ mod tests {
             root_node_uuids: vec!["r1".to_owned(), "r2".to_owned()],
             selected_node_uuid: Some("c1".to_owned()),
             nodes: vec![
-                node("r1", "prompt", &[], None),
-                node("r2", "prompt", &[], None),
-                node("c1", "command", &["r1"], None),
+                node("r1", NodeKind::Prompt, &[], None),
+                node("r2", NodeKind::Prompt, &[], None),
+                node("c1", NodeKind::Command, &["r1"], None),
             ],
             edges: vec![edge("e-spawn", EdgeKind::Spawned, "r1", "c1")],
             omitted_edge_count: 0,
@@ -894,7 +1083,7 @@ mod tests {
     #[test]
     fn accepts_nodes_without_a_node_level_worktree() {
         let raw: NodeGraphResult = serde_json::from_value(sample_payload()).unwrap();
-        validate_snapshot(
+        let graph = validate_snapshot(
             raw,
             &NodeGraphExpectation {
                 root_node_uuids: vec!["r1".to_owned()],
@@ -903,6 +1092,8 @@ mod tests {
             },
         )
         .unwrap();
+        assert_eq!(graph.nodes[0].worktree_uuid, None);
+        assert_eq!(graph.nodes[1].worktree_uuid.as_deref(), Some("wt-1"));
     }
 
     #[test]
@@ -910,7 +1101,10 @@ mod tests {
         let raw = NodeGraphResult {
             root_node_uuids: vec!["r1".to_owned()],
             selected_node_uuid: None,
-            nodes: vec![node("r1", "prompt", &[], None), node("c1", "command", &[], None)],
+            nodes: vec![
+                node("r1", NodeKind::Prompt, &[], None),
+                node("c1", NodeKind::Command, &[], None),
+            ],
             edges: vec![edge("e-spawn", EdgeKind::Spawned, "r1", "c1")],
             omitted_edge_count: 0,
         };
@@ -920,5 +1114,367 @@ mod tests {
                 node_uuid: "c1".to_owned(),
             })
         );
+    }
+
+    #[test]
+    fn rejects_unknown_node_kinds_states_and_edge_kinds() {
+        for (field, value) in [("node_kind", "bogus"), ("state", "bogus")] {
+            let mut payload = sample_payload();
+            payload["nodes"][0][field] = json!(value);
+            assert!(
+                serde_json::from_value::<NodeGraphResult>(payload).is_err(),
+                "{field} must decode from the Core enum"
+            );
+        }
+        let mut payload = sample_payload();
+        payload["edges"][0]["kind"] = json!("bogus");
+        assert!(serde_json::from_value::<NodeGraphResult>(payload).is_err());
+    }
+
+    #[test]
+    fn explicitly_maps_edge_kinds_layers_and_directions() {
+        assert_eq!(
+            EdgeKind::ALL,
+            [
+                EdgeKind::Spawned,
+                EdgeKind::Verifies,
+                EdgeKind::RetryOf,
+                EdgeKind::Supersedes,
+                EdgeKind::DependsOn,
+                EdgeKind::HandedOffTo,
+            ]
+        );
+        assert!(EdgeKind::Spawned.is_main_tree());
+        for kind in EdgeKind::ALL.into_iter().filter(|kind| *kind != EdgeKind::Spawned) {
+            assert!(!kind.is_main_tree(), "{kind:?} must stay a cross edge");
+        }
+        for (kind, direction) in [
+            (EdgeKind::Spawned, EdgeDirection::CreatorToCreated),
+            (EdgeKind::Verifies, EdgeDirection::VerifierToTarget),
+            (EdgeKind::RetryOf, EdgeDirection::RetryToOriginal),
+            (EdgeKind::Supersedes, EdgeDirection::NewToSuperseded),
+            (EdgeKind::DependsOn, EdgeDirection::DependentToPrerequisite),
+            (EdgeKind::HandedOffTo, EdgeDirection::SourceToSuccessor),
+        ] {
+            assert_eq!(kind.direction(), direction);
+        }
+        for (wire, kind) in [
+            ("spawned", EdgeKind::Spawned),
+            ("verifies", EdgeKind::Verifies),
+            ("retry_of", EdgeKind::RetryOf),
+            ("supersedes", EdgeKind::Supersedes),
+            ("depends_on", EdgeKind::DependsOn),
+            ("handed_off_to", EdgeKind::HandedOffTo),
+        ] {
+            assert_eq!(serde_json::from_value::<EdgeKind>(json!(wire)).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_roots_and_root_lists_that_disagree_with_spawned_edges() {
+        let duplicate = NodeGraphResult {
+            root_node_uuids: vec!["a".to_owned(), "a".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![node("a", NodeKind::Prompt, &[], None)],
+            edges: vec![],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(duplicate),
+            Err(NodeGraphError::DuplicateRootNode("a".to_owned()))
+        );
+
+        let unlisted_root = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Prompt, &[], None),
+                node("c1", NodeKind::Command, &[], None),
+            ],
+            edges: vec![],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(unlisted_root),
+            Err(NodeGraphError::RootListMismatch {
+                node_uuid: "c1".to_owned(),
+            })
+        );
+
+        let listed_child = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned(), "c1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Prompt, &[], None),
+                node("c1", NodeKind::Command, &["r1"], None),
+            ],
+            edges: vec![edge("e-spawn", EdgeKind::Spawned, "r1", "c1")],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(listed_child),
+            Err(NodeGraphError::RootListMismatch {
+                node_uuid: "c1".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_edge_identity_origin_self_loops_and_duplicate_relations() {
+        let empty_edge_uuid = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Prompt, &[], None),
+                node("c1", NodeKind::Command, &["r1"], None),
+            ],
+            edges: vec![edge("", EdgeKind::Spawned, "r1", "c1")],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(validate(empty_edge_uuid), Err(NodeGraphError::EmptyEdgeUuid));
+
+        let duplicate_edge_uuid = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Prompt, &[], None),
+                node("c1", NodeKind::Command, &["r1"], None),
+            ],
+            edges: vec![
+                edge("e1", EdgeKind::Spawned, "r1", "c1"),
+                edge("e1", EdgeKind::DependsOn, "c1", "r1"),
+            ],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(duplicate_edge_uuid),
+            Err(NodeGraphError::DuplicateEdgeUuid("e1".to_owned()))
+        );
+
+        let mut empty_origin = edge("e1", EdgeKind::Spawned, "r1", "c1");
+        empty_origin.origin = " ".to_owned();
+        let empty_origin = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Prompt, &[], None),
+                node("c1", NodeKind::Command, &["r1"], None),
+            ],
+            edges: vec![empty_origin],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(empty_origin),
+            Err(NodeGraphError::EmptyEdgeOrigin("e1".to_owned()))
+        );
+
+        let self_loop = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![node("r1", NodeKind::Prompt, &[], None)],
+            edges: vec![edge("e1", EdgeKind::DependsOn, "r1", "r1")],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(self_loop),
+            Err(NodeGraphError::SelfLoopEdge {
+                edge_uuid: "e1".to_owned(),
+                node_uuid: "r1".to_owned(),
+            })
+        );
+
+        let duplicate_relation = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Prompt, &[], None),
+                node("c1", NodeKind::Command, &["r1"], None),
+            ],
+            edges: vec![
+                edge("e-spawn", EdgeKind::Spawned, "r1", "c1"),
+                edge("e-dep-1", EdgeKind::DependsOn, "c1", "r1"),
+                edge("e-dep-2", EdgeKind::DependsOn, "c1", "r1"),
+            ],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(duplicate_relation),
+            Err(NodeGraphError::DuplicateEdgeRelation {
+                kind: EdgeKind::DependsOn,
+                from_node_uuid: "c1".to_owned(),
+                to_node_uuid: "r1".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_missing_spawned_ancestor_between_focus_and_session_root() {
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: Some("c1".to_owned()),
+            nodes: vec![
+                node("r1", NodeKind::Root, &[], None),
+                node("c1", NodeKind::Command, &["missing-middle"], None),
+            ],
+            edges: vec![],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate_snapshot(
+                raw,
+                &NodeGraphExpectation {
+                    root_node_uuids: vec!["r1".to_owned()],
+                    focus_node_uuid: Some("c1".to_owned()),
+                    worktree_uuid: None,
+                },
+            ),
+            Err(NodeGraphError::MissingSpawnedParent {
+                node_uuid: "c1".to_owned(),
+                parent_node_uuid: "missing-middle".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn retry_and_handoff_edges_do_not_overwrite_history() {
+        let mut old = node(
+            "old",
+            NodeKind::Command,
+            &["r1"],
+            Some(command_view(true, Some("failed"), Some(1))),
+        );
+        old.state = NodeState::Failed;
+        let mut retry = node(
+            "retry",
+            NodeKind::Command,
+            &["r1"],
+            Some(command_view(true, Some("completed"), Some(0))),
+        );
+        retry.state = NodeState::Completed;
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Root, &[], None),
+                old,
+                retry,
+                node("source", NodeKind::Prompt, &["r1"], None),
+                node("successor", NodeKind::Prompt, &["r1"], None),
+            ],
+            edges: vec![
+                edge("e-old", EdgeKind::Spawned, "r1", "old"),
+                edge("e-retry-spawn", EdgeKind::Spawned, "r1", "retry"),
+                edge("e-source", EdgeKind::Spawned, "r1", "source"),
+                edge("e-successor", EdgeKind::Spawned, "r1", "successor"),
+                edge("e-retry-of", EdgeKind::RetryOf, "retry", "old"),
+                edge("e-handoff", EdgeKind::HandedOffTo, "source", "successor"),
+            ],
+            omitted_edge_count: 0,
+        };
+        let graph = validate(raw).unwrap();
+        let find = |uuid: &str| {
+            graph
+                .nodes
+                .iter()
+                .find(|node| node.node_uuid == uuid)
+                .unwrap()
+        };
+        assert_eq!(find("old").state, NodeState::Failed);
+        let old_result = find("old").command_result().unwrap();
+        assert_eq!(old_result.termination_reason.as_deref(), Some("failed"));
+        assert_eq!(old_result.exit_code, Some(1));
+        assert_eq!(find("retry").state, NodeState::Completed);
+        assert_eq!(
+            find("retry").command_result().and_then(|command| command.exit_code),
+            Some(0)
+        );
+        let retry_edge = graph
+            .cross_edges
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::RetryOf)
+            .unwrap();
+        assert_eq!(retry_edge.from_node_uuid, "retry");
+        assert_eq!(retry_edge.to_node_uuid, "old");
+        let handoff = graph
+            .cross_edges
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::HandedOffTo)
+            .unwrap();
+        assert_eq!(handoff.from_node_uuid, "source");
+        assert_eq!(handoff.to_node_uuid, "successor");
+    }
+
+    #[test]
+    fn non_command_nodes_do_not_expose_result_views() {
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["a".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![node("a", NodeKind::Prompt, &[], None)],
+            edges: vec![],
+            omitted_edge_count: 0,
+        };
+        let graph = validate(raw).unwrap();
+        assert_eq!(graph.nodes[0].command, None);
+        assert_eq!(graph.nodes[0].command_result(), None);
+
+        let unexpected = NodeGraphResult {
+            root_node_uuids: vec!["a".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![node(
+                "a",
+                NodeKind::Prompt,
+                &[],
+                Some(command_view(true, Some("failed"), Some(1))),
+            )],
+            edges: vec![],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(unexpected),
+            Err(NodeGraphError::UnexpectedResultView {
+                node_uuid: "a".to_owned(),
+                node_kind: NodeKind::Prompt,
+            })
+        );
+    }
+
+    #[test]
+    fn same_display_name_nodes_remain_distinct_without_a_reuse_basis() {
+        let mut first = node("n1", NodeKind::Prompt, &["r1"], None);
+        first.title = "same display name".to_owned();
+        first.agent_uuid = Some("agent-1".to_owned());
+        let mut second = node("n2", NodeKind::Prompt, &["r1"], None);
+        second.title = "same display name".to_owned();
+        second.agent_uuid = Some("agent-1".to_owned());
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Root, &[], None),
+                first,
+                second,
+            ],
+            edges: vec![
+                edge("e-n1", EdgeKind::Spawned, "r1", "n1"),
+                edge("e-n2", EdgeKind::Spawned, "r1", "n2"),
+            ],
+            omitted_edge_count: 0,
+        };
+        let graph = validate(raw).unwrap();
+        assert_eq!(graph.nodes.len(), 3);
+        let names: Vec<&str> = graph
+            .nodes
+            .iter()
+            .filter(|node| node.title == "same display name")
+            .map(|node| node.node_uuid.as_str())
+            .collect();
+        assert_eq!(names, ["n1", "n2"]);
+        let shared_agent: Vec<&str> = graph
+            .nodes
+            .iter()
+            .filter(|node| node.agent_uuid.as_deref() == Some("agent-1"))
+            .map(|node| node.node_uuid.as_str())
+            .collect();
+        assert_eq!(shared_agent, ["n1", "n2"]);
     }
 }

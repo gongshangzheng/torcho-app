@@ -321,4 +321,225 @@ mod tests {
             );
         }
     }
+
+    #[cfg(unix)]
+    fn write_executable(path: &Path, contents: &str) {
+        use std::os::unix::fs::PermissionsExt;
+
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, contents).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn fake_core(dir: &Path, version: &str, sentinel: Option<&Path>) -> PathBuf {
+        let path = dir.join("herdr-core");
+        let touch = sentinel.map_or_else(String::new, |sentinel| {
+            format!(
+                "printf ran > '{}'\n",
+                sentinel.to_string_lossy().replace('\'', "'\\''")
+            )
+        });
+        write_executable(
+            &path,
+            &format!(
+                "#!/bin/sh\n{touch}if [ \"$1\" = \"--version\" ]; then echo 'hc {version}'; exit 0; fi\nexit 1\n"
+            ),
+        );
+        path
+    }
+
+    #[cfg(unix)]
+    fn fake_tspec(root: &Path) -> PathBuf {
+        let path = root.join("bin/tspec");
+        write_executable(
+            &path,
+            r#"#!/bin/sh
+printf '%s\n' "$@" > "$TORCHO_TEST_ARGS"
+printf '%s' "${TORCHO_TASK_GRAPH_CORE_MODE-__unset__}" > "$TORCHO_TEST_MODE"
+printf '%s' "${TORCHO_TASK_GRAPH_CORE_STATUS-__unset__}" > "$TORCHO_TEST_STATUS"
+port=""
+previous=""
+for arg in "$@"; do
+  if [ "$previous" = "--port" ]; then port="$arg"; fi
+  previous="$arg"
+done
+printf 'serving http://127.0.0.1:%s/ - demo - read-only\n' "$port" >&2
+exec sleep 30
+"#,
+        );
+        path
+    }
+
+    #[cfg(unix)]
+    fn run_in_isolated_process(test: &str, marker: &str) -> bool {
+        if std::env::var_os(marker).is_some() {
+            return false;
+        }
+        let filter = format!("extensions::task_graph_host::tests::{test}");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", filter.as_str(), "--nocapture"])
+            .env(marker, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        true
+    }
+
+    #[cfg(unix)]
+    fn install_task_graph_env(root: &Path, cwd: &Path, path: &std::ffi::OsStr) -> (PathBuf, PathBuf, PathBuf) {
+        let tspec = fake_tspec(root);
+        let args = root.join("args");
+        let mode = root.join("mode");
+        let status = root.join("status");
+        // SAFETY: the test runs in an isolated child process that owns its environment.
+        unsafe {
+            std::env::set_var("PATH", path);
+            std::env::set_var("TORCHO_TASK_GRAPH_TSPEC", &tspec);
+            std::env::set_var("TORCHO_TEST_ARGS", &args);
+            std::env::set_var("TORCHO_TEST_MODE", &mode);
+            std::env::set_var("TORCHO_TEST_STATUS", &status);
+        }
+        std::fs::create_dir_all(cwd).unwrap();
+        (args, mode, status)
+    }
+
+    #[cfg(unix)]
+    fn core_args(args: &Path) -> Vec<String> {
+        std::fs::read_to_string(args)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reopening_task_graph_reuses_the_pinned_core_without_rediscovery() {
+        const MARKER: &str = "TORCHO_TEST_TASK_GRAPH_REOPEN";
+        if run_in_isolated_process("reopening_task_graph_reuses_the_pinned_core_without_rediscovery", MARKER) {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("torcho-task-graph-reopen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let core_a = fake_core(&root.join("core-a"), "0.1.1", None);
+        let core_b_sentinel = root.join("core-b-ran");
+        let core_b = fake_core(&root.join("core-b"), "0.1.2", Some(&core_b_sentinel));
+        crate::core_bin::pin_task_graph_core(Some(core_a.to_str().unwrap()), &cwd);
+        let expected = core_a.canonicalize().unwrap();
+        assert_eq!(
+            crate::core_bin::pinned_task_graph_core(),
+            crate::core_bin::TaskGraphCore::Ready(expected.clone())
+        );
+        let path = std::env::join_paths([
+            core_b.parent().unwrap().to_path_buf(),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+        ])
+        .unwrap();
+        let (args_path, mode_path, status_path) = install_task_graph_env(&root, &cwd, &path);
+        let expected = expected.to_string_lossy().into_owned();
+        for attempt in 0..2 {
+            let host = TaskGraphHost::start(&cwd, "demo").unwrap();
+            assert!(host.url.starts_with("http://127.0.0.1:"));
+            let args = core_args(&args_path);
+            let core_positions: Vec<usize> = args
+                .iter()
+                .enumerate()
+                .filter_map(|(index, arg)| (arg == "--torcho-core").then_some(index))
+                .collect();
+            assert_eq!(core_positions.len(), 1, "attempt {attempt}: {args:?}");
+            assert_eq!(
+                args.get(core_positions[0] + 1).map(String::as_str),
+                Some(expected.as_str()),
+                "attempt {attempt}: {args:?}"
+            );
+            assert_eq!(std::fs::read_to_string(&mode_path).unwrap(), "app");
+            assert_eq!(std::fs::read_to_string(&status_path).unwrap(), "__unset__");
+            drop(host);
+        }
+        assert!(
+            !core_b_sentinel.exists(),
+            "reopening must not execute another core from PATH"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reopening_task_graph_keeps_the_pinned_failure_without_rediscovery() {
+        const MARKER: &str = "TORCHO_TEST_TASK_GRAPH_FAILURE";
+        if run_in_isolated_process("reopening_task_graph_keeps_the_pinned_failure_without_rediscovery", MARKER) {
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("torcho-task-graph-failure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let invalid_core = root.join("core-invalid/herdr-core");
+        std::fs::create_dir_all(invalid_core.parent().unwrap()).unwrap();
+        std::fs::write(&invalid_core, "#!/bin/sh\necho 'hc 0.1.1'\n").unwrap();
+        std::fs::set_permissions(&invalid_core, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let core_b_sentinel = root.join("core-b-ran");
+        let core_b = fake_core(&root.join("core-b"), "0.1.2", Some(&core_b_sentinel));
+        crate::core_bin::pin_task_graph_core(Some(invalid_core.to_str().unwrap()), &cwd);
+        let failure = crate::core_bin::TaskGraphCore::Unavailable(
+            crate::core_bin::TaskGraphCoreFailure::NotExecutable,
+        );
+        assert_eq!(crate::core_bin::pinned_task_graph_core(), failure);
+        crate::core_bin::pin_task_graph_core(Some(core_b.to_str().unwrap()), &cwd);
+        assert_eq!(crate::core_bin::pinned_task_graph_core(), failure);
+        let path = std::env::join_paths([
+            core_b.parent().unwrap().to_path_buf(),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+        ])
+        .unwrap();
+        let (args_path, mode_path, status_path) = install_task_graph_env(&root, &cwd, &path);
+
+        let host = TaskGraphHost::start(&cwd, "demo").unwrap();
+        assert!(host.url.starts_with("http://127.0.0.1:"));
+        let args = core_args(&args_path);
+        assert!(
+            !args.iter().any(|arg| arg == "--torcho-core"),
+            "failure must not pass a core path: {args:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&mode_path).unwrap(), "app");
+        assert_eq!(
+            std::fs::read_to_string(&status_path).unwrap(),
+            "active_core_not_executable"
+        );
+        drop(host);
+
+        fake_core(invalid_core.parent().unwrap(), "0.1.1", None);
+        let host = TaskGraphHost::start(&cwd, "demo").unwrap();
+        assert!(host.url.starts_with("http://127.0.0.1:"));
+        let args = core_args(&args_path);
+        assert!(
+            !args.iter().any(|arg| arg == "--torcho-core"),
+            "the pinned failure must stay failed after the candidate is replaced: {args:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&mode_path).unwrap(), "app");
+        assert_eq!(
+            std::fs::read_to_string(&status_path).unwrap(),
+            "active_core_not_executable"
+        );
+        drop(host);
+        assert!(
+            !core_b_sentinel.exists(),
+            "a pinned failure must not execute another core from PATH"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
