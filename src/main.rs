@@ -179,8 +179,14 @@ fn main() {
     wsl::init(choices.wsl);
     let startup_cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     core_bin::pin_task_graph_core(choices.core.as_deref(), &startup_cwd);
-    let core: Result<std::sync::Arc<hc::Core>, setup::Need> = match core_bin::find(choices.core.as_deref()) {
-        Err(error) => Err(setup::Need::Connect(error)),
+    let discovered: Result<Option<std::path::PathBuf>, setup::Need> = match core_bin::pinned_task_graph_core() {
+        core_bin::TaskGraphCore::Ready(bin) => Ok(Some(bin)),
+        core_bin::TaskGraphCore::Unavailable(_) => {
+            core_bin::find(choices.core.as_deref()).map_err(setup::Need::Connect)
+        }
+    };
+    let core: Result<std::sync::Arc<hc::Core>, setup::Need> = match discovered {
+        Err(error) => Err(error),
         Ok(None) => Err(setup::Need::Install),
         Ok(Some(bin)) => {
             core_bin::use_core(bin);
