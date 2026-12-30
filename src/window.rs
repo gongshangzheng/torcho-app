@@ -9013,6 +9013,41 @@ export default class TestSettings extends Settings {
             assert_eq!(after_states, [("t1", "live")], "removing a finished record drops it from mods");
             assert!(this.live.contains_key("t1"));
             assert!(!this.live.contains_key("t3"));
+
+            let hello = json!({"core": {"id": "local-id", "name": "host-local"}});
+            let machines = json!({"machines": [{"name": "alpha", "id": "alpha-id", "host": "host-alpha"}]});
+            let mut lines = crate::hc::EventLines::new(&json!({"seq": 1, "terminals": [
+                {"address": "t1", "state": "live", "status": null, "argv": [], "labels": {}},
+                {"address": "beta/t3", "state": "live", "status": {"state": "working"}, "argv": [], "parent": "host-local/t1", "labels": {}},
+                {"address": "beta/t4", "state": "live", "status": {"state": "blocked"}, "argv": [], "parent": "alpha-id/t9", "labels": {}}
+            ]}));
+            let finished = |seq: u64, terminal: &str| format!("{}\n", json!({
+                "method": "event",
+                "params": {"seq": seq, "type": "finished", "terminal": terminal,
+                    "data": {"reason": "exited", "exit_code": 0, "signal": null, "finished_ms": 1}}
+            }));
+            lines.push(finished(2, "beta/t3").as_bytes());
+            lines.push(finished(3, "beta/t4").as_bytes());
+            let live = lines.live_for(&hello, &machines);
+            let live_states: Vec<(&str, &str)> = live["terminals"].as_array().unwrap().iter()
+                .map(|t| (t["address"].as_str().unwrap(), t["state"].as_str().unwrap())).collect();
+            assert_eq!(live_states, [("t1", "live")], "live_for drops finished children");
+            this.terminals_listed(lines.listed_for(&hello, &machines), window, cx);
+            let published = crate::mods::published_terminals();
+            let stream_states: Vec<(&str, &str)> = published.as_array().unwrap().iter()
+                .map(|t| (t["address"].as_str().unwrap(), t["state"].as_str().unwrap())).collect();
+            assert_eq!(stream_states, [("t1", "live"), ("beta/t3", "finished"), ("beta/t4", "finished")],
+                "mods see the finished children from the real event stream");
+            assert_eq!(published[1]["parent"], "t1", "a local host prefix normalizes for a finished child");
+            assert_eq!(published[2]["parent"], "alpha/t9", "a machine id normalizes to its name for a finished child");
+            assert_eq!(published[1]["status"], "working", "a finished child keeps its stale status word for mods");
+            assert_eq!(published[1]["report"]["state"], "working");
+            assert_eq!(published[2]["status"], "blocked");
+            assert!(this.live.contains_key("t1"));
+            assert!(!this.live.contains_key("beta/t3"), "finished children stay out of the attach set");
+            assert!(!this.live.contains_key("beta/t4"));
+            assert_eq!(crate::mods::terminal_address("beta/t3", "t1"), None, "finished children are not link targets");
+            assert_eq!(crate::mods::terminal_address("t1", "t9").as_deref(), Some("t1"));
         }));
     }
 
