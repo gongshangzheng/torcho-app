@@ -838,8 +838,10 @@ The main ones:
   children and keeps children started with `--outlive-parent` running.
   On cores older than 0.1.13, Torcho ends hidden children too, stopping at
   children with a pane or `herdr.space` label.
-- Terminals: `terminal.open {argv?, folder?, place?, name?}` (`folder` sets the
-  starting directory for tabs and right/down splits, with or without `argv`),
+- Terminals: `terminal.open {argv?, folder?, place?, pane?, name?}` (`folder` sets the
+  starting directory for tabs and right/down splits, with or without `argv`; `place`
+  is `"tab"`, `"right"`, or `"down"`, and invalid values fail; `pane` applies to
+  right/down splits),
   `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
   pane or `herdr.space` label; core still applies parent-lifetime rules),
   `terminal.keep {terminal, place?}`, `terminal.park {terminal}`,

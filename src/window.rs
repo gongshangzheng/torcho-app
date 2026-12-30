@@ -479,11 +479,186 @@ struct TerminalLaunch {
     space: String,
     tab: String,
     pane: String,
+    attempt: String,
     focus: bool,
     argv: Option<Vec<String>>,
     cwd: String,
     follow: bool,
     size: Option<(u16, u16)>,
+}
+
+fn next_launch_attempt(pane: &str) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    format!("{pane}-a{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+const LAUNCH_RECONCILE_GRACE: Duration = Duration::from_secs(5);
+const LAUNCH_RECONCILE_INTERVAL: Duration = Duration::from_millis(250);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaunchState {
+    Prepared,
+    Spawning,
+    Reconciling,
+    ObservedPlaced,
+    ObservedUnplaced,
+    RequestUnknown,
+    Failed,
+}
+
+impl LaunchState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Prepared => "prepared",
+            Self::Spawning => "spawning",
+            Self::Reconciling => "reconciling",
+            Self::ObservedPlaced => "observed_placed",
+            Self::ObservedUnplaced => "observed_unplaced",
+            Self::RequestUnknown => "request_unknown",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AppObservation {
+    None,
+    Placed { address: String, cwd: String },
+    Unplaced { addresses: Vec<String>, cwd: Option<String>, reason: String },
+    StartedThenFinished { address: String, cwd: Option<String> },
+}
+
+impl AppObservation {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Placed { .. } => "placed",
+            Self::Unplaced { .. } => "unplaced",
+            Self::StartedThenFinished { .. } => "started_then_finished",
+        }
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+enum LaunchEvent {
+    StartAttempt,
+    TargetInvalidBeforeSend,
+    RunReplyAndCommitOk { address: String, cwd: String },
+    CoreTimeoutOrUnknown(crate::hc::CoreRequestResult),
+    ConfirmedPreSpawnFailure,
+    StartedButTargetUnavailable { address: String, cwd: Option<String>, reason: String },
+    ObservationStartedAndPlaced { address: String, cwd: String },
+    ObservationUnplaceable { addresses: Vec<String>, cwd: Option<String>, reason: String },
+    ObservationStartedThenFinished { address: String, cwd: Option<String> },
+    CoreAuthoritativelyConfirmsNoProcess,
+    ReconcileWindowElapsed,
+    LaterEventOrManualQuery,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LaunchRecord {
+    attempt: String,
+    state: LaunchState,
+    core_request_result: Option<crate::hc::CoreRequestResult>,
+    app_observation: AppObservation,
+}
+
+impl LaunchRecord {
+    fn prepared(attempt: String) -> Self {
+        Self {
+            attempt,
+            state: LaunchState::Prepared,
+            core_request_result: None,
+            app_observation: AppObservation::None,
+        }
+    }
+
+    /// Applies one transition from `fsms/launch-attempt.mmd`.
+    /// Unlisted (state, event) pairs are rejected without changing state or
+    /// rewriting an immutable `core_request_result`.
+    fn transition(&mut self, event: LaunchEvent) -> bool {
+        use LaunchEvent::*;
+        use LaunchState::*;
+        match (self.state, event) {
+            (Prepared, StartAttempt) => self.state = Spawning,
+            (Prepared, TargetInvalidBeforeSend) => {
+                self.core_request_result = Some(crate::hc::CoreRequestResult::Failed);
+                self.state = Failed;
+            }
+            (Spawning, RunReplyAndCommitOk { address, cwd }) => {
+                self.core_request_result = Some(crate::hc::CoreRequestResult::Launched);
+                self.app_observation = AppObservation::Placed { address, cwd };
+                self.state = ObservedPlaced;
+            }
+            (Spawning, CoreTimeoutOrUnknown(result))
+                if matches!(result, crate::hc::CoreRequestResult::Timeout | crate::hc::CoreRequestResult::Unknown) =>
+            {
+                self.core_request_result = Some(result);
+                self.state = Reconciling;
+            }
+            (Spawning, ConfirmedPreSpawnFailure) => {
+                self.core_request_result = Some(crate::hc::CoreRequestResult::Failed);
+                self.state = Failed;
+            }
+            (Spawning, StartedButTargetUnavailable { address, cwd, reason }) => {
+                self.core_request_result = Some(crate::hc::CoreRequestResult::Launched);
+                self.app_observation = AppObservation::Unplaced { addresses: vec![address], cwd, reason };
+                self.state = ObservedUnplaced;
+            }
+            (Reconciling, ObservationStartedAndPlaced { address, cwd }) => {
+                self.app_observation = AppObservation::Placed { address, cwd };
+                self.state = ObservedPlaced;
+            }
+            (Reconciling, ObservationUnplaceable { addresses, cwd, reason }) => {
+                self.app_observation = AppObservation::Unplaced { addresses, cwd, reason };
+                self.state = ObservedUnplaced;
+            }
+            (Reconciling, ObservationStartedThenFinished { address, cwd }) => {
+                self.app_observation = AppObservation::StartedThenFinished { address, cwd };
+                self.state = ObservedUnplaced;
+            }
+            (Reconciling, CoreAuthoritativelyConfirmsNoProcess) => {
+                self.core_request_result = Some(crate::hc::CoreRequestResult::Failed);
+                self.state = Failed;
+            }
+            (Reconciling, ReconcileWindowElapsed) => {
+                self.state = RequestUnknown;
+            }
+            (RequestUnknown, LaterEventOrManualQuery) => {
+                self.state = Reconciling;
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LaunchRunResult {
+    Found {
+        core_result: crate::hc::CoreRequestResult,
+        address: String,
+        cwd: String,
+        cwd_from_core: bool,
+    },
+    StartedThenFinished {
+        core_result: crate::hc::CoreRequestResult,
+        address: String,
+        cwd: Option<String>,
+    },
+    Duplicate {
+        core_result: crate::hc::CoreRequestResult,
+        addresses: Vec<String>,
+        live: bool,
+    },
+    Unknown {
+        core_result: crate::hc::CoreRequestResult,
+        error: String,
+        attempt: String,
+    },
+    Failed {
+        error: String,
+    },
 }
 
 struct FreshLaunch<'a> {
@@ -2982,7 +3157,7 @@ impl AppWindow {
         let core = self.core.clone();
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
-        self.pending_launches.insert(launch.pane.clone());
+        self.pending_launches.insert(launch.attempt.clone());
         let job = cx.background_executor().spawn(async move {
             let on = launch.machine.as_deref();
             let argv = launch.argv.as_deref().unwrap_or_default();
@@ -2990,15 +3165,14 @@ impl AppWindow {
                 "herdr.space": crate::mirror::local(&launch.space, on),
                 "herdr.tab": crate::mirror::local(&launch.tab, on),
                 "herdr.seen": "0",
-                "herdr.launch": launch.pane,
+                "herdr.launch": launch.attempt,
             });
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
                 let run = |argv, cwd| core.run(argv, cwd, labels.clone(), on, launch.size, display.clone());
                 match run(argv.to_vec(), cwd.clone()) {
                     // A machine without sh may have PowerShell instead.
                     Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
-                        && crate::hc::error_kind(&e) == Some("spawn_failed")
-                        && format!("{e:#}").contains("not found") =>
+                        && crate::hc::is_pre_spawn_program_missing(&e) =>
                     {
                         run(Self::powershell_argv(argv), cwd)
                     }
@@ -3010,113 +3184,270 @@ impl AppWindow {
         });
         cx.spawn_in(window, async move |this, cx| {
             let (launch, result) = job.await;
-            let result = this.update_in(cx, |this, window, cx| {
-                let result = this.complete_launch(launch, generation, revision, result, window, cx);
-                if let Err(error) = &result {
+            let payload = this.update_in(cx, |this, window, cx| {
+                let (ok, payload, notice) = this.complete_launch(launch, generation, revision, result, window, cx);
+                if !ok {
+                    let error = payload["error"].as_str().unwrap_or("launch failed");
                     tracing::warn!("{name} failed: {error}");
                     if reply.is_none() && !this.draining {
                         this.command_error(&name, error, window, cx);
                     }
+                } else if let Some(message) = notice {
+                    tracing::warn!("{name}: {message}");
+                    if reply.is_none() && !this.draining {
+                        let spec = json!({"kind":"toast", "notification":{"title":name,"body":message,"level":"warning"}});
+                        this.open_overlay(mods::new_overlay_id(), spec, window, cx);
+                    }
                 }
-                result
-            }).unwrap_or_else(|_| Err("the window closed during launch".into()));
+                payload
+            }).unwrap_or_else(|_| json!({ "error": "the window closed during launch" }));
             if let Some(reply) = reply {
-                let _ = reply.send(result.unwrap_or_else(|error| json!({ "error": error })));
+                let _ = reply.send(payload);
             }
         }).detach();
     }
 
-    /// Places a terminal the launch's `terminal.run` returned, or one the core
-    /// started anyway when the reply never came (`terminal.list` by `herdr.launch`).
-    /// A terminal that is not placed is never killed here: a program it started
-    /// is the person's, and the next listing adopts it by its `herdr.space` label.
+    /// Single completion path for a terminal launch. Places a terminal the run
+    /// returned, or one reconciled by its `herdr.launch` attempt label after a
+    /// timeout or lost reply. A terminal that is not placed is never killed here:
+    /// the process belongs to the person, and `coreRequestResult` keeps Core's
+    /// immutable outcome separately from `appObservation`.
     fn complete_launch(
         &mut self,
         launch: TerminalLaunch,
         generation: u64,
         revision: u64,
-        result: anyhow::Result<(String, String)>,
+        outcome: LaunchRunResult,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Value, String> {
-        let (pane, size) = (launch.pane.clone(), launch.size);
-        self.pending_launches.remove(&pane);
-        // The core that answered may be the one before a restart: the terminal it
+    ) -> (bool, Value, Option<String>) {
+        let TerminalLaunch { target, machine, space, tab, pane, attempt, focus, cwd: launch_cwd, size, .. } = launch;
+        self.pending_launches.remove(&attempt);
+        let mut record = LaunchRecord::prepared(attempt.clone());
+        record.transition(LaunchEvent::StartAttempt);
+        // The core that answered may be the one before a restart: any terminal it
         // started still runs, and the next listing adopts it by its `herdr.space`
         // label. Killing it would end a program the person asked for.
         if generation != self.core_generation || self.draining {
-            return Err("the core connection changed during launch".into());
+            return (false, json!({ "error": "the core connection changed during launch" }), None);
         }
-        let (address, cwd) = result.map_err(|error| format!("cannot start a terminal: {error:#}"))?;
-        // A layout not read yet (a machine reconnecting) is the same kind of reason.
-        if let Err(error) = self.require_document(launch.machine.as_deref()) {
-            return Err(error);
+        // Check live events that may have arrived after the background query window elapsed.
+        let outcome = match outcome {
+            LaunchRunResult::Unknown { core_result, error, attempt } => {
+                match crate::hc::classify_launch_records(&attempt, self.live.iter().map(|(a, r)| (a.as_str(), r))) {
+                    crate::hc::LaunchLookup::Live { address, cwd } => LaunchRunResult::Found {
+                        core_result,
+                        cwd_from_core: cwd.is_some(),
+                        cwd: cwd.unwrap_or_else(|| launch_cwd.clone()),
+                        address,
+                    },
+                    crate::hc::LaunchLookup::Finished { address, cwd } => {
+                        LaunchRunResult::StartedThenFinished { core_result, address, cwd }
+                    }
+                    crate::hc::LaunchLookup::DuplicateLive(addresses) => {
+                        LaunchRunResult::Duplicate { core_result, addresses, live: true }
+                    }
+                    crate::hc::LaunchLookup::DuplicateFinished(addresses) => {
+                        LaunchRunResult::Duplicate { core_result, addresses, live: false }
+                    }
+                    crate::hc::LaunchLookup::None => LaunchRunResult::Unknown { core_result, error, attempt },
+                }
+            }
+            other => other,
+        };
+        let (core_result, address, cwd) = match outcome {
+            LaunchRunResult::Failed { error } => {
+                record.transition(LaunchEvent::ConfirmedPreSpawnFailure);
+                return (false, json!({ "error": format!("cannot start a terminal: {error}") }), None);
+            }
+            LaunchRunResult::Unknown { core_result, error, attempt } => {
+                record.transition(LaunchEvent::CoreTimeoutOrUnknown(core_result));
+                record.transition(LaunchEvent::ReconcileWindowElapsed);
+                let payload = json!({
+                    "error": error,
+                    "coreRequestResult": core_result.as_str(),
+                    "appObservation": record.app_observation.as_str(),
+                    "state": record.state.as_str(),
+                    "attempt": record.attempt,
+                });
+                return (false, payload, None);
+            }
+            LaunchRunResult::Duplicate { core_result, addresses, live } => {
+                record.transition(LaunchEvent::CoreTimeoutOrUnknown(core_result));
+                let kind = if live { "live" } else { "finished" };
+                let reason = format!(
+                    "Core request {} (result preserved), observed {} {kind} terminals for one launch ({addresses:?}); none placed or killed",
+                    core_result.as_str(),
+                    addresses.len()
+                );
+                record.transition(LaunchEvent::ObservationUnplaceable {
+                    addresses: addresses.clone(),
+                    cwd: None,
+                    reason: reason.clone(),
+                });
+                let payload = json!({
+                    "error": reason,
+                    "coreRequestResult": core_result.as_str(),
+                    "appObservation": record.app_observation.as_str(),
+                    "state": record.state.as_str(),
+                    "addresses": addresses,
+                    "attempt": record.attempt,
+                });
+                return (false, payload, None);
+            }
+            LaunchRunResult::StartedThenFinished { core_result, address, cwd } => {
+                record.transition(LaunchEvent::CoreTimeoutOrUnknown(core_result));
+                record.transition(LaunchEvent::ObservationStartedThenFinished {
+                    address: address.clone(),
+                    cwd: cwd.clone(),
+                });
+                let message = format!(
+                    "Core request {} (result preserved) — terminal {address} started and already exited",
+                    core_result.as_str()
+                );
+                let mut payload = json!({
+                    "error": message,
+                    "coreRequestResult": core_result.as_str(),
+                    "appObservation": record.app_observation.as_str(),
+                    "state": record.state.as_str(),
+                    "terminal": address,
+                    "attempt": record.attempt,
+                });
+                if let Some(cwd) = cwd {
+                    payload["cwd"] = json!(cwd);
+                }
+                return (false, payload, None);
+            }
+            LaunchRunResult::Found { core_result, address, cwd, cwd_from_core } => {
+                if core_result != crate::hc::CoreRequestResult::Launched {
+                    record.transition(LaunchEvent::CoreTimeoutOrUnknown(core_result));
+                }
+                let cwd = if cwd_from_core {
+                    cwd
+                } else {
+                    self.live.get(&address).and_then(crate::hc::record_cwd).unwrap_or(cwd)
+                };
+                (core_result, address, cwd)
+            }
+        };
+        let unplaced = |record: &mut LaunchRecord, error: String| {
+            let cwd_opt = (!cwd.is_empty()).then(|| cwd.clone());
+            if core_result == crate::hc::CoreRequestResult::Launched {
+                record.transition(LaunchEvent::StartedButTargetUnavailable {
+                    address: address.clone(),
+                    cwd: cwd_opt,
+                    reason: error.clone(),
+                });
+                json!({ "error": error })
+            } else {
+                record.transition(LaunchEvent::ObservationUnplaceable {
+                    addresses: vec![address.clone()],
+                    cwd: cwd_opt,
+                    reason: error.clone(),
+                });
+                json!({
+                    "error": format!("Core request {} (result preserved) — {error}", core_result.as_str()),
+                    "coreRequestResult": core_result.as_str(),
+                    "appObservation": record.app_observation.as_str(),
+                    "state": record.state.as_str(),
+                    "terminal": address,
+                    "attempt": record.attempt,
+                })
+            }
+        };
+        // A layout not read yet (a machine reconnecting) never justifies killing a started terminal.
+        if let Err(error) = self.require_document(machine.as_deref()) {
+            let message = if self.model.pane_of(&address).is_none() {
+                format!("{error}; terminal {address} is still running")
+            } else {
+                error
+            };
+            return (false, unplaced(&mut record, message), None);
         }
         let same_view = revision == self.navigation_revision;
         self.track_launch_view();
-        let value = match self.commit_launch(launch, &address, cwd, same_view) {
-            Ok(value) => value,
-            Err(error) if self.model.pane_of(&address).is_none() => {
-                return Err(format!("{error}; terminal {address} is still running"));
-            }
-            Err(error) => return Err(error),
-        };
-        self.sync_with_launch(Some(FreshLaunch { pane: pane.clone(), address: &address, size }), window, cx);
-        self.flush_documents(false, window, cx);
-        Ok(value)
-    }
-
-    fn commit_launch(&mut self, launch: TerminalLaunch, address: &str, cwd: String, same_view: bool) -> Result<Value, String> {
-        let TerminalLaunch { target, machine, space, tab, pane, focus, .. } = launch;
-        self.require_document(machine.as_deref())?;
-        if self.model.pane_of(address).is_some() {
-            return Err("the terminal was already placed during launch".into());
+        if self.model.pane_of(&address).is_some() {
+            return (false, unplaced(&mut record, "the terminal was already placed during launch".into()), None);
         }
         let focus = focus && same_view;
-        let result = match target {
+        let placed = match target {
             LaunchTarget::Space { name, tab_name } => {
-                let first_tab = Tab::new(&tab, &tab_name, &pane, address);
+                let first_tab = Tab::new(&tab, &tab_name, &pane, &address);
                 if focus { self.model.add_space(&space, &name, &cwd, first_tab) }
                 else { self.model.add_space_unshown(&space, &name, &cwd, first_tab) }
                 if let Some(new_space) = self.model.space_mut(&space) {
                     new_space.machine = machine;
                 }
-                json!({ "space": space, "tab": tab, "terminal": address })
+                Ok(json!({ "space": space, "tab": tab, "terminal": address }))
             }
             LaunchTarget::Tab { name } => {
                 if !self.model.space(&space).is_some_and(|s| s.machine == machine) {
-                    return Err("the target space changed during launch".into());
+                    Err("the target space changed during launch".to_owned())
+                } else {
+                    self.add_new_tab(&space, Tab::new(&tab, &name, &pane, &address), focus);
+                    Ok(json!({ "space": space, "tab": tab, "terminal": address }))
                 }
-                self.add_new_tab(&space, Tab::new(&tab, &name, &pane, address), focus);
-                json!({ "space": space, "tab": tab, "terminal": address })
             }
             LaunchTarget::Split { target, axis } => {
-                let Some(target_space) = self.model.space_of(&target).filter(|s| s.id == space) else {
-                    return Err("the target pane changed during launch".into());
-                };
-                self.require_document(target_space.machine.as_deref())?;
-                if !self.model.tab_of(&target).is_some_and(|t| t.id == tab)
-                    || self.split_machine(self.model.address_of(&target).as_deref(), &space) != machine
-                {
-                    return Err("the target pane changed during launch".into());
+                match self.model.space_of(&target).filter(|s| s.id == space).map(|s| s.machine.clone()) {
+                    None => Err("the target pane changed during launch".to_owned()),
+                    Some(target_machine) => {
+                        if let Err(error) = self.require_document(target_machine.as_deref()) {
+                            Err(error)
+                        } else if !self.model.tab_of(&target).is_some_and(|t| t.id == tab)
+                            || self.split_machine(self.model.address_of(&target).as_deref(), &space) != machine
+                        {
+                            Err("the target pane changed during launch".to_owned())
+                        } else {
+                            let split = if focus {
+                                self.model.split(&target, axis, &pane, &address)
+                            } else {
+                                self.model.split_terminal_unfocused(&target, axis, &pane, &address)
+                            };
+                            if split {
+                                Ok(json!({ "pane": pane, "terminal": address }))
+                            } else {
+                                Err("the target pane changed during launch".to_owned())
+                            }
+                        }
+                    }
                 }
-                let split = if focus {
-                    self.model.split(&target, axis, &pane, address)
-                } else {
-                    self.model.split_terminal_unfocused(&target, axis, &pane, address)
-                };
-                if !split {
-                    return Err("the target pane changed during launch".into());
-                }
-                json!({ "pane": pane, "terminal": address })
             }
         };
-        self.born.borrow_mut().insert(address.to_owned(), Instant::now());
-        // Follow the launch folder until the first live folder report arrives.
+        let mut value = match placed {
+            Ok(value) => value,
+            Err(error) => {
+                let message = if self.model.pane_of(&address).is_none() {
+                    format!("{error}; terminal {address} is still running")
+                } else {
+                    error
+                };
+                return (false, unplaced(&mut record, message), None);
+            }
+        };
+        self.born.borrow_mut().insert(address.clone(), Instant::now());
+        // Follow the confirmed launch folder until the first live folder report arrives.
         if !cwd.is_empty() {
-            self.cwds.insert(address.to_owned(), cwd);
+            self.cwds.insert(address.clone(), cwd.clone());
         }
-        Ok(result)
+        let notice = if core_result == crate::hc::CoreRequestResult::Launched {
+            record.transition(LaunchEvent::RunReplyAndCommitOk { address: address.clone(), cwd });
+            None
+        } else {
+            record.transition(LaunchEvent::ObservationStartedAndPlaced { address: address.clone(), cwd });
+            let message = format!(
+                "Core request {} (result preserved) — later observed terminal {address} and placed it",
+                core_result.as_str()
+            );
+            value["coreRequestResult"] = json!(core_result.as_str());
+            value["appObservation"] = json!(record.app_observation.as_str());
+            value["state"] = json!(record.state.as_str());
+            value["message"] = json!(message);
+            Some(message)
+        };
+        self.sync_with_launch(Some(FreshLaunch { pane, address: &address, size }), window, cx);
+        self.flush_documents(false, window, cx);
+        (true, value, notice)
     }
 
     /// The PowerShell form of a remote agent start (`agent_argv`): the program,
@@ -3158,13 +3489,14 @@ impl AppWindow {
         let folder = folder.or_else(here).unwrap_or_else(|| if on.is_some() { String::new() } else { home() });
         let (space, ctx, pane) = (self.model.fresh_id_on("sp", on), self.model.fresh_id_on("tb", on), self.model.fresh_id_on("p", on));
         let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, window);
+        let attempt = next_launch_attempt(&pane);
         TerminalLaunch {
             target: LaunchTarget::Space {
                 name: name.trim().to_owned(),
                 tab_name: ctx_name.unwrap_or_default().trim().to_owned(),
             },
             argv: Self::agent_argv(argv, task, on),
-            machine, space, tab: ctx, pane, focus, cwd: folder, follow, size,
+            machine, space, tab: ctx, pane, attempt, focus, cwd: folder, follow, size,
         }
     }
 
@@ -3179,10 +3511,11 @@ impl AppWindow {
         let on = self.machine_of(&space);
         let (ctx, pane) = (self.model.fresh_id_on("tb", on.as_deref()), self.model.fresh_id_on("p", on.as_deref()));
         let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, window);
+        let attempt = next_launch_attempt(&pane);
         Ok(TerminalLaunch {
             target: LaunchTarget::Tab { name: name.trim().to_owned() },
             argv: Self::agent_argv(argv, task, on.as_deref()),
-            machine: on, space, tab: ctx, pane, focus, cwd: folder, follow, size,
+            machine: on, space, tab: ctx, pane, attempt, focus, cwd: folder, follow, size,
         })
     }
 
@@ -3230,9 +3563,10 @@ impl AppWindow {
         root.split(&target, axis, Node::block(new.clone(), Content::Terminal { terminal: String::new() }), "initial-size".into());
         let size = self.model.active_tab().filter(|tab| tab.id == ctx)
             .and_then(|_| self.initial_size(&root, &new, window));
+        let attempt = next_launch_attempt(&new);
         Ok(TerminalLaunch {
             target: LaunchTarget::Split { target, axis },
-            machine: on, space, tab: ctx, pane: new, focus: true, argv, cwd, follow, size,
+            machine: on, space, tab: ctx, pane: new, attempt, focus: true, argv, cwd, follow, size,
         })
     }
 
@@ -3641,17 +3975,24 @@ impl AppWindow {
                 self.prepare_split(Self::owned(args, "pane"), Self::split_axis(args)?, Self::argv(args), None, window)?
             }
             "terminal.open" => {
+                if args.get("place").is_some_and(|p| !p.is_string() && !p.is_null()) {
+                    return Err("terminal.open place must be a string (or null to omit it)".into());
+                }
                 let folder = Self::owned(args, "folder");
                 let argv = Self::argv(args);
                 match Self::arg(args, "place").unwrap_or("tab") {
-                    "right" => self.prepare_split(None, Axis::Row, argv, folder, window)?,
-                    "down" => self.prepare_split(None, Axis::Column, argv, folder, window)?,
-                    _ => {
+                    "right" => self.prepare_split(Self::owned(args, "pane"), Axis::Row, argv, folder, window)?,
+                    "down" => self.prepare_split(Self::owned(args, "pane"), Axis::Column, argv, folder, window)?,
+                    "tab" => {
+                        if Self::arg(args, "pane").is_some() {
+                            return Err("terminal.open pane applies only to place \"right\" or \"down\"".into());
+                        }
                         let title = Self::arg(args, "name")
                             .or_else(|| argv.as_ref()?.first().map(|p| p.rsplit('/').next().unwrap_or(p)))
                             .unwrap_or("shell").to_owned();
                         self.prepare_tab(None, &title, folder, argv, None, true, window)?
                     }
+                    other => return Err(format!("terminal.open place is \"tab\", \"right\" or \"down\", not {other:?}")),
                 }
             }
             _ => return Ok(None),
@@ -6311,7 +6652,8 @@ fn needs_model_pane(name: &str, args: &Value) -> bool {
     match name {
         "pane.split" | "pane.close" | "pane.zoom" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.show" => AppWindow::arg(args, "pane").is_none(),
         "pane.go" => true,
-        "terminal.open" | "terminal.keep" => matches!(AppWindow::arg(args, "place"), Some("right" | "down")),
+        "terminal.open" => matches!(AppWindow::arg(args, "place"), Some("right" | "down")) && AppWindow::arg(args, "pane").is_none(),
+        "terminal.keep" => matches!(AppWindow::arg(args, "place"), Some("right" | "down")),
         _ => false,
     }
 }
@@ -6326,13 +6668,12 @@ fn reconnect_wait(distro: Option<&str>, failures: u32) -> (Duration, Option<Stri
     }
 }
 
-/// A failed implicit folder gets one retry in the machine's home, without local probes.
+/// A failed implicit folder gets one retry in the machine's home only when
+/// Core proves with structured fields that the directory failed before spawn.
 fn run_following_folder(mut folder: String, follow: bool, on: Option<&str>, mut run: impl FnMut(Option<String>) -> anyhow::Result<String>) -> anyhow::Result<(String, String)> {
     let result = run(Some(folder.clone()).filter(|f| !f.is_empty()));
     let address = match result {
-        // A missing folder and a missing program both report spawn_failed. The holder's
-        // timeout may still create a terminal, so never retry that ambiguous outcome.
-        Err(e) if follow && !folder.is_empty() && crate::hc::error_kind(&e) == Some("spawn_failed") && !format!("{e:#}").contains("the holder did not answer") => {
+        Err(e) if follow && !folder.is_empty() && crate::hc::is_pre_spawn_cwd_error(&e) => {
             folder = if on.is_some() { String::new() } else { home() };
             run(Some(folder.clone()).filter(|f| !f.is_empty()))?
         }
@@ -6341,26 +6682,104 @@ fn run_following_folder(mut folder: String, follow: bool, on: Option<&str>, mut 
     Ok((address, folder))
 }
 
-/// What a `terminal.run` left: the address and folder of the terminal it started.
-/// A run whose reply never came may still have started one, so it is looked up by
-/// the label that run set (`herdr.launch`). It is never run again: a blind retry
-/// would start a second terminal for one launch.
+fn format_launch_error(error: &anyhow::Error) -> String {
+    if crate::hc::is_remote_unreachable(error) {
+        return format!("remote machine unreachable (terminal not started): {error:#}");
+    }
+    if crate::hc::is_interrupted(error) {
+        return format!("interrupted while starting terminal (no directory retry): {error:#}");
+    }
+    if crate::hc::is_pre_spawn_program_missing(error) {
+        return format!("program missing (no directory retry): {error:#}");
+    }
+    format!("{error:#}")
+}
+
+/// What a `terminal.run` left: never runs `terminal.run` a second time. When
+/// the reply timed out or was lost, polls read-only `terminal.list` by the
+/// launch's unique `herdr.launch` attempt label for up to the grace window,
+/// keeping Core's immutable `timeout`/`unknown` result intact.
 fn launch_outcome(
     core: &Core,
     launch: &TerminalLaunch,
     result: anyhow::Result<(String, String)>,
-) -> anyhow::Result<(String, String)> {
+) -> LaunchRunResult {
+    launch_outcome_within(core, launch, result, LAUNCH_RECONCILE_GRACE, LAUNCH_RECONCILE_INTERVAL)
+}
+
+fn launch_outcome_within(
+    core: &Core,
+    launch: &TerminalLaunch,
+    result: anyhow::Result<(String, String)>,
+    grace: Duration,
+    interval: Duration,
+) -> LaunchRunResult {
     let error = match result {
-        Ok(started) => return Ok(started),
+        Ok((address, cwd)) => {
+            return LaunchRunResult::Found {
+                core_result: crate::hc::CoreRequestResult::Launched,
+                address,
+                cwd,
+                cwd_from_core: false,
+            };
+        }
         Err(error) => error,
     };
-    if !crate::hc::no_reply(&error) {
-        return Err(error);
+    let core_result = crate::hc::core_request_result(&error);
+    if !matches!(core_result, crate::hc::CoreRequestResult::Timeout | crate::hc::CoreRequestResult::Unknown) {
+        return LaunchRunResult::Failed { error: format_launch_error(&error) };
     }
-    match core.launched(&launch.pane, launch.machine.as_deref()) {
-        Ok(Some(address)) => Ok((address, launch.cwd.clone())),
-        Ok(None) => Err(error.context("no terminal carries this launch's label")),
-        Err(e) => Err(e.context("cannot list terminals to find this launch")),
+    let deadline = Instant::now() + grace;
+    loop {
+        match core.find_launch(&launch.attempt, launch.machine.as_deref()) {
+            Ok(crate::hc::LaunchLookup::Live { address, cwd }) => {
+                let cwd_from_core = cwd.is_some();
+                return LaunchRunResult::Found {
+                    core_result,
+                    address,
+                    cwd: cwd.unwrap_or_else(|| launch.cwd.clone()),
+                    cwd_from_core,
+                };
+            }
+            Ok(crate::hc::LaunchLookup::Finished { address, cwd }) => {
+                return LaunchRunResult::StartedThenFinished { core_result, address, cwd };
+            }
+            Ok(crate::hc::LaunchLookup::DuplicateLive(addresses)) => {
+                return LaunchRunResult::Duplicate { core_result, addresses, live: true };
+            }
+            Ok(crate::hc::LaunchLookup::DuplicateFinished(addresses)) => {
+                return LaunchRunResult::Duplicate { core_result, addresses, live: false };
+            }
+            Ok(crate::hc::LaunchLookup::None) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return LaunchRunResult::Unknown {
+                        core_result,
+                        error: format!(
+                            "Core request {} (result preserved), cannot confirm whether terminal {} is running in the background: {error:#}",
+                            core_result.as_str(),
+                            launch.attempt
+                        ),
+                        attempt: launch.attempt.clone(),
+                    };
+                }
+                let wait = interval.min(deadline.saturating_duration_since(now));
+                if !wait.is_zero() {
+                    std::thread::sleep(wait);
+                }
+            }
+            Err(lookup_error) => {
+                return LaunchRunResult::Unknown {
+                    core_result,
+                    error: format!(
+                        "Core request {} (result preserved), cannot list terminals for launch {}: {lookup_error:#}",
+                        core_result.as_str(),
+                        launch.attempt
+                    ),
+                    attempt: launch.attempt.clone(),
+                };
+            }
+        }
     }
 }
 
@@ -6935,33 +7354,56 @@ mod tests {
     }
 
     #[test]
-    fn terminal_folders_retry_only_definite_spawn_failures_in_home() {
-        let failed = |message| anyhow::Error::new(crate::hc::RpcError(serde_json::json!({"message": message, "data": {"kind": "spawn_failed"}})));
+    fn terminal_folders_retry_only_structured_pre_spawn_cwd_failures_in_home() {
+        let rpc = |data: serde_json::Value, message: &str| {
+            anyhow::Error::new(crate::hc::RpcError(serde_json::json!({"message": message, "data": data})))
+        };
         let mut folders = Vec::new();
         let result = super::run_following_folder("deleted".into(), true, None, |folder| {
             folders.push(folder.clone());
-            if folder.as_deref() == Some("deleted") { Err(failed("invalid directory")) } else { Ok("t2".into()) }
+            if folder.as_deref() == Some("deleted") {
+                Err(rpc(serde_json::json!({"kind": "spawn_failed", "failure_stage": "cwd", "process_created": false}), "missing cwd"))
+            } else {
+                Ok("t2".into())
+            }
         }).unwrap();
         assert_eq!(folders, vec![Some("deleted".into()), Some(super::home())]);
         assert_eq!(result, ("t2".into(), super::home()));
         let result = super::run_following_folder("/remote/deleted".into(), true, Some("remote"), |folder| {
-            if folder.is_some() { Err(failed("invalid directory")) } else { Ok("remote/t2".into()) }
+            if folder.is_some() {
+                Err(rpc(serde_json::json!({"kind": "cwd_not_found"}), "missing remote cwd"))
+            } else {
+                Ok("remote/t2".into())
+            }
         }).unwrap();
         assert_eq!(result, ("remote/t2".into(), String::new()));
-        for (follow, folder, message) in [(false, "explicit", "invalid directory"), (true, "", "invalid directory"), (true, "inherited", "the holder did not answer")] {
+        let cases: Vec<(bool, &str, &str, Box<dyn Fn() -> anyhow::Error>)> = vec![
+            (false, "explicit", "invalid_directory", Box::new(|| rpc(serde_json::json!({"kind": "invalid_directory"}), "invalid directory"))),
+            (true, "", "empty_inherited", Box::new(|| rpc(serde_json::json!({"kind": "invalid_directory"}), "invalid directory"))),
+            (true, "inherited", "ambiguous_spawn_failed", Box::new(|| rpc(serde_json::json!({"kind": "spawn_failed"}), "ambiguous spawn failure"))),
+            (true, "inherited", "program_stage", Box::new(|| rpc(serde_json::json!({"kind": "spawn_failed", "failure_stage": "program"}), "program missing"))),
+            (true, "inherited", "eintr", Box::new(|| rpc(serde_json::json!({"kind": "spawn_failed", "os_error": 4}), "EINTR"))),
+            (true, "inherited", "process_created", Box::new(|| rpc(serde_json::json!({"kind": "spawn_failed", "failure_stage": "cwd", "process_created": true}), "already started"))),
+            (true, "inherited", "unreachable", Box::new(|| rpc(serde_json::json!({"kind": "unreachable", "process_created": false}), "machine unreachable"))),
+            (true, "inherited", "reply_timeout", Box::new(|| anyhow::Error::new(crate::hc::ReplyTimeout))),
+            (true, "inherited", "reply_disconnected", Box::new(|| anyhow::Error::new(crate::hc::ReplyDisconnected))),
+            (true, "inherited", "no_reply", Box::new(|| anyhow::Error::new(crate::hc::NoReply))),
+            (true, "inherited", "lost_core", Box::new(|| anyhow::anyhow!("lost the core"))),
+        ];
+        for (follow, folder, label, make_err) in cases {
             let mut calls = 0;
-            assert!(super::run_following_folder(folder.into(), follow, None, |_| { calls += 1; Err(failed(message)) }).is_err());
-            assert_eq!(calls, 1);
+            assert!(super::run_following_folder(folder.into(), follow, None, |_| { calls += 1; Err(make_err()) }).is_err(), "{label}");
+            assert_eq!(calls, 1, "must not retry for {label}");
         }
-        let mut calls = 0;
-        assert!(super::run_following_folder("inherited".into(), true, None, |_| { calls += 1; Err(anyhow::anyhow!("lost the core")) }).is_err());
-        assert_eq!(calls, 1);
         let mut calls = 0;
         let result = super::run_following_folder("existing".into(), true, None, |_| { calls += 1; Ok("t1".into()) }).unwrap();
         assert_eq!(calls, 1);
         assert_eq!(result, ("t1".into(), "existing".into()));
         let mut calls = 0;
-        let error = super::run_following_folder("deleted".into(), true, None, |_| { calls += 1; Err(failed(if calls == 1 { "first" } else { "second" })) }).unwrap_err();
+        let error = super::run_following_folder("deleted".into(), true, None, |_| {
+            calls += 1;
+            Err(rpc(serde_json::json!({"kind": "invalid_directory"}), if calls == 1 { "first" } else { "second" }))
+        }).unwrap_err();
         assert_eq!(calls, 2);
         assert!(error.to_string().contains("second"));
     }
@@ -9250,6 +9692,15 @@ export default class extends View {
         view.update_in(cx, |this, _, _| {
             assert!(this.overlays.iter().any(|overlay| overlay.kind == super::OverlayKind::Toast));
         });
+        view.update_in(cx, |this, window, cx| {
+            let bad_place = this.run_as("terminal.open", json!({"place":"diagonal"}), false, window, cx);
+            assert!(bad_place["error"].as_str().unwrap().contains("\"tab\", \"right\" or \"down\""), "{bad_place}");
+            let tab_pane = this.run_as("terminal.open", json!({"place":"tab","pane":"pa"}), false, window, cx);
+            assert!(tab_pane["error"].as_str().unwrap().contains("only to place"), "{tab_pane}");
+            let num_place = this.run_as("terminal.open", json!({"place":123}), false, window, cx);
+            assert!(num_place["error"].as_str().unwrap().contains("must be a string"), "{num_place}");
+        });
+        assert_eq!(kills.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -10737,6 +11188,7 @@ export default class Probe extends View { render() { return div().child("probe")
             assert!(!super::needs_model_pane(name, &json!({})), "{name}");
             assert!(!super::needs_model_pane(name, &json!({"place": "tab"})), "{name}");
         }
+        assert!(!super::needs_model_pane("terminal.open", &json!({"place": "right", "pane": "explicit-pane"})));
         for name in ["pane.focus", "terminal.copy", "terminal.paste", "terminal.paste_image", "terminal.right_click"] {
             assert!(!super::needs_model_pane(name, &json!({})), "{name}");
         }
@@ -10925,7 +11377,7 @@ export default class Probe extends View { render() { return div().child("probe")
     #[test]
     fn a_launch_whose_reply_never_came_is_found_by_its_label() {
         use serde_json::json;
-        use super::{LaunchTarget, TerminalLaunch, launch_outcome};
+        use super::{LaunchRunResult, LaunchTarget, TerminalLaunch, launch_outcome_within};
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen = asked.clone();
         let core = crate::hc::with_test_rpc(move |request| {
@@ -10933,11 +11385,11 @@ export default class Probe extends View { render() { return div().child("probe")
             match request["method"].as_str() {
                 // The core started it after this app gave up: only its label says so.
                 Some("terminal.list") => {
-                    assert_eq!(request["params"]["labels"]["herdr.launch"], "p-launch");
+                    assert_eq!(request["params"]["labels"]["herdr.launch"], "p-launch-a1");
                     Some(Ok(json!({"terminals":[{
-                        "address":"t-new", "state":"live", "labels":{"herdr.launch":"p-launch"},
+                        "address":"t-new", "state":"live", "cwd":"/confirmed", "labels":{"herdr.launch":"p-launch-a1"},
                     },{
-                        "address":"t-old", "state":"finished", "labels":{"herdr.launch":"p-launch"},
+                        "address":"t-old", "state":"finished", "labels":{"herdr.launch":"p-launch-a1"},
                     },{
                         "address":"t-other", "state":"live", "labels":{"herdr.launch":"another"},
                     }]})))
@@ -10949,11 +11401,21 @@ export default class Probe extends View { render() { return div().child("probe")
         let launch = TerminalLaunch {
             target: LaunchTarget::Space { name: "one".into(), tab_name: String::new() },
             machine: None, space: "sp".into(), tab: "tb".into(), pane: "p-launch".into(),
+            attempt: "p-launch-a1".into(),
             focus: true, argv: None, cwd: "/tmp".into(), follow: false, size: None,
         };
-        let lost = Err(anyhow::Error::new(crate::hc::NoReply).context("terminal.run"));
-        let found = launch_outcome(&core, &launch, lost).unwrap();
-        assert_eq!(found, ("t-new".to_owned(), "/tmp".to_owned()), "the live terminal with this launch's label");
+        let lost = Err(anyhow::Error::new(crate::hc::ReplyTimeout).context("terminal.run"));
+        let found = launch_outcome_within(&core, &launch, lost, std::time::Duration::from_millis(50), std::time::Duration::from_millis(5));
+        assert_eq!(
+            found,
+            LaunchRunResult::Found {
+                core_result: crate::hc::CoreRequestResult::Timeout,
+                address: "t-new".to_owned(),
+                cwd: "/confirmed".to_owned(),
+                cwd_from_core: true,
+            },
+            "the live terminal with this launch's label keeps Core timeout immutable"
+        );
         assert_eq!(asked.lock().unwrap().as_slice(), ["terminal.list"], "one lookup, no second run");
     }
 
@@ -10962,22 +11424,158 @@ export default class Probe extends View { render() { return div().child("probe")
     #[test]
     fn a_launch_with_two_labeled_terminals_places_none() {
         use serde_json::json;
-        use super::{LaunchTarget, TerminalLaunch, launch_outcome};
+        use super::{LaunchRunResult, LaunchTarget, TerminalLaunch, launch_outcome_within};
         let core = crate::hc::with_test_rpc(|request| match request["method"].as_str() {
             Some("terminal.list") => Some(Ok(json!({"terminals":[
-                {"address":"t-a", "state":"live", "labels":{"herdr.launch":"p-launch"}},
-                {"address":"t-b", "state":"live", "labels":{"herdr.launch":"p-launch"}},
+                {"address":"t-a", "state":"live", "labels":{"herdr.launch":"p-launch-a2"}},
+                {"address":"t-b", "state":"live", "labels":{"herdr.launch":"p-launch-a2"}},
             ]}))),
             _ => Some(Ok(json!({}))),
         });
         let launch = TerminalLaunch {
             target: LaunchTarget::Space { name: "one".into(), tab_name: String::new() },
             machine: None, space: "sp".into(), tab: "tb".into(), pane: "p-launch".into(),
+            attempt: "p-launch-a2".into(),
             focus: true, argv: None, cwd: "/tmp".into(), follow: false, size: None,
         };
         let lost = Err(anyhow::Error::new(crate::hc::NoReply).context("terminal.run"));
-        let error = format!("{:#}", launch_outcome(&core, &launch, lost).unwrap_err());
-        assert!(error.contains("2 terminals for one launch"), "{error}");
+        assert_eq!(
+            launch_outcome_within(&core, &launch, lost, std::time::Duration::from_millis(50), std::time::Duration::from_millis(5)),
+            LaunchRunResult::Duplicate {
+                core_result: crate::hc::CoreRequestResult::Unknown,
+                addresses: vec!["t-a".into(), "t-b".into()],
+                live: true,
+            }
+        );
+    }
+
+    #[test]
+    fn late_spawn_and_fast_exit_reconcile_within_grace_without_rerun() {
+        use serde_json::json;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use super::{LaunchRunResult, LaunchTarget, TerminalLaunch, launch_outcome_within};
+        let list_calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = list_calls.clone();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let methods = asked.clone();
+        let core = crate::hc::with_test_rpc(move |request| {
+            methods.lock().unwrap().push(request["method"].as_str().unwrap_or_default().to_owned());
+            let n = seen.fetch_add(1, Ordering::SeqCst);
+            let terminals = if n == 0 {
+                json!([])
+            } else {
+                json!([{"address":"t-late","state":"live","cwd":"/real","labels":{"herdr.launch":"p-late-a1"}}])
+            };
+            Some(Ok(json!({"terminals": terminals})))
+        });
+        let launch = TerminalLaunch {
+            target: LaunchTarget::Space { name: "one".into(), tab_name: String::new() },
+            machine: None, space: "sp".into(), tab: "tb".into(), pane: "p-late".into(),
+            attempt: "p-late-a1".into(),
+            focus: true, argv: None, cwd: "/stale".into(), follow: false, size: None,
+        };
+        let late = launch_outcome_within(
+            &core,
+            &launch,
+            Err(anyhow::Error::new(crate::hc::ReplyTimeout).context("terminal.run")),
+            std::time::Duration::from_millis(120),
+            std::time::Duration::from_millis(5),
+        );
+        assert_eq!(
+            late,
+            LaunchRunResult::Found {
+                core_result: crate::hc::CoreRequestResult::Timeout,
+                address: "t-late".into(),
+                cwd: "/real".into(),
+                cwd_from_core: true,
+            }
+        );
+        assert!(list_calls.load(Ordering::SeqCst) >= 2);
+        assert!(asked.lock().unwrap().iter().all(|m| m == "terminal.list"));
+
+        let empty_core = crate::hc::with_test_rpc(|_| Some(Ok(json!({"terminals":[]}))));
+        let unknown = launch_outcome_within(
+            &empty_core,
+            &launch,
+            Err(anyhow::Error::new(crate::hc::ReplyTimeout).context("terminal.run")),
+            std::time::Duration::from_millis(20),
+            std::time::Duration::from_millis(5),
+        );
+        assert!(matches!(unknown, LaunchRunResult::Unknown { core_result: crate::hc::CoreRequestResult::Timeout, .. }));
+
+        let finished_core = crate::hc::with_test_rpc(|_| {
+            Some(Ok(json!({"terminals":[{"address":"t-fast","state":"finished","foreground":{"cwd":"/tmp/fast"},"labels":{"herdr.launch":"p-late-a1"}}]})))
+        });
+        let fast = launch_outcome_within(
+            &finished_core,
+            &launch,
+            Err(anyhow::Error::new(crate::hc::ReplyTimeout).context("terminal.run")),
+            std::time::Duration::from_millis(20),
+            std::time::Duration::from_millis(5),
+        );
+        assert_eq!(
+            fast,
+            LaunchRunResult::StartedThenFinished {
+                core_result: crate::hc::CoreRequestResult::Timeout,
+                address: "t-fast".into(),
+                cwd: Some("/tmp/fast".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn launch_attempt_fsm_preserves_core_result_across_all_transitions() {
+        use crate::hc::CoreRequestResult;
+        use super::{AppObservation, LaunchEvent, LaunchRecord, LaunchState};
+
+        let mut r = LaunchRecord::prepared("p1-a1".into());
+        assert!(!r.transition(LaunchEvent::ReconcileWindowElapsed));
+        assert!(r.transition(LaunchEvent::TargetInvalidBeforeSend));
+        assert_eq!(r.state, LaunchState::Failed);
+        assert_eq!(r.core_request_result, Some(CoreRequestResult::Failed));
+
+        let mut r = LaunchRecord::prepared("p1-a2".into());
+        assert!(r.transition(LaunchEvent::StartAttempt));
+        assert!(r.transition(LaunchEvent::RunReplyAndCommitOk { address: "t1".into(), cwd: "/a".into() }));
+        assert_eq!(r.state, LaunchState::ObservedPlaced);
+        assert_eq!(r.core_request_result, Some(CoreRequestResult::Launched));
+        assert!(!r.transition(LaunchEvent::ConfirmedPreSpawnFailure));
+
+        let mut r = LaunchRecord::prepared("p1-a3".into());
+        assert!(r.transition(LaunchEvent::StartAttempt));
+        assert!(!r.transition(LaunchEvent::CoreTimeoutOrUnknown(CoreRequestResult::Launched)));
+        assert!(r.transition(LaunchEvent::CoreTimeoutOrUnknown(CoreRequestResult::Timeout)));
+        assert_eq!(r.state, LaunchState::Reconciling);
+        assert!(r.transition(LaunchEvent::ReconcileWindowElapsed));
+        assert_eq!(r.state, LaunchState::RequestUnknown);
+        assert_eq!(r.core_request_result, Some(CoreRequestResult::Timeout));
+        assert!(r.transition(LaunchEvent::LaterEventOrManualQuery));
+        assert_eq!(r.state, LaunchState::Reconciling);
+        assert!(r.transition(LaunchEvent::ObservationStartedAndPlaced { address: "t2".into(), cwd: "/b".into() }));
+        assert_eq!(r.state, LaunchState::ObservedPlaced);
+        assert_eq!(r.core_request_result, Some(CoreRequestResult::Timeout));
+        assert_eq!(r.app_observation, AppObservation::Placed { address: "t2".into(), cwd: "/b".into() });
+
+        let mut r = LaunchRecord::prepared("p1-a4".into());
+        assert!(r.transition(LaunchEvent::StartAttempt));
+        assert!(r.transition(LaunchEvent::CoreTimeoutOrUnknown(CoreRequestResult::Unknown)));
+        assert!(r.transition(LaunchEvent::ObservationStartedThenFinished { address: "t3".into(), cwd: Some("/c".into()) }));
+        assert_eq!(r.state, LaunchState::ObservedUnplaced);
+        assert_eq!(r.core_request_result, Some(CoreRequestResult::Unknown));
+        assert_eq!(r.app_observation, AppObservation::StartedThenFinished { address: "t3".into(), cwd: Some("/c".into()) });
+
+        let mut r = LaunchRecord::prepared("p1-a5".into());
+        assert!(r.transition(LaunchEvent::StartAttempt));
+        assert!(r.transition(LaunchEvent::CoreTimeoutOrUnknown(CoreRequestResult::Timeout)));
+        assert!(r.transition(LaunchEvent::CoreAuthoritativelyConfirmsNoProcess));
+        assert_eq!(r.state, LaunchState::Failed);
+        assert_eq!(r.core_request_result, Some(CoreRequestResult::Failed));
+
+        let mut r = LaunchRecord::prepared("p1-a6".into());
+        assert!(r.transition(LaunchEvent::StartAttempt));
+        assert!(r.transition(LaunchEvent::StartedButTargetUnavailable { address: "t4".into(), cwd: None, reason: "closed".into() }));
+        assert_eq!(r.state, LaunchState::ObservedUnplaced);
+        assert_eq!(r.core_request_result, Some(CoreRequestResult::Launched));
     }
 
     #[test]

@@ -260,6 +260,11 @@ pub struct RpcError(pub Value);
 
 impl RpcError {
     pub fn kind(&self) -> Option<&str> { self.0.pointer("/data/kind").and_then(Value::as_str) }
+    pub fn failure_stage(&self) -> Option<&str> { self.0.pointer("/data/failure_stage").and_then(Value::as_str) }
+    pub fn error_kind(&self) -> Option<&str> { self.0.pointer("/data/error_kind").and_then(Value::as_str) }
+    pub fn os_error(&self) -> Option<i64> { self.0.pointer("/data/os_error").and_then(Value::as_i64) }
+    pub fn process_created(&self) -> Option<bool> { self.0.pointer("/data/process_created").and_then(Value::as_bool) }
+    pub fn outcome(&self) -> Option<&str> { self.0.pointer("/data/outcome").and_then(Value::as_str) }
 }
 impl std::fmt::Display for RpcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -287,8 +292,180 @@ impl std::fmt::Display for NoReply {
 
 impl std::error::Error for NoReply {}
 
+#[derive(Debug)]
+pub struct ReplyTimeout;
+
+impl std::fmt::Display for ReplyTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no reply from core before deadline")
+    }
+}
+
+impl std::error::Error for ReplyTimeout {}
+
+#[derive(Debug)]
+pub struct ReplyDisconnected;
+
+impl std::fmt::Display for ReplyDisconnected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no reply from core: connection closed")
+    }
+}
+
+impl std::error::Error for ReplyDisconnected {}
+
+pub fn is_timeout(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.downcast_ref::<ReplyTimeout>().is_some())
+}
+
 pub fn no_reply(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| cause.downcast_ref::<NoReply>().is_some())
+    error.chain().any(|cause| {
+        cause.downcast_ref::<NoReply>().is_some()
+            || cause.downcast_ref::<ReplyTimeout>().is_some()
+            || cause.downcast_ref::<ReplyDisconnected>().is_some()
+    })
+}
+
+/// Core's immutable outcome for a single `terminal.run` request.
+/// Once recorded (including `Timeout` or `Unknown`), reconciliation never
+/// rewrites it to `Launched`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreRequestResult {
+    Launched,
+    Timeout,
+    Failed,
+    Unknown,
+}
+
+impl CoreRequestResult {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Launched => "launched",
+            Self::Timeout => "timeout",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// What read-only reconciliation found for a unique `herdr.launch` attempt label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchLookup {
+    None,
+    Live { address: String, cwd: Option<String> },
+    Finished { address: String, cwd: Option<String> },
+    DuplicateLive(Vec<String>),
+    DuplicateFinished(Vec<String>),
+}
+
+pub fn record_cwd(record: &Value) -> Option<String> {
+    record.pointer("/foreground/cwd")
+        .or_else(|| record.get("cwd"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+pub fn classify_launch_records<'a>(
+    attempt: &str,
+    records: impl IntoIterator<Item = (&'a str, &'a Value)>,
+) -> LaunchLookup {
+    let mut live = Vec::new();
+    let mut finished = Vec::new();
+    for (address, t) in records {
+        if t.pointer("/labels/herdr.launch").and_then(Value::as_str) != Some(attempt) {
+            continue;
+        }
+        match t["state"].as_str() {
+            Some("live") => live.push((address.to_owned(), record_cwd(t))),
+            Some("finished") => finished.push((address.to_owned(), record_cwd(t))),
+            _ => {}
+        }
+    }
+    match (live.len(), finished.len()) {
+        (1, _) => {
+            let (address, cwd) = live.remove(0);
+            LaunchLookup::Live { address, cwd }
+        }
+        (2.., _) => LaunchLookup::DuplicateLive(live.into_iter().map(|(a, _)| a).collect()),
+        (0, 1) => {
+            let (address, cwd) = finished.remove(0);
+            LaunchLookup::Finished { address, cwd }
+        }
+        (0, 2..) => LaunchLookup::DuplicateFinished(finished.into_iter().map(|(a, _)| a).collect()),
+        (0, 0) => LaunchLookup::None,
+    }
+}
+
+pub fn core_request_result(error: &anyhow::Error) -> CoreRequestResult {
+    if is_timeout(error) {
+        return CoreRequestResult::Timeout;
+    }
+    if no_reply(error) {
+        return CoreRequestResult::Unknown;
+    }
+    if let Some(rpc) = error.downcast_ref::<RpcError>() {
+        match rpc.outcome().or_else(|| rpc.kind()) {
+            Some("timeout") => return CoreRequestResult::Timeout,
+            Some("unknown") => return CoreRequestResult::Unknown,
+            _ => {}
+        }
+    }
+    CoreRequestResult::Failed
+}
+
+pub fn is_pre_spawn_cwd_error(error: &anyhow::Error) -> bool {
+    if core_request_result(error) != CoreRequestResult::Failed {
+        return false;
+    }
+    let Some(rpc) = error.downcast_ref::<RpcError>() else { return false };
+    if rpc.process_created() == Some(true)
+        || matches!(rpc.outcome(), Some("timeout" | "unknown" | "launched"))
+        || matches!(rpc.kind(), Some("timeout" | "unknown" | "unavailable" | "interrupted" | "unreachable" | "machine_unreachable"))
+        || rpc.os_error() == Some(4)
+        || rpc.failure_stage() == Some("program")
+    {
+        return false;
+    }
+    matches!(rpc.kind(), Some("cwd_not_found" | "invalid_directory"))
+        || (rpc.kind() == Some("spawn_failed")
+            && (rpc.failure_stage() == Some("cwd")
+                || matches!(rpc.error_kind(), Some("cwd_not_found" | "invalid_directory" | "missing_cwd"))))
+}
+
+pub fn is_pre_spawn_program_missing(error: &anyhow::Error) -> bool {
+    if core_request_result(error) != CoreRequestResult::Failed {
+        return false;
+    }
+    let Some(rpc) = error.downcast_ref::<RpcError>() else { return false };
+    if rpc.kind() != Some("spawn_failed")
+        || rpc.process_created() == Some(true)
+        || rpc.os_error() == Some(4)
+        || rpc.failure_stage() == Some("cwd")
+    {
+        return false;
+    }
+    rpc.failure_stage() == Some("program")
+        || matches!(rpc.error_kind(), Some("program_not_found" | "executable_not_found"))
+        || (rpc.failure_stage().is_none()
+            && rpc.error_kind().is_none()
+            && format!("{error:#}").contains("not found"))
+}
+
+pub fn is_interrupted(error: &anyhow::Error) -> bool {
+    if core_request_result(error) != CoreRequestResult::Failed {
+        return false;
+    }
+    let Some(rpc) = error.downcast_ref::<RpcError>() else { return false };
+    rpc.kind() == Some("interrupted") || rpc.os_error() == Some(4)
+}
+
+pub fn is_remote_unreachable(error: &anyhow::Error) -> bool {
+    if core_request_result(error) != CoreRequestResult::Failed {
+        return false;
+    }
+    let Some(rpc) = error.downcast_ref::<RpcError>() else { return false };
+    rpc.process_created() != Some(true) && matches!(rpc.kind(), Some("unreachable" | "machine_unreachable"))
 }
 
 /// How long this app waits for a `terminal.run` before it treats the outcome as
@@ -560,10 +737,14 @@ impl Core {
         match rx.recv_timeout(timeout) {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(anyhow::Error::new(RpcError(e)).context(method.to_owned())),
-            Err(_) => {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.routes.lock().unwrap().replies.remove(&id);
-                Err(anyhow::Error::new(NoReply).context(method.to_owned()))
-            },
+                Err(anyhow::Error::new(ReplyTimeout).context(method.to_owned()))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.routes.lock().unwrap().replies.remove(&id);
+                Err(anyhow::Error::new(ReplyDisconnected).context(method.to_owned()))
+            }
         }
     }
 
@@ -583,26 +764,18 @@ impl Core {
             .ok_or_else(|| anyhow!("terminal.run returned no address: {r}"))
     }
 
-    /// The one live terminal carrying the label this launch set (`herdr.launch`),
-    /// as `terminal.list` finds it: a `terminal.run` whose reply never came may
-    /// still have started one. Two matches are a duplicate and none is a lost
-    /// launch; the caller places no pane for either.
-    pub fn launched(&self, pane: &str, on: Option<&str>) -> anyhow::Result<Option<String>> {
-        let params = json!({"labels": {"herdr.launch": pane}, "on": on});
+    /// Read-only lookup for terminals carrying a unique `herdr.launch` attempt
+    /// label: a `terminal.run` whose reply timed out or was lost may still have
+    /// started a terminal, including one that exited immediately.
+    pub fn find_launch(&self, attempt: &str, on: Option<&str>) -> anyhow::Result<LaunchLookup> {
+        let params = json!({"labels": {"herdr.launch": attempt}, "on": on});
         let listed = self.call_timeout("terminal.list", params, Duration::from_secs(10))?;
-        let found: Vec<&str> = listed["terminals"]
+        let records = listed["terminals"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|t| t["state"] == "live")
-            .filter(|t| t.pointer("/labels/herdr.launch").and_then(Value::as_str) == Some(pane))
-            .filter_map(|t| t["address"].as_str())
-            .collect();
-        Ok(match found.as_slice() {
-            [] => None,
-            [address] => Some(address.to_string()),
-            several => anyhow::bail!("the core started {} terminals for one launch ({several:?})", several.len()),
-        })
+            .filter_map(|t| t["address"].as_str().map(|a| (a, t)));
+        Ok(classify_launch_records(attempt, records))
     }
 
     /// One subscription includes local and forwarded remote events.
@@ -1196,5 +1369,102 @@ mod tests {
             assert_eq!(check(&hello(GENERATION, have, USES)), Ok(()));
         }
         assert!(matches!(check(&hello(GENERATION, "0.1.10", USES)), Err(Mismatch::TooOld { .. })));
+    }
+
+    #[test]
+    fn call_timeout_distinguishes_timeout_and_disconnected_and_ignores_late_reply() {
+        let (core, frames) = test_core(false);
+        let timeout_err = core.call_timeout("terminal.run", json!({"argv":["sh"]}), Duration::from_millis(30)).unwrap_err();
+        assert!(is_timeout(&timeout_err));
+        assert!(no_reply(&timeout_err));
+        assert_eq!(core_request_result(&timeout_err), CoreRequestResult::Timeout);
+        let first_frame = frames.recv_timeout(Duration::from_secs(1)).unwrap();
+        let first_req: Value = serde_json::from_slice(&first_frame[HEADER..]).unwrap();
+        let first_id = first_req["id"].as_u64().unwrap();
+        assert!(core.routes.lock().unwrap().replies.remove(&first_id).is_none(), "timed-out reply slot is removed before late reply arrives");
+
+        let routes = core.routes.clone();
+        let peer = std::thread::spawn(move || {
+            let frame = frames.recv_timeout(Duration::from_secs(1)).unwrap();
+            let req: Value = serde_json::from_slice(&frame[HEADER..]).unwrap();
+            let id = req["id"].as_u64().unwrap();
+            drop(routes.lock().unwrap().replies.remove(&id));
+        });
+        let disc_err = core.call_timeout("terminal.run", json!({"argv":["sh"]}), Duration::from_secs(1)).unwrap_err();
+        peer.join().unwrap();
+        assert!(!is_timeout(&disc_err));
+        assert!(no_reply(&disc_err));
+        assert_eq!(core_request_result(&disc_err), CoreRequestResult::Unknown);
+        assert!(core.routes.lock().unwrap().replies.is_empty());
+    }
+
+    #[test]
+    fn find_launch_reads_live_finished_and_duplicates_without_rerunning() {
+        let called = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = called.clone();
+        let case = Arc::new(Mutex::new(0usize));
+        let which = case.clone();
+        let core = with_test_rpc(move |request| {
+            seen.lock().unwrap().push(request["method"].as_str().unwrap_or_default().to_owned());
+            if request["method"] != "terminal.list" {
+                return Some(Err(json!({"message": "unexpected mutation"})));
+            }
+            assert_eq!(request["params"]["labels"]["herdr.launch"], "p1-a1");
+            let terminals = match *which.lock().unwrap() {
+                0 => json!([
+                    {"address":"t-live","state":"live","cwd":"/real","labels":{"herdr.launch":"p1-a1"}},
+                    {"address":"t-old","state":"finished","cwd":"/old","labels":{"herdr.launch":"p1-a1"}},
+                    {"address":"t-other","state":"live","cwd":"/other","labels":{"herdr.launch":"other"}},
+                ]),
+                1 => json!([
+                    {"address":"t-fast","state":"finished","foreground":{"cwd":"/tmp/run"},"labels":{"herdr.launch":"p1-a1"}},
+                ]),
+                2 => json!([
+                    {"address":"t-a","state":"live","labels":{"herdr.launch":"p1-a1"}},
+                    {"address":"t-b","state":"live","labels":{"herdr.launch":"p1-a1"}},
+                ]),
+                3 => json!([
+                    {"address":"t-1","state":"finished","labels":{"herdr.launch":"p1-a1"}},
+                    {"address":"t-2","state":"finished","labels":{"herdr.launch":"p1-a1"}},
+                ]),
+                _ => json!([]),
+            };
+            Some(Ok(json!({"terminals": terminals})))
+        });
+        assert_eq!(core.find_launch("p1-a1", None).unwrap(), LaunchLookup::Live { address: "t-live".into(), cwd: Some("/real".into()) });
+        *case.lock().unwrap() = 1;
+        assert_eq!(core.find_launch("p1-a1", None).unwrap(), LaunchLookup::Finished { address: "t-fast".into(), cwd: Some("/tmp/run".into()) });
+        *case.lock().unwrap() = 2;
+        assert_eq!(core.find_launch("p1-a1", None).unwrap(), LaunchLookup::DuplicateLive(vec!["t-a".into(), "t-b".into()]));
+        *case.lock().unwrap() = 3;
+        assert_eq!(core.find_launch("p1-a1", None).unwrap(), LaunchLookup::DuplicateFinished(vec!["t-1".into(), "t-2".into()]));
+        *case.lock().unwrap() = 4;
+        assert_eq!(core.find_launch("p1-a1", None).unwrap(), LaunchLookup::None);
+        assert!(called.lock().unwrap().iter().all(|m| m == "terminal.list"));
+    }
+
+    #[test]
+    fn launch_error_classification_uses_structured_fields_not_substrings() {
+        let rpc = |v: Value| anyhow::Error::new(RpcError(v));
+        assert!(is_pre_spawn_cwd_error(&rpc(json!({"message":"bad cwd","data":{"kind":"invalid_directory"}}))));
+        assert!(is_pre_spawn_cwd_error(&rpc(json!({"message":"missing","data":{"kind":"cwd_not_found"}}))));
+        assert!(is_pre_spawn_cwd_error(&rpc(json!({"message":"x","data":{"kind":"spawn_failed","failure_stage":"cwd","process_created":false}}))));
+        assert!(is_pre_spawn_cwd_error(&rpc(json!({"message":"x","data":{"kind":"spawn_failed","error_kind":"missing_cwd"}}))));
+        assert!(!is_pre_spawn_cwd_error(&rpc(json!({"message":"invalid directory","data":{"kind":"spawn_failed"}}))));
+        assert!(!is_pre_spawn_cwd_error(&rpc(json!({"message":"x","data":{"kind":"spawn_failed","failure_stage":"cwd","process_created":true}}))));
+        assert!(!is_pre_spawn_cwd_error(&rpc(json!({"message":"x","data":{"kind":"spawn_failed","failure_stage":"program"}}))));
+        assert!(!is_pre_spawn_cwd_error(&rpc(json!({"message":"x","data":{"kind":"spawn_failed","failure_stage":"cwd","os_error":4}}))));
+        assert!(!is_pre_spawn_cwd_error(&anyhow::Error::new(ReplyTimeout)));
+        assert!(!is_pre_spawn_cwd_error(&anyhow::Error::new(ReplyDisconnected)));
+        assert!(!is_pre_spawn_cwd_error(&anyhow::Error::new(NoReply)));
+        assert_eq!(core_request_result(&rpc(json!({"message":"no reply from core","data":{"kind":"unavailable"}}))), CoreRequestResult::Failed);
+        assert_eq!(core_request_result(&rpc(json!({"message":"timed out","data":{"kind":"timeout"}}))), CoreRequestResult::Timeout);
+        assert_eq!(core_request_result(&rpc(json!({"message":"unknown","data":{"outcome":"unknown"}}))), CoreRequestResult::Unknown);
+        assert!(is_interrupted(&rpc(json!({"message":"EINTR","data":{"kind":"spawn_failed","os_error":4}}))));
+        assert!(is_remote_unreachable(&rpc(json!({"message":"dial failed","data":{"kind":"unreachable","process_created":false}}))));
+        assert!(!is_remote_unreachable(&rpc(json!({"message":"maybe started","data":{"kind":"unreachable","process_created":true}}))));
+        assert!(is_pre_spawn_program_missing(&rpc(json!({"message":"sh missing","data":{"kind":"spawn_failed","failure_stage":"program"}}))));
+        assert!(!is_pre_spawn_program_missing(&rpc(json!({"message":"not found","data":{"kind":"spawn_failed","failure_stage":"cwd"}}))));
+        assert!(!is_pre_spawn_program_missing(&rpc(json!({"message":"not found","data":{"kind":"spawn_failed","os_error":4}}))));
     }
 }
