@@ -137,6 +137,12 @@ terminal was created, not that its program started correctly. If it exits
 with a nonzero code within two seconds, the window shows an error toast with
 the exit code and last output lines.
 
+The shipped read-only `task-graph` workspace mod opens beside terminals or in
+its own tab with explicit `root` and `change` props:
+`torcho-app do pane.split '{"direction":"right","mod":"task-graph","props":{"root":"/path/to/repo","change":"demo"}}'`.
+It runs strictly on-demand without a background daemon and does not fall back
+to the legacy `task_graph.*` overlay or the standalone `tspec graph` CLI.
+
 On Windows, Settings → Machines can run "This computer" inside a WSL
 distribution. Choose Restart or run `app.restart` to apply a selection; until
 then the current environment stays active. If the selected distribution lacks
