@@ -7,6 +7,7 @@ import { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, st
 import { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors } from "./agent-colors.js";
 import { pruneLinks, readLinks, setLinkedParent } from "./links.js";
 import { bindKillTarget } from "./row-kill.js";
+import { permissionRoleBadge } from "./permission-roles.js";
 
 // "background" is not a Herdr status: it marks a branch whose live child or
 // helper still runs while the branch itself is idle/running/done, or a program's
@@ -380,6 +381,7 @@ export class AgentList {
     const full = byPriority || a.pinned;
     const paneRole = roleOf(a.pane_name);
     const role = this.roleForAgent(a);
+    const permRole = permissionRoleBadge(a.labels ?? this.labelsOf?.(a.address));
     const color = this.colorOf(a.address);
     const parent = this.parentOfAgent.get(a.address) ?? null;
     // Only a pane name carries a title with it; a role from torcho.role or the
@@ -400,7 +402,7 @@ export class AgentList {
       .when(a.focused, el => el.bg(t.selected))
       .when(this.dragSource && this.dragSource !== a.address && this.hovered === a.address, el => el.border(1).border_color(t.accent))
       .hover(s => s.bg(t.hover)).when(!exited, el => el.cursor_pointer())
-      .tooltip([role?.label, color && colorLabel(color), a.space_name, detail, machine, ownTip].filter(Boolean).join(" · "))
+      .tooltip([role?.label, `Permission: ${permRole.text}`, color && colorLabel(color), a.space_name, detail, machine, ownTip].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -426,9 +428,9 @@ export class AgentList {
         const headerHeight = typeof a.address === "string" && a.address.trim() ? 42 : 0;
         this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : (parent ? 447 : 416) + headerHeight,
           props: exited
-            ? { roles: true, exited: true, address: a.address, terminalId: a.address, name: a.pane_name ?? "", roleLabel: role.label }
+            ? { roles: true, exited: true, address: a.address, terminalId: a.address, name: a.pane_name ?? "", roleLabel: role.label, permissionRole: permRole.roleName }
             : { roles: true, pane: a.pane, tab: a.tab, address: a.address, terminalId: a.address, name: a.pane_name ?? "", rest: paneRole?.rest ?? "",
-              parked: Boolean(setAside), pinned: a.pinned, parent, roleLabel: role.label, killTarget,
+              parked: Boolean(setAside), pinned: a.pinned, parent, roleLabel: role.label, permissionRole: permRole.roleName, killTarget,
               candidates: this.nestCandidates(a.address),
               active: isBranchActive(state) } });
       })
@@ -436,6 +438,10 @@ export class AgentList {
         .when(under.count > 0 && !forced, icon => icon.on_click(toggle))))
       .child(h_flex().flex_1().min_w(0).items_center().gap(5)
         .when(Boolean(role), el => el.child(roleChip(t, role)))
+        .child(div().id(`perm-role-${a.address}`).flex_none().px(4).rounded(4).text_size(10)
+          .text_color(permRole.isSet ? t.accent : t.dim)
+          .tooltip(`Permission role: ${permRole.text}`)
+          .child(permRole.text))
         .child(div().min_w(0).max_w(full && detail ? 112 : 200).truncate()
           .text_color(exited ? t.dim : color ? t[color] ?? t.foreground : state === "idle" && !a.focused ? t.muted : t.foreground).child(title))
         .when(full && Boolean(detail), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${detail}`))))
@@ -487,6 +493,7 @@ export class AgentList {
       labels: k.labels ?? this.labelsOf?.(k.address),
       terminalName: k.name,
     });
+    const permRole = permissionRoleBadge(k.labels ?? this.labelsOf?.(k.address));
     const color = this.colorOf(k.address);
     const exited = exitedFlag ?? isExited(k);
     const tip = statusTooltip(state, exited, outcomeLabel);
@@ -494,7 +501,7 @@ export class AgentList {
     const killTarget = bindKillTarget(k, helperTitle);
     return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28 + depth * 14).pr(8).rounded(7).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).when(!exited, el => el.cursor_pointer())
-      .tooltip(`${role.label} · ${tip}`)
+      .tooltip(`${role.label} · Permission: ${permRole.text} · ${tip}`)
       .on_click(() => {
         if (exited) return;
         run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address });
@@ -503,13 +510,17 @@ export class AgentList {
         cx.stop_propagation();
         const headerHeight = typeof k.address === "string" && k.address.trim() ? 42 : 0;
         this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : 282 + headerHeight,
-          props: { roles: true, helper: true, exited, address: k.address, terminalId: k.address, name: k.name ?? "", roleLabel: role.label, killTarget } });
+          props: { roles: true, helper: true, exited, address: k.address, terminalId: k.address, name: k.name ?? "", roleLabel: role.label, permissionRole: permRole.roleName, killTarget } });
       })
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(roleChip(t, role, `${role.label} (a helper)`))
+      .child(div().id(`perm-role-${k.address}`).flex_none().px(4).rounded(4).text_size(10)
+        .text_color(permRole.isSet ? t.accent : t.dim)
+        .tooltip(`Permission role: ${permRole.text}`)
+        .child(permRole.text))
       .child(div().flex_1().min_w(0).truncate()
         .text_color(exited ? t.dim : color ? t[color] ?? t.foreground : k.address === shown ? t.foreground : t.muted)
         .child(helperTitle))
@@ -604,7 +615,7 @@ export class AgentList {
       const own = ownState(a);
       return h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
         .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .tooltip([this.roleForAgent(a).label, a.space_name, a.tab_name, statusTooltip(own, exited)].filter(Boolean).join(" · "))
+        .tooltip([this.roleForAgent(a).label, `Permission: ${permissionRoleBadge(a.labels ?? this.labelsOf?.(a.address)).text}`, a.space_name, a.tab_name, statusTooltip(own, exited)].filter(Boolean).join(" · "))
         .on_click(() => {
           if (!exited) run("pane.focus", { pane: a.pane });
         })

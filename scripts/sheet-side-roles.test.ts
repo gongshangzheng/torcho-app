@@ -17,6 +17,7 @@ const rawAgentsSource = await readRawMod("sheet-side-roles/agents.js");
 
 const agentStatusSource = stripModule(await readRawMod("sheet-side-roles/agent-status.js"));
 const rowKillSource = stripModule(await readRawMod("sheet-side-roles/row-kill.js"));
+const permissionRolesSource = stripModule(await readRawMod("sheet-side-roles/permission-roles.js"));
 const mainSource = stripModule(await readRawMod("sheet-side-roles/main.js"));
 const agentsSource = stripModule(rawAgentsSource);
 const rowMenuSource = stripModule(rawRowMenuSource);
@@ -179,6 +180,8 @@ function createRowMenu(
     notified?: number;
     terminals?: any[];
     hc?: (args: string[]) => Promise<{ code: number; stdout: string; stderr?: string }>;
+    exec?: (command: string, args: string[], options?: unknown) => Promise<{ code: number; stdout: string; stderr?: string }>;
+    hostSwitchPermissionRole?: (request: unknown) => Promise<unknown>;
   } = {},
 ) {
   const calls = state.calls ?? [];
@@ -215,7 +218,9 @@ function createRowMenu(
       calls.push(`closeOverlay:${id}`);
       closed.push(id);
     },
+    exec: state.exec ?? (async () => ({ code: 1, stdout: "", stderr: "unavailable" })),
     hc: state.hc ?? (async () => ({ code: 0, stdout: "", stderr: "" })),
+    hostSwitchPermissionRole: state.hostSwitchPermissionRole ?? (async () => ({ ok: false, error: { kind: "bridge_unavailable", message: "unused", hint: "" } })),
     notify: (n: any) => notices.push(n),
     openOverlay: (spec: any) => overlays.push(spec),
     props: () => ({ overlay: "row-menu-overlay", ...options }),
@@ -235,13 +240,13 @@ function createRowMenu(
     roleOf: () => null,
   };
 
-  const { RowMenu, KillConfirm } = new Function(
+  const { RowMenu, KillConfirm, PermissionRoleMenu } = new Function(
     ...Object.keys(deps),
-    `${rowKillSource}; ${rowMenuSource}; return { RowMenu, KillConfirm };`,
+    `${rowKillSource}; ${permissionRolesSource}; ${rowMenuSource}; return { RowMenu, KillConfirm, PermissionRoleMenu };`,
   )(...Object.values(deps));
 
   const menu = new RowMenu(options, cx);
-  return { menu, KillConfirm, cx, state, render: () => menu.render(theme).node as Node };
+  return { menu, KillConfirm, PermissionRoleMenu, cx, state, render: () => menu.render(theme).node as Node };
 }
 
 function createKillConfirm(
@@ -268,7 +273,9 @@ function createKillConfirm(
     h_flex: () => makeNode("h_flex"),
     v_flex: () => makeNode("v_flex"),
     closeOverlay: (id: string) => closed.push(id),
+    exec: async () => ({ code: 1, stdout: "", stderr: "unused" }),
     hc: env.hc,
+    hostSwitchPermissionRole: async () => ({ ok: false, error: { kind: "bridge_unavailable", message: "unused", hint: "" } }),
     notify: (n: any) => notices.push(n),
     openOverlay: () => {},
     props: () => ({ overlay: "kill-confirm-overlay", ...options }),
@@ -289,7 +296,7 @@ function createKillConfirm(
   };
   const { KillConfirm } = new Function(
     ...Object.keys(deps),
-    `${rowKillSource}; ${rowMenuSource}; return { KillConfirm };`,
+    `${rowKillSource}; ${permissionRolesSource}; ${rowMenuSource}; return { KillConfirm };`,
   )(...Object.values(deps));
   const dialog = new KillConfirm(options, cx);
   return {
@@ -347,6 +354,7 @@ function createAgentList(focusedTerminal: string | null = null) {
      const { pruneLinks, readLinks, setLinkedParent } = (() => { ${linksSource}; return { pruneLinks, readLinks, setLinkedParent }; })();
      const { reconcileParked } = (() => { ${parkSource}; return { reconcileParked }; })();
      const { bindKillTarget } = (() => { ${rowKillSource}; return { bindKillTarget }; })();
+     const { permissionRoleBadge } = (() => { ${permissionRolesSource}; return { permissionRoleBadge }; })();
      const { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, statusTooltip, terminalState, urgency } = (() => { ${agentStatusSource}; return { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, statusTooltip, terminalState, urgency }; })();
      ${agentsSource}
      return { AgentList };`,
@@ -424,6 +432,7 @@ function buildRows(
      const { pruneLinks, readLinks, setLinkedParent } = (() => { ${linksSource}; return { pruneLinks, readLinks, setLinkedParent }; })();
      const { reconcileParked } = (() => { ${parkSource}; return { reconcileParked }; })();
      const { bindKillTarget } = (() => { ${rowKillSource}; return { bindKillTarget }; })();
+     const { permissionRoleBadge } = (() => { ${permissionRolesSource}; return { permissionRoleBadge }; })();
      const { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, statusTooltip, terminalState, urgency } = (() => { ${agentStatusSource}; return { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, statusTooltip, terminalState, urgency }; })();
      ${agentsSource}
      return { AgentList };`,
@@ -1449,4 +1458,156 @@ esac`;
   expect(classifyKillResult({ code: 0, stdout: JSON.stringify({ address: "t5", state: "live" }), stderr: "" }, target).state).toBe("unconfirmed");
   expect(classifyKillResult({ code: 0, stdout: "not-json", stderr: "" }, target).state).toBe("unconfirmed");
   expect(classifyKillResult({ code: 0, stdout: JSON.stringify({ address: "t9", state: "finished" }), stderr: "" }, target).state).toBe("unconfirmed");
+});
+
+test("sidebar badges read only torcho.permission_role and row-menu opens PermissionRoleMenu through host bridge", async () => {
+  expect(rawRowMenuSource).toContain("switchPermissionRole as hostSwitchPermissionRole");
+  expect(rawRowMenuSource).not.toContain("torcho.permission_role=");
+  for (const forbidden of ["coordinator.token", "parent_grant_id", "new_grant_id", "authority.role_switch_managed"]) {
+    expect(rawRowMenuSource).not.toContain(forbidden);
+    expect(rawAgentsSource).not.toContain(forbidden);
+  }
+
+  const withRole = buildRows(
+    [liveAgent("t1", { labels: { "torcho.permission_role": "DocReviewer", "torcho.role": "planner", "torcho.perm": "worker" } })],
+    [{ address: "t1", state: "live", labels: { "torcho.permission_role": "DocReviewer", "torcho.role": "planner", "torcho.perm": "worker" } }],
+  );
+  expect(textOf(withRole.nodes.get("perm-role-t1")!)).toBe("DocReviewer");
+  expect(withRole.nodes.get("agent-t1")!.tooltip).toContain("Permission: DocReviewer");
+
+  const unset = buildRows(
+    [liveAgent("t2", { labels: { "torcho.role": "planner", "torcho.perm": "worker" } })],
+    [{ address: "t2", state: "live", labels: { "torcho.role": "planner", "torcho.perm": "worker" } }],
+  );
+  expect(textOf(unset.nodes.get("perm-role-t2")!)).toBe("未设置");
+  expect(unset.nodes.get("agent-t2")!.tooltip).toContain("Permission: 未设置");
+
+  const { render, cx, state } = createRowMenu({
+    roles: true,
+    pane: "p1",
+    tab: "tab-1",
+    address: "t1",
+    terminalId: "t1",
+    killTarget: { address: "t1", label: "Worker 1", isRemote: false, isLive: true, createdMs: 10, programStartedMs: 20 },
+  }, {
+    terminals: [{ address: "t1", state: "live", labels: { "torcho.permission_role": "DocReviewer" } }],
+  });
+  const menuTree = render();
+  const permItem = findById(menuTree, "row-permission-role")!;
+  expect(permItem).not.toBeNull();
+  expect(textOf(permItem)).toContain("Permission role: DocReviewer");
+  permItem.click!(null, cx);
+  expect(state.closed).toEqual(["row-menu-overlay"]);
+  expect(state.overlays).toEqual([{
+    mod: "sheet-side-roles",
+    kind: "popup",
+    width: 268,
+    height: 260,
+    props: { permissionRoles: true, address: "t1", terminalId: "t1" },
+  }]);
+
+  // Exercise PermissionRoleMenu end-to-end with real Bun.spawn catalog fixture + host bridge callback.
+  const root = await mkdtemp(join(tmpdir(), "torcho-perm-menu-"));
+  const binDir = join(root, "bin");
+  await mkdir(binDir, { recursive: true });
+  const torchoPath = join(binDir, "torcho");
+  await writeFile(torchoPath, `#!/bin/sh
+printf '{"checkout":"/repo","roles":[{"name":"Architect"},{"name":"DocReviewer"}]}'
+`);
+  await chmod(torchoPath, 0o755);
+  try {
+    let liveLabels: Record<string, string> = { "torcho.permission_role": "Architect" };
+    const bridgeCalls: unknown[] = [];
+    const notices: any[] = [];
+    const closed: string[] = [];
+    const pending: Promise<void>[] = [];
+    const menuCx = {
+      focus_handle: () => ({ focus() {} }),
+      stop_propagation: () => {},
+      notify: () => {},
+      spawn: (fn: (innerCx: any) => Promise<void>) => { pending.push(fn(menuCx)); },
+    };
+    let nextBridgeResponse: unknown = {
+      ok: true,
+      role_name: "DocReviewer",
+      notification_delivered: true,
+      labels: { "torcho.permission_role": "DocReviewer" },
+      message: "Switched",
+    };
+    const deps = {
+      div: () => makeNode("div"),
+      svg: (src: string) => makeNode("svg", src),
+      h_flex: () => makeNode("h_flex"),
+      v_flex: () => makeNode("v_flex"),
+      closeOverlay: (id: string) => closed.push(id),
+      exec: async (command: string, args: string[]) => {
+        const proc = Bun.spawn([command, ...args], { env: { PATH: `${binDir}:/usr/bin:/bin` }, stdout: "pipe", stderr: "pipe" });
+        const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+        return { code, stdout, stderr };
+      },
+      hc: async () => { throw new Error("permission role menu must not call hc"); },
+      hostSwitchPermissionRole: async (request: unknown) => {
+        bridgeCalls.push(request);
+        return nextBridgeResponse;
+      },
+      notify: (n: any) => notices.push(n),
+      openOverlay: () => {},
+      props: () => ({ overlay: "perm-overlay", permissionRoles: true, address: "t1", terminalId: "t1" }),
+      run: () => {},
+      setShared: () => {},
+      terminals: () => [{ address: "t1", state: "live", labels: liveLabels }],
+      AGENT_COLORS: [],
+      agentColor: () => null,
+      toggleAgentColor: () => {},
+      setLinkedParent: () => {},
+      roleChip: () => makeNode("div"),
+      PARK_TIMEOUTS: [],
+      park: () => {},
+      parkTimeout: () => 30,
+      unpark: () => {},
+      ROLES,
+      roleOf: () => null,
+    };
+    const { PermissionRoleMenu } = new Function(
+      ...Object.keys(deps),
+      `${rowKillSource}; ${permissionRolesSource}; ${rowMenuSource}; return { PermissionRoleMenu };`,
+    )(...Object.values(deps));
+
+    const permMenu = new PermissionRoleMenu({ address: "t1", terminalId: "t1" }, menuCx);
+    while (pending.length) await pending.shift();
+    let tree = permMenu.render(theme).node as Node;
+    expect(textOf(findById(tree, "permission-role-badge")!)).toBe("Architect");
+    expect(findById(tree, "permission-role-DocReviewer")).not.toBeNull();
+
+    // Delivered switch waits for Core labels event to update the badge.
+    findById(tree, "permission-role-DocReviewer")!.click!(null, menuCx);
+    while (pending.length) await pending.shift();
+    expect(bridgeCalls).toEqual([{ target: { terminal: "t1" }, role_name: "DocReviewer" }]);
+    tree = permMenu.render(theme).node as Node;
+    expect(textOf(findById(tree, "permission-role-badge")!)).toBe("Architect");
+    expect(notices.at(-1)).toMatchObject({ level: "success" });
+
+    liveLabels = { "torcho.permission_role": "DocReviewer" };
+    tree = permMenu.render(theme).node as Node;
+    expect(textOf(findById(tree, "permission-role-badge")!)).toBe("DocReviewer");
+
+    // Reset via dismissNotice, then verify needs_authority renders pending without retry and Escape releases projection.
+    permMenu.controller.dismissNotice();
+    nextBridgeResponse = {
+      ok: false,
+      error: { kind: "needs_authority", message: "owner approval needed", hint: "", wait_owner: "owner" },
+    };
+    findById(tree, "permission-role-Architect")!.click!(null, menuCx);
+    while (pending.length) await pending.shift();
+    tree = permMenu.render(theme).node as Node;
+    expect(textOf(findById(tree, "permission-role-pending")!)).toContain("owner");
+    expect(textOf(findById(tree, "permission-role-badge")!)).toBe("DocReviewer");
+    expect(bridgeCalls).toHaveLength(2);
+
+    tree.keyDown!({ key: "escape" }, menuCx);
+    expect(closed).toEqual(["perm-overlay"]);
+    expect(permMenu.controller.snapshot().state).toBe("disposed");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
