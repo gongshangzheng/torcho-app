@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 mod bot_region;
+pub(crate) mod session_execution;
 pub(crate) mod session_graph;
 mod task_graph;
 pub(crate) mod task_graph_block;
