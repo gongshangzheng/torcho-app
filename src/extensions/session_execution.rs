@@ -1,7 +1,7 @@
 use super::session_graph::{
     EdgeDirection, EdgeKind, NodeGraphCommandView, NodeGraphEventAction, NodeGraphExpectation,
-    NodeGraphNodeView, NodeGraphRequest, NodeGraphResult, NodeKind, NodeState, RuntimeEdge,
-    ValidatedNodeGraph, validate_snapshot,
+    NodeGraphNodeView, NodeGraphRequest, NodeGraphResult, NodeKind, NodeState, ValidatedNodeGraph,
+    validate_snapshot,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1918,7 +1918,7 @@ fn root_for_node(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extensions::session_graph::NodeGraphError;
+    use crate::extensions::session_graph::{NodeGraphError, RuntimeEdge};
     use serde_json::json;
 
     fn command_result() -> NodeGraphCommandView {
@@ -2713,8 +2713,9 @@ mod tests {
             correlation_id: "corr-1".to_owned(),
         };
         let unauthorized = WorktreeAccessSet::from_uuids(vec!["wt-a".to_owned()]);
-        let error = authorize_cross_worktree("page-1", "target-session", &request, &unauthorized)
-            .unwrap_err();
+        let error =
+            authorize_cross_worktree("source-page", "target-session", &request, &unauthorized)
+                .unwrap_err();
         assert_eq!(
             error,
             SessionExecutionError::AuthorizationMissing {
@@ -2729,7 +2730,8 @@ mod tests {
 
         let authorized = WorktreeAccessSet::from_uuids(vec!["wt-a".to_owned(), "wt-b".to_owned()]);
         let query =
-            authorize_cross_worktree("page-1", "target-session", &request, &authorized).unwrap();
+            authorize_cross_worktree("source-page", "target-session", &request, &authorized)
+                .unwrap();
         assert_eq!(query.target_worktree, "wt-b");
         assert_eq!(
             query.node_graph_request().worktree_uuid.as_deref(),
