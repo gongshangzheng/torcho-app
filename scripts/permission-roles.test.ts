@@ -15,9 +15,11 @@ const {
   roleSwitchRequest,
   classifyRoleSwitchResponse,
   switchPermissionRole,
+  createPermissionSwitchController,
 } = new Function(`${moduleSource}; return {
   PERMISSION_ROLE_LABEL, UNSET_ROLE_TEXT, permissionRoleBadge, loadPermissionRoles,
   roleSwitchRequest, classifyRoleSwitchResponse, switchPermissionRole,
+  createPermissionSwitchController,
 };`)();
 
 type RunOptions = { on: string | null; timeout: number };
@@ -139,7 +141,9 @@ test("role catalog surfaces core JSON errors, legacy usage errors, and malformed
 
     for (const bad of [
       "not json",
+      JSON.stringify({ roles: [] }),
       JSON.stringify({ roles: [{ name: "Architect" }, { name: "Architect" }] }),
+      JSON.stringify({ roles: [{ name: "Architect" }, { name: " Architect " }] }),
       JSON.stringify({ roles: [{ name: "   " }] }),
       JSON.stringify({}),
     ]) {
@@ -148,6 +152,22 @@ test("role catalog surfaces core JSON errors, legacy usage errors, and malformed
       expect(failed.ok).toBe(false);
       expect(failed.error.kind).toBe("invalid_output");
     }
+
+    env = await setResponse(
+      JSON.stringify({ error: { kind: "catalog_denied", message: "policy blocked", hint: "ask owner" } }),
+      1,
+      "",
+    );
+    const stdoutError = await loadPermissionRoles({ run: run(env) });
+    expect(stdoutError.ok).toBe(false);
+    expect(stdoutError.error.kind).toBe("catalog_denied");
+    expect(stdoutError.error.hint).toBe("ask owner");
+
+    env = await setResponse("", 7, "");
+    const silentFail = await loadPermissionRoles({ run: run(env) });
+    expect(silentFail.ok).toBe(false);
+    expect(silentFail.error.kind).toBe("command_failed");
+    expect(silentFail.error.message).toContain("code 7");
   });
 });
 
@@ -269,19 +289,25 @@ test("needs_authority pauses as pending_authority without retry or optimistic la
 });
 
 test("bridge rejections and malformed responses never report fake success", async () => {
+  const notices: { title: string; level: string }[] = [];
   const rejecting = await switchPermissionRole({
     bridge: async () => { throw new Error("host bridge pipe closed"); },
     target: { terminal: "t1" },
     roleName: "Executor",
+    notifyUser: n => notices.push(n),
   });
   expect(rejecting.status).toBe("failed");
   expect(rejecting.error.kind).toBe("bridge_unavailable");
+  expect(notices).toHaveLength(1);
+  expect(notices[0].level).toBe("error");
 
   for (const bad of [
     null,
     {},
     { ok: true, role_name: "Verifier", notification_delivered: true },
+    { ok: true, role_name: " ", notification_delivered: true, labels: {} },
     { ok: true, role_name: "Verifier", notification_delivered: "yes", labels: {} },
+    { ok: true, role_name: "Verifier", notification_delivered: true, labels: [] },
   ]) {
     const outcome = await switchPermissionRole({ bridge: async () => bad, target: { terminal: "t1" }, roleName: "Executor" });
     expect(outcome.status).toBe("failed");
@@ -289,4 +315,191 @@ test("bridge rejections and malformed responses never report fake success", asyn
   }
   expect(classifyRoleSwitchResponse({ role_name: "Verifier", notification_delivered: true, labels: {} })).toMatchObject({ status: "switched", roleName: "Verifier" });
   expect(classifyRoleSwitchResponse({ error: { kind: "ambiguous_target_grant", message: "two grants", hint: "" } })).toMatchObject({ status: "failed", error: { kind: "ambiguous_target_grant" } });
+});
+
+test("switch controller covers full delivered, undelivered, pending approval, denial, and dismiss FSM", async () => {
+  const notices: { title: string; level: string; body: string }[] = [];
+  const calls: unknown[] = [];
+
+  // 1. Delivered switch waits for Core labels event before updating badge.
+  const ctrl = createPermissionSwitchController({ initialLabels: { "torcho.permission_role": "Executor" } });
+  expect(ctrl.snapshot().state).toBe("idle");
+  expect(ctrl.snapshot().badge.text).toBe("Executor");
+
+  let resolveBridge!: (value: unknown) => void;
+  const inflight = ctrl.requestSwitch({
+    bridge: payload => {
+      calls.push(payload);
+      return new Promise(resolve => { resolveBridge = resolve; });
+    },
+    target: { terminal: "t7" },
+    roleName: "DocReviewer",
+    notifyUser: n => notices.push(n),
+  });
+  expect(ctrl.snapshot().state).toBe("in_flight");
+  expect(ctrl.snapshot().badge.text).toBe("Executor");
+  // Duplicate request while InFlight is rejected with zero extra bridge calls.
+  expect((await ctrl.requestSwitch({ bridge: async () => { throw new Error("must not run"); }, target: { terminal: "t7" }, roleName: "Architect" })).accepted).toBe(false);
+  expect(calls).toHaveLength(1);
+
+  resolveBridge({
+    ok: true,
+    role_name: "DocReviewer",
+    notification_delivered: true,
+    labels: { "torcho.permission_role": "DocReviewer" },
+    message: "switched",
+  });
+  const delivered = await inflight;
+  expect(delivered.accepted).toBe(true);
+  expect(delivered.state).toBe("applied");
+  expect(delivered.badge.text).toBe("Executor");
+  expect(notices.at(-1)).toMatchObject({ level: "success", title: "Role switched to DocReviewer" });
+
+  // Core labels event updates the badge.
+  ctrl.applyCoreLabels({ "torcho.permission_role": "DocReviewer" });
+  expect(ctrl.snapshot().badge.text).toBe("DocReviewer");
+  expect(ctrl.dismissNotice().state).toBe("idle");
+
+  // 2. PendingAuthority -> Applied on Core approval + labels event.
+  const pendingApplied = await ctrl.requestSwitch({
+    bridge: async payload => {
+      calls.push(payload);
+      return { ok: false, error: { kind: "needs_authority", message: "approval needed", hint: "", wait_owner: "owner" } };
+    },
+    target: { agent: "run-9" },
+    roleName: "Architect",
+    notifyUser: n => notices.push(n),
+  });
+  expect(pendingApplied.state).toBe("pending_authority");
+  expect(pendingApplied.waitOwner).toBe("owner");
+  expect(pendingApplied.badge.text).toBe("DocReviewer");
+  expect((await ctrl.requestSwitch({ bridge: async () => { throw new Error("must not retry"); }, target: { agent: "run-9" }, roleName: "Architect" })).accepted).toBe(false);
+  // Mismatched labels must not exit PendingAuthority.
+  expect(ctrl.applyCoreResume({
+    labels: { "torcho.permission_role": "DocReviewer" },
+    response: { ok: true, role_name: "Architect", notification_delivered: true, labels: { "torcho.permission_role": "Architect" } },
+  }).accepted).toBe(false);
+  expect(ctrl.snapshot().state).toBe("pending_authority");
+  const resumedOk = ctrl.applyCoreResume({
+    labels: { "torcho.permission_role": "Architect" },
+    response: { ok: true, role_name: "Architect", notification_delivered: true, labels: { "torcho.permission_role": "Architect" }, message: "resumed" },
+    notifyUser: n => notices.push(n),
+  });
+  expect(resumedOk.accepted).toBe(true);
+  expect(resumedOk.state).toBe("applied");
+  expect(resumedOk.badge.text).toBe("Architect");
+  expect(ctrl.dismissNotice().state).toBe("idle");
+
+  // 3. PendingAuthority -> DeliveryWarning on approval with notification_delivered false.
+  await ctrl.requestSwitch({
+    bridge: async payload => {
+      calls.push(payload);
+      return { ok: false, error: { kind: "needs_authority", message: "approval needed", hint: "", waitOwner: "planner" } };
+    },
+    target: { agent: "run-10" },
+    roleName: "Verifier",
+    notifyUser: n => notices.push(n),
+  });
+  const resumedWarn = ctrl.applyCoreResume({
+    labels: { "torcho.permission_role": "Verifier" },
+    response: {
+      ok: true,
+      role_name: "Verifier",
+      notification_delivered: false,
+      notification_error: "target subagent has no live terminal",
+      labels: { "torcho.permission_role": "Verifier" },
+    },
+    notifyUser: n => notices.push(n),
+  });
+  expect(resumedWarn.accepted).toBe(true);
+  expect(resumedWarn.state).toBe("delivery_warning");
+  expect(resumedWarn.outcome.status).toBe("switched_delivery_failed");
+  expect(resumedWarn.deliveryError).toBe("target subagent has no live terminal");
+  expect(resumedWarn.badge.text).toBe("Verifier");
+  expect(notices.at(-1)).toMatchObject({ level: "warning", title: "Role switched, notification not delivered" });
+  expect(ctrl.dismissNotice().state).toBe("idle");
+
+  // 4. PendingAuthority -> Failed on authoritative Core denial.
+  await ctrl.requestSwitch({
+    bridge: async payload => {
+      calls.push(payload);
+      return { ok: false, error: { kind: "needs_authority", message: "approval needed", hint: "", wait_owner: "owner" } };
+    },
+    target: { terminal: "t7" },
+    roleName: "Executor",
+    notifyUser: n => notices.push(n),
+  });
+  // Resume cannot accept a failed response; denial transitions cleanly to Failed.
+  expect(ctrl.applyCoreResume({
+    labels: { "torcho.permission_role": "Executor" },
+    response: { ok: false, error: { kind: "permission_denied", message: "denied", hint: "" } },
+  }).accepted).toBe(false);
+  const denied = ctrl.applyCoreDenial({
+    response: { ok: false, error: { kind: "permission_denied", message: "owner denied switch", hint: "" } },
+    notifyUser: n => notices.push(n),
+  });
+  expect(denied.accepted).toBe(true);
+  expect(denied.state).toBe("failed");
+  expect(denied.badge.text).toBe("Verifier");
+  expect(notices.at(-1)).toMatchObject({ level: "error", title: "Role switch not permitted" });
+  expect(ctrl.dismissNotice().state).toBe("idle");
+  expect(calls).toHaveLength(4);
+});
+
+test("sidebar_closed during Idle, InFlight, and PendingAuthority only releases UI projection", async () => {
+  // From Idle
+  const idleCtrl = createPermissionSwitchController({ initialLabels: {} });
+  expect(idleCtrl.closeSidebar()).toMatchObject({ accepted: true, state: "disposed" });
+  expect(idleCtrl.applyCoreLabels({ "torcho.permission_role": "Architect" }).accepted).toBe(false);
+
+  // From InFlight: late bridge resolution emits no notice, updates no badge, sends no retry.
+  const inflightNotices: unknown[] = [];
+  const inflightCalls: unknown[] = [];
+  let finishInflight!: (value: unknown) => void;
+  const inflightCtrl = createPermissionSwitchController({ initialLabels: { "torcho.permission_role": "Executor" } });
+  const inflightPromise = inflightCtrl.requestSwitch({
+    bridge: payload => {
+      inflightCalls.push(payload);
+      return new Promise(resolve => { finishInflight = resolve; });
+    },
+    target: { terminal: "t3" },
+    roleName: "DocReviewer",
+    notifyUser: n => inflightNotices.push(n),
+  });
+  expect(inflightCtrl.closeSidebar()).toMatchObject({ accepted: true, state: "disposed", notice: null });
+  finishInflight({
+    ok: true,
+    role_name: "DocReviewer",
+    notification_delivered: true,
+    labels: { "torcho.permission_role": "DocReviewer" },
+  });
+  const late = await inflightPromise;
+  expect(late).toMatchObject({ accepted: false, disposed: true, state: "disposed" });
+  expect(late.badge.text).toBe("Executor");
+  expect(inflightNotices).toEqual([]);
+  expect(inflightCalls).toHaveLength(1);
+
+  // From PendingAuthority: closing clears only projection; reopened controller reads Core labels directly.
+  const pendingCalls: unknown[] = [];
+  const pendingNotices: unknown[] = [];
+  const pendingCtrl = createPermissionSwitchController({ initialLabels: { "torcho.permission_role": "Executor" } });
+  await pendingCtrl.requestSwitch({
+    bridge: async payload => {
+      pendingCalls.push(payload);
+      return { ok: false, error: { kind: "needs_authority", message: "waiting", hint: "", wait_owner: "owner" } };
+    },
+    target: { agent: "run-5" },
+    roleName: "Architect",
+    notifyUser: n => pendingNotices.push(n),
+  });
+  expect(pendingCtrl.closeSidebar()).toMatchObject({ accepted: true, state: "disposed", waitOwner: null, notice: null });
+  expect(pendingCtrl.applyCoreDenial({
+    response: { ok: false, error: { kind: "permission_denied", message: "late", hint: "" } },
+    notifyUser: n => pendingNotices.push(n),
+  }).accepted).toBe(false);
+  expect(pendingCalls).toHaveLength(1);
+  expect(pendingNotices).toHaveLength(1);
+
+  const reopened = createPermissionSwitchController({ initialLabels: { "torcho.permission_role": "Architect" } });
+  expect(reopened.snapshot()).toMatchObject({ state: "idle", badge: { roleName: "Architect", isSet: true, text: "Architect" } });
 });
