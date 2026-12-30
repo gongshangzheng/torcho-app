@@ -4,6 +4,7 @@ Run: uv run --no-project python -m unittest discover -s scripts -p test_distribu
 """
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -450,7 +451,11 @@ exit 0''')
     def test_packages_keep_full_notices_on_every_platform(self):
         checkout = self.bin / "checkout"
         for path in [
-            "Cargo.toml", "LICENSE", "THIRD-PARTY-NOTICES", "scripts/package",
+            "Cargo.toml", "LICENSE", "THIRD-PARTY-NOTICES", "bun.lock", "scripts/package",
+            "scripts/task-graph-assets.mjs", "defaults/mods/task-graph/contract.js",
+            "assets/task-graph/index.html", "assets/task-graph/viewer.css",
+            "assets/task-graph/viewer.js", "assets/task-graph/provenance.json",
+            "assets/task-graph/SPEC-VIZ-NOTICE.txt",
             "assets/icons/torcho-app.svg", "assets/icons/torcho-app.icns",
             "distribution/uninstall.ps1",
         ]:
@@ -479,6 +484,22 @@ exit 0''')
                             archive.extractfile(f"{prefix}/{name}").read(),
                             (ROOT / name).read_bytes(),
                         )
+                    manifest = json.loads(
+                        archive.extractfile(f"{prefix}/task-graph/manifest.json").read()
+                    )
+                    self.assertEqual(manifest["formatVersion"], 1)
+                    self.assertEqual(manifest["entry"], "index.html")
+                    self.assertEqual(
+                        sorted(asset["path"] for asset in manifest["assets"]),
+                        [
+                            "LICENSE",
+                            "THIRD-PARTY-NOTICES-task-graph.txt",
+                            "compute.js",
+                            "index.html",
+                            "viewer.css",
+                            "viewer.js",
+                        ],
+                    )
                     if target == "windows-x86_64":
                         archive.getmember(f"{prefix}/torcho-app.exe")
                         archive.getmember(f"{prefix}/torcho-app.svg")

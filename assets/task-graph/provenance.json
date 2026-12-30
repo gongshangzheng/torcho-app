@@ -1,0 +1,28 @@
+{
+  "formatVersion": 1,
+  "entry": "index.html",
+  "specViz": {
+    "name": "spec-viz",
+    "version": "0.1.0",
+    "revision": "173f2f4e27f3cd681efddf8d1a4c6d7a0e8f311e",
+    "license": "MIT"
+  },
+  "compute": {
+    "source": "defaults/mods/task-graph/contract.js",
+    "output": "compute.js",
+    "apiVersion": 1,
+    "snapshotSchemaVersion": 1
+  },
+  "licenses": [
+    {
+      "name": "Torcho task-graph offline page",
+      "spdx": "Apache-2.0",
+      "output": "LICENSE"
+    },
+    {
+      "name": "spec-viz",
+      "spdx": "MIT",
+      "output": "THIRD-PARTY-NOTICES-task-graph.txt"
+    }
+  ]
+}

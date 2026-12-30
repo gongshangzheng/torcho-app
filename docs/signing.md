@@ -9,11 +9,34 @@ with a `latest.json` manifest once `ci.yml` has passed for the tagged commit.
 - Linux: the `torcho-app` executable, `torcho-app.svg`, `LICENSE` and `THIRD-PARTY-NOTICES` in a `torcho-app` folder.
 - Windows: `torcho-app.exe`, `uninstall.ps1`, `torcho-app.svg` and the two notice files in a `torcho-app` folder.
 - macOS: `Torcho.app` with bundle identifier `dev.torcho.app`, holding the executable, its icon and the two notice files.
+- Every platform also ships `task-graph/`, containing the offline page, its local compute module, licenses and `manifest.json`.
 
 An archive carries the app alone. The "Verify release archive" step of the build
 job lists the archive and fails when an entry names a sidebar installer, when the
 app binary is missing, or on macOS when the bundle identifier or the signature
 does not match the rules below.
+
+## Task graph asset manifest
+
+`scripts/package` runs `scripts/task-graph-assets.mjs build <package>/task-graph`
+with the available Node or Bun before signing. The builder copies only the
+declared local page assets and produces `manifest.json`, which records:
+
+- the pinned `spec-viz` package version and source revision;
+- the compute API and snapshot schema versions plus the compute source hash;
+- the `bun.lock` SHA-256 and the Node or Bun version used to build the assets;
+- the license files, and each asset's relative path, SHA-256 and byte length.
+
+The package then runs `verify` and `verify-package` before signing. Verification
+rejects missing, extra, duplicate, escaping, externally referenced, size-mismatched
+or hash-mismatched assets. It also rejects a Node or Bun runtime binary anywhere
+in the package. A macOS build verifies the package again after `scripts/mac-sign`.
+
+Node or Bun is a packaging tool only. The shipped page contains local HTML,
+CSS, JavaScript and notices; it requires no Node, Bun, network request or
+listening port at runtime. See
+[assets/task-graph/README.md](../assets/task-graph/README.md) for the source
+asset workflow.
 
 ## macOS signing
 
