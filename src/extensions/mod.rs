@@ -8,6 +8,8 @@
 mod bot_region;
 pub(crate) mod session_graph;
 mod task_graph;
+pub(crate) mod task_graph_block;
+pub(crate) mod task_graph_contract;
 pub(crate) mod task_graph_host;
 pub(crate) mod webview;
 
