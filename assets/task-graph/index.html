@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; font-src 'self'"
+    >
+    <title>Torcho task graph</title>
+    <link rel="stylesheet" href="./viewer.css">
+  </head>
+  <body>
+    <main id="task-graph" data-state="opening">
+      <header>
+        <p class="eyebrow">Torcho</p>
+        <h1 id="title">Task graph</h1>
+        <p id="status" aria-live="polite">Waiting for the host</p>
+      </header>
+      <section aria-labelledby="tasks-heading">
+        <h2 id="tasks-heading">Tasks</h2>
+        <ul id="tasks"></ul>
+      </section>
+      <section aria-labelledby="dependencies-heading">
+        <h2 id="dependencies-heading">Dependencies</h2>
+        <ul id="dependencies"></ul>
+      </section>
+      <section aria-labelledby="diagnostics-heading">
+        <h2 id="diagnostics-heading">Diagnostics</h2>
+        <ul id="diagnostics"></ul>
+      </section>
+    </main>
+    <script type="module" src="./viewer.js"></script>
+  </body>
+</html>

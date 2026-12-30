@@ -1,0 +1,87 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  background: #101216;
+  color: #e8ebf0;
+}
+
+body {
+  margin: 0;
+}
+
+#task-graph {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 20px;
+}
+
+header {
+  margin-bottom: 20px;
+}
+
+h1,
+h2,
+p {
+  margin-top: 0;
+}
+
+h1 {
+  margin-bottom: 4px;
+  font-size: 1.25rem;
+}
+
+h2 {
+  margin-bottom: 8px;
+  font-size: 0.95rem;
+  color: #aeb6c3;
+}
+
+.eyebrow,
+#status {
+  margin-bottom: 4px;
+  color: #8e98a8;
+  font-size: 0.8rem;
+}
+
+section {
+  margin-bottom: 18px;
+}
+
+ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  padding: 8px 10px;
+  border: 1px solid #303641;
+  border-radius: 6px;
+  background: #181c22;
+  font-size: 0.86rem;
+}
+
+.task {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.task-state {
+  min-width: 72px;
+  color: #f2b84b;
+  font-weight: 600;
+}
+
+.task-id {
+  margin-left: auto;
+  color: #788393;
+  font-family: ui-monospace, monospace;
+}
+
+.diagnostic {
+  border-color: #70444a;
+  color: #f08b94;
+}
