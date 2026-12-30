@@ -36,12 +36,14 @@ try {
     $m = Get-Content -Raw "$tmp\latest.json" | ConvertFrom-Json
     $t = $m.targets.$target
     if (-not $t.url -or -not $t.sha256) { Fail "no build for $target yet" }
+    if ([string]::IsNullOrWhiteSpace($m.version)) { Fail "manifest is missing version" }
+    if ($t.sha256 -notmatch '^[0-9a-fA-F]{64}$') { Fail "manifest checksum is invalid" }
 
     # Tells the release server's download counter a new install from a
     # reinstall; the file is the same either way. Only plain URLs on the
     # release server in use are marked: one with a query or fragment (a
     # mirror's signed URL) is fetched exactly as the manifest gives it.
-    $src = if (Test-Path $dir) { "reinstall" } else { "install" }
+    $src = if (Test-Path -LiteralPath $dir) { "reinstall" } else { "install" }
     $plain = $t.url.StartsWith("$releases/", [StringComparison]::Ordinal) -and $t.url.IndexOfAny([char[]]"?#") -lt 0
     $download = if ($plain) { "$($t.url)?src=$src" } else { $t.url }
 
@@ -68,6 +70,9 @@ try {
     $staged = "$tmp\torcho-app"
     if (-not (Test-Path -LiteralPath "$staged\torcho-app.exe" -PathType Leaf) -or -not (Test-Path -LiteralPath "$staged\uninstall.ps1" -PathType Leaf)) {
         Fail "the download holds no complete app"
+    }
+    if ((Get-Item -LiteralPath $staged -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        Fail "the download contains a link or reparse point"
     }
     $stagedRoot = [IO.Path]::GetFullPath($staged).TrimEnd('\', '/')
     foreach ($item in Get-ChildItem -LiteralPath $staged -Recurse -Force) {
@@ -143,12 +148,13 @@ try {
     }
     & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -RegisterVersion $m.version
     if ($LASTEXITCODE) {
+        $registerExit = $LASTEXITCODE
         # A failed first install returns to Absent. An existing install keeps
         # its retry entry: there is no rollback and no backup.
         & $cleanupFirstInstall
-        if ($hadPrior) { Fail "could not register the installation (exit $LASTEXITCODE); previous files remain at $replaced" }
-        if (Test-Path -LiteralPath $dir) { Fail "could not register the installation (exit $LASTEXITCODE); residual files remain at $dir" }
-        Fail "could not register the installation (exit $LASTEXITCODE)"
+        if ($hadPrior) { Fail "could not register the installation (exit $registerExit); previous files remain at $replaced" }
+        if (Test-Path -LiteralPath $dir) { Fail "could not register the installation (exit $registerExit); residual files remain at $dir" }
+        Fail "could not register the installation (exit $registerExit)"
     }
     if ($hadPrior) {
         # A still-running app keeps this renamed folder alive. It is not a
@@ -169,7 +175,7 @@ try {
         $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
         if (-not $key) { throw "user Environment registry key is unavailable" }
         $raw = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        $listed = $raw -split ";" | Where-Object { $_.Trim().TrimEnd("\") -ieq $dir.TrimEnd("\") }
+        $listed = $raw -split ";" | Where-Object { $_.Trim().TrimEnd('\', '/') -ieq $dir.TrimEnd('\', '/') }
         if (-not $listed) {
             $kind = if ($key.GetValueNames() -contains "Path") { $key.GetValueKind("Path") } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
             $key.SetValue("Path", $(if ($raw) { "$($raw.TrimEnd(';'));$dir" } else { $dir }), $kind)
