@@ -314,10 +314,24 @@ printf 'dev PATH added' >> "$3"''')
                             (ROOT / name).read_bytes(),
                         )
                     if target == "windows-x86_64":
+                        archive.getmember(f"{prefix}/torcho-app.exe")
+                        archive.getmember(f"{prefix}/torcho-app.svg")
                         self.assertEqual(
                             archive.extractfile(f"{prefix}/uninstall.ps1").read(),
                             (ROOT / "distribution/uninstall.ps1").read_bytes(),
                         )
+                    if target == "macos-aarch64":
+                        plist = archive.extractfile("Torcho.app/Contents/Info.plist").read().decode()
+                        for line in (
+                            "<key>CFBundleExecutable</key><string>torcho-app</string>",
+                            "<key>CFBundleIdentifier</key><string>dev.torcho.app</string>",
+                            "<key>CFBundleName</key><string>Torcho</string>",
+                            "<key>CFBundleDisplayName</key><string>Torcho</string>",
+                        ):
+                            self.assertIn(line, plist)
+                        for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSAppleEventsUsageDescription"):
+                            line = next(line for line in plist.splitlines() if key in line)
+                            self.assertIn("<string>Terminal programs running in Torcho", line)
         self.stub("cargo", 'echo "unexpected build" >&2; exit 97')
         for name in ("LICENSE", "THIRD-PARTY-NOTICES"):
             notice = checkout / name

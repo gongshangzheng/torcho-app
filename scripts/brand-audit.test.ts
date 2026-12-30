@@ -67,7 +67,7 @@ test("approved surfaces pass while layout IDs remain exact", async () => {
 });
 
 test("brand cleanup preserves app and core contracts", async () => {
-  const [api, guide, workspace, window, commands, labels, agents, core, packageScript, installShell, installPowerShell, uninstallPowerShell] = await Promise.all([
+  const [api, guide, workspace, window, commands, labels, agents, core, security, packageScript, installShell, installPowerShell, uninstallPowerShell] = await Promise.all([
     readFile(new URL("../defaults/herdr.d.ts", import.meta.url), "utf8"),
     readFile(new URL("../defaults/AGENTS.md", import.meta.url), "utf8"),
     readFile(new URL("../Cargo.toml", import.meta.url), "utf8"),
@@ -76,6 +76,7 @@ test("brand cleanup preserves app and core contracts", async () => {
     readFile(new URL("../docs/labels.md", import.meta.url), "utf8"),
     readFile(new URL("../defaults/mods/sheet-side-roles/agents.js", import.meta.url), "utf8"),
     readFile(new URL("../src/core_bin.rs", import.meta.url), "utf8"),
+    readFile(new URL("../docs/security.md", import.meta.url), "utf8"),
     readFile(new URL("../scripts/package", import.meta.url), "utf8"),
     readFile(new URL("../distribution/install.sh", import.meta.url), "utf8"),
     readFile(new URL("../distribution/install.ps1", import.meta.url), "utf8"),
@@ -91,6 +92,9 @@ test("brand cleanup preserves app and core contracts", async () => {
   expect(packageScript).toContain("<key>CFBundleIdentifier</key><string>dev.torcho.app</string>");
   expect(packageScript).toContain("<key>CFBundleName</key><string>Torcho</string>");
   expect(packageScript).toContain("<key>CFBundleDisplayName</key><string>Torcho</string>");
+  expect(packageScript).toContain("<key>NSMicrophoneUsageDescription</key><string>Terminal programs running in Torcho can use the microphone");
+  expect(packageScript).toContain("<key>NSCameraUsageDescription</key><string>Terminal programs running in Torcho can use the camera");
+  expect(packageScript).toContain("<key>NSAppleEventsUsageDescription</key><string>Terminal programs running in Torcho can use AppleScript");
   expect(packageScript).toContain('cp "$bin/torcho-app.exe" distribution/uninstall.ps1 "$dir/"');
   expect(installShell).toContain('if [ ! -e "$bin/herdr-core" ]');
   expect(installShell).toContain("$HOME/.local/share/torcho-core/current/Contents/MacOS/herdr-core");
@@ -101,6 +105,8 @@ test("brand cleanup preserves app and core contracts", async () => {
   expect(uninstallPowerShell).toContain("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Torcho");
   expect(uninstallPowerShell).toContain("$key.SetValue('DisplayName', 'Torcho')");
   expect(uninstallPowerShell).toContain("'Torcho.lnk'");
+  expect(security).toContain("https://github.com/gongshangzheng/torcho-core");
+  expect(security).not.toContain("https://github.com/herdrdev/herdr-core");
 
   const mods = await readFile(new URL("../src/mods.rs", import.meta.url), "utf8");
   expect(mods).toContain('config_dir(std::env::var_os("TORCHO_APP_CONFIG_DIR")');
