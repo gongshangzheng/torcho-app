@@ -82,7 +82,9 @@ declare function computeSnapshot(request: ComputeRequestV1): Promise<ComputeResp
 - 打包校验拒绝缺失、多余、重复、绝对路径、逃逸、哈希/长度不符或引用外部 URL 的资产；签名后执行 ~codesign --verify --deep --strict~ 与离线哈希复核。Node 与 Bun 只允许作为构建期工具，不得进入运行时包，也不得被候选 A 页面拉起。
 - 任何面向 agent/用户的命令或 mod 行为变化必须同步 ~defaults/AGENTS.md~、~src/SKILL.md~，涉及 mod API 声明时更新 ~api/~ 并运行 ~just api-update~。
 
-* Technical Trade-offs
+* Approach
+
+** 技术权衡与已裁决路线
 
 - 已裁决（2026-12-30，~decisions.yaml~ ~0a3af266~）：任务图计算严格按需执行，不设常驻后台守护进程，且不保留旧命令兼容（放弃 ~task_graph.*~ 与旧 CLI 兼容层）。
 - 候选 A 无回环端口和子进程，攻击面与外部运行时依赖最小，但需要页面内纯计算产物与原生 mod block 宿主支持；候选 B 与 tspec 权威计算及 ~tspec graph~ 页面更一致，却引入跨仓快照 schema、增量失效协议以及运行外部 tspec/Node 的问题。按 worktree 引用计数回收保证多 block 复用同一份底层监听而不泄漏后台进程或 watcher。
@@ -94,7 +96,7 @@ declare function computeSnapshot(request: ComputeRequestV1): Promise<ComputeResp
 - 安全边界：原生桥只接受绑定 WebView 的当前 incarnation/generation 消息；任何来源校验失败只拒绝当前消息，不扩大根目录权限。
 - 原型/设计不等于交付：~82ba5309~ 文档、~00effe4~ MVP-A、~173f2f4e~ 和 GPUI 面板设计均不构成安装版验收。
 
-* 未验场景与验收环境
+** 未验场景与验收环境
 
 以下场景全部未执行，本阶段只写验收设计；GUI 验收在隔离 App home（~TORCHO_APP_CONFIG_DIR~ 指向临时目录）与隔离 core session 中进行，禁止触碰用户日常 App：
 
@@ -105,7 +107,7 @@ declare function computeSnapshot(request: ComputeRequestV1): Promise<ComputeResp
 5. 无 Node/Bun 环境下候选 A 离线加载、资产哈希/签名验证、macOS WKWebView 真实 GUI 验收。
 6. Windows WebView2（若批准）或显式不支持提示验收；仅在最终安装到隔离目录的正式签名构建上实跑后才允许关闭事项 209。
 
-* Open Questions
+** 开放问题
 
 - Q1 上游契约：候选 A ~173f2f4e~ 纯函数契约 vs 候选 B tspec 侧共享快照；实施任务 ~2f9b9f8e~ 落地前须锁定唯一实现。
 - Q2 已裁决（见 ~decisions.yaml~ ~0a3af266~）：任务图计算严格按需执行，不设常驻后台守护进程。

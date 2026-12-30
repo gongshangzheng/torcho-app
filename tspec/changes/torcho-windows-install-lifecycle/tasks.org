@@ -54,6 +54,12 @@ Audited distribution/install.ps1, distribution/uninstall.ps1, scripts/install-wi
 :SLUG: static-no-rollback-installer-checks-and-uninstaller-policy-tests
 :END:
 Updated distribution/install.ps1 to list and validate tar entries before extraction, require torcho-app/torcho-app.exe and uninstall.ps1, preflight Windows PowerShell before promotion, rename the old root to a one-time torcho-app.replaced-<32hex> staging directory carrying product/install_root/staging_id, and hard-fail registration without rollback or backup; a failed first install invokes the promoted uninstaller with -Quiet and removes the new root. Updated distribution/uninstall.ps1 to remove .old/.new/install-/download wildcard recognition and only clean exact torcho-app.replaced-<32hex> directories whose .torcho-owned-staging marker matches product=torcho-app, the normalized install root, and its staging_id. Extended scripts/test_distribution.py and scripts/test-uninstall-windows.ps1; uv run --no-project python -m unittest discover -s scripts -p test_distribution.py passed 16/16. PowerShell 5.1/7 execution and the isolated Windows VM matrix have not been run; task remains TODO.
+*** Fixed install.ps1 parse errors and pre-commit registration checks; pwsh/VM pending
+:PROPERTIES:
+:ID: f328ed1c-52d9-4eae-9ee7-0bee06107ccc
+:SLUG: install-ps1-parse-and-precommit-fixes
+:END:
+Fixed two PowerShell parse errors in distribution/install.ps1: the missing closing parenthesis in the tar entry guard and the unbraced $replaced: variable-colon interpolation (now ${replaced}:). Tightened staging checks with -PathType Leaf and post-extraction ReparsePoint and staged-root containment verification, added pre-commit Programs/Environment/Uninstall registry checks before Rename-Item, normalized install_root with TrimEnd, removed uncommitted .torcho-owned-staging if Rename-Item fails, closed the Environment registry handle in finally, and reported residual paths if first-install cleanup leaves the install root behind. Added delimiter-balance and variable-colon checks plus installer assertions in scripts/test_distribution.py. pwsh is absent in this environment, so PowerShell 5.1/7 execution and isolated Windows VM verification remain pending; status stays TODO.
 
 * TODO 移除旧目录兼容并收紧当前暂存归属
 :PROPERTIES:

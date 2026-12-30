@@ -5,6 +5,7 @@ Run: uv run --no-project python -m unittest discover -s scripts -p test_distribu
 
 import hashlib
 import os
+import re
 import shutil
 import tarfile
 from pathlib import Path
@@ -82,12 +83,24 @@ exit 97''')
         self.assertIn("unsafe archive path", powershell)
         self.assertLess(powershell.index("$tar -tzf"), powershell.index("$tar -xzf"))
         self.assertIn("cannot unpack the download", powershell)
-        self.assertIn('Test-Path "$staged\\uninstall.ps1"', powershell)
+        self.assertIn('Test-Path -LiteralPath "$staged\\torcho-app.exe" -PathType Leaf', powershell)
+        self.assertIn('Test-Path -LiteralPath "$staged\\uninstall.ps1" -PathType Leaf', powershell)
+        self.assertIn("ReparsePoint", powershell)
+        self.assertIn("cannot prepare registration", powershell)
+        self.assertIn("cannot prepare replacement", powershell)
+        self.assertIn("residual files remain at $dir", powershell)
+        self.assertIn("could not finish registration", powershell)
         self.assertIn("Windows PowerShell is unavailable", powershell)
         self.assertLess(
             powershell.index("Windows PowerShell is unavailable"),
             powershell.index("Rename-Item -LiteralPath $dir"),
         )
+        self.assertLess(
+            powershell.index("cannot prepare registration"),
+            powershell.index("Rename-Item -LiteralPath $dir"),
+        )
+        self.assertIn("previous files remain at ${replaced}: $_", powershell)
+        self.assertNotIn("$replaced: $_", powershell)
         self.assertIn(".torcho-owned-staging", powershell)
         self.assertIn("$dir.replaced-", powershell)
         self.assertIn("cannot replace installation", powershell)
@@ -113,6 +126,65 @@ exit 97''')
         self.assertNotIn("$name.download", uninstaller)
         self.assertNotIn(".old*", uninstaller)
         self.assertNotIn(".new*", uninstaller)
+
+    def test_powershell_scripts_have_balanced_delimiters_and_valid_var_colons(self):
+        valid_scopes = {
+            "alias", "cert", "env", "function", "global", "hkcu", "hklm",
+            "local", "private", "script", "using", "variable", "wsman",
+        }
+        var_colon = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*):")
+        double_quoted = re.compile(r'"(?:`.|[^"`])*"')
+        pairs = {")": "(", "]": "[", "}": "{"}
+        for path in sorted((ROOT / "distribution").glob("*.ps1")) + sorted((ROOT / "scripts").glob("*.ps1")):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                for literal in double_quoted.findall(text):
+                    for match in var_colon.finditer(literal):
+                        name = match.group(1)
+                        if name.lower() not in valid_scopes:
+                            self.fail(f"{path.relative_to(ROOT)} has bare PowerShell variable-colon '${name}:' inside {literal}")
+                stack = []
+                i = 0
+                in_sq = in_dq = False
+                line = 1
+                while i < len(text):
+                    ch = text[i]
+                    if ch == "\n":
+                        line += 1
+                        i += 1
+                        continue
+                    if in_sq:
+                        if ch == "'":
+                            if i + 1 < len(text) and text[i + 1] == "'":
+                                i += 2
+                                continue
+                            in_sq = False
+                        i += 1
+                        continue
+                    if in_dq:
+                        if ch == "`":
+                            i += 2
+                            continue
+                        if ch == '"':
+                            in_dq = False
+                        i += 1
+                        continue
+                    if ch == "#":
+                        while i < len(text) and text[i] != "\n":
+                            i += 1
+                        continue
+                    if ch == "'":
+                        in_sq = True
+                    elif ch == '"':
+                        in_dq = True
+                    elif ch in "([{":
+                        stack.append((ch, line))
+                    elif ch in pairs:
+                        if not stack or stack[-1][0] != pairs[ch]:
+                            self.fail(f"{path.relative_to(ROOT)} has unmatched '{ch}' at line {line}")
+                        stack.pop()
+                    i += 1
+                self.assertEqual(stack, [], f"{path.relative_to(ROOT)} has unclosed delimiters: {stack}")
 
     def test_unknown_os_installer_names_it(self):
         result = self.run_script("distribution/install.sh", "FreeBSD", "x86_64")
