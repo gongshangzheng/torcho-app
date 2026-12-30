@@ -6,16 +6,16 @@ Define how the agent right-click menu displays and copies the exact Core termina
 
 * ADDED Requirements
 
-** Requirement: Header shows the target row's raw terminal ID above existing menu controls
+** Requirement: Header shows the target row's trimmed terminal ID above existing menu controls
 
-When opened for a row with a valid terminal ID, the menu SHALL render ~agent-terminal-id~ above ~agent-colors~ containing a header label taken from the approved brand label parameter (not a hardcoded brand literal before item 188 approval), the raw ~terminalId~ in ~agent-terminal-value~, and copy button ~agent-terminal-copy~. Both agent and helper rows pass their own Core address as ~terminalId~. Truncating the ID label SHALL NOT change the copied string or full-ID tooltip.
+When opened for a row with a valid terminal ID, the menu SHALL render ~agent-terminal-id~ above ~agent-colors~ with the approved label ~Torcho Terminal ID~ (decisions ~3f18a59e~ and ~d08eab97~), the trimmed non-empty ~terminalId~ in ~agent-terminal-value~, and copy button ~agent-terminal-copy~. Both agent and helper rows pass their own Core address as ~terminalId~. Truncating the display SHALL NOT alter the copied value or tooltip.
 
-*** Scenario: Header label comes from approved brand parameter
+*** Scenario: Header label matches settled brand allowlist
 
-- *GIVEN* 品牌裁决门已选定经 188 白名单批准的头部标签文案并作为参数传入菜单
+- *GIVEN* 品牌白名单裁决（~3f18a59e~ 与 ~d08eab97~）已确定右键菜单头部用户可见标签为 ~Torcho Terminal ID~
 - *WHEN* 使用有效 ~terminalId~ 打开 ~RowMenu~
-- *THEN* ~agent-terminal-id~ 中的标签元素显示该注入参数的确切文本，而不是代码中写死的候选品牌字符串
-- *AND* 复制按钮写入的内容仍仅为 ~terminalId~，不包含标签文本
+- *THEN* ~agent-terminal-id~ 中的标签元素显示 ~Torcho Terminal ID~，不包含历史候选字符串 ~Herdr Core Terminal ID~
+- *AND* 复制按钮写入的内容仍仅为 trim 后的 ~terminalId~，不包含标签文本
 
 *** Scenario: Right-click a remote terminal row
 
@@ -25,7 +25,7 @@ When opened for a row with a valid terminal ID, the menu SHALL render ~agent-ter
 
 ** Requirement: Copy writes only the exact target ID and preserves the menu
 
-Clicking the copy icon SHALL write the exact ~terminalId~ string to the clipboard with ~cx.write_to_clipboard~ (no label, surrounding whitespace, or trailing newline), call ~cx.stop_propagation()~, leave the overlay open, and update the button to its ~check.svg~ copied state with tooltip ~Copied~.
+Clicking the copy icon SHALL trim leading/trailing whitespace from ~terminalId~ and write only the resulting non-empty string to the clipboard with ~cx.write_to_clipboard~ (no label, surrounding whitespace, or trailing newline), call ~cx.stop_propagation()~, leave the overlay open, and update the button to its ~check.svg~ copied state with tooltip ~Copied~.
 
 *** Scenario: Copy from a parent row and then a child helper row
 

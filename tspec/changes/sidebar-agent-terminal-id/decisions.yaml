@@ -1,0 +1,12 @@
+format_version: 2
+history:
+  - outcome: decided
+    node_id: d08eab97-3817-40d2-ae9d-446dfa710db6
+    title: 裁决右键 ID 头部品牌标签与空白字符串策略
+    question: Owner shall confirm the context-menu terminal ID header label under the settled brand allowlist and the leading/trailing whitespace handling policy before downstream test and GUI acceptance tasks proceed.
+    reason: Header label wording intersected the brand allowlist (torcho-brand-surface-verification 3f18a59e) and whitespace handling governed exact copy behavior.
+    resume_state: Executing
+    selected_slug: approve
+    decision_reason: "Settled using the brand allowlist approved in torcho-brand-surface-verification (3f18a59e-b936-438a-819c-24655bf086f4, 2026-12-30) and the existing row-menu.js implementation: the user-visible header label is \"Torcho Terminal ID\" (replacing candidate \"Herdr Core Terminal ID\"), and terminalId is trimmed before validation, display, tooltip, and clipboard copy (typeof options.terminalId === \"string\" ? options.terminalId.trim() : \"\"; empty/blank/non-string hides the header and copy button without fallback). Exited rows remain read-only with copy-ID only per native-subagent-sidebar-visibility (3411c4bd). Remaining unverified step is real installed GUI geometry and system clipboard readback acceptance (ca38ef93)."
+    decider: planner_or_coordinator
+    decided_at: 2026-12-30T13:39:12.000Z
