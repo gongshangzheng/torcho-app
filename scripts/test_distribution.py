@@ -82,10 +82,19 @@ exit 97''')
         self.assertIn("$tar -tzf", powershell)
         self.assertIn("unsafe archive path", powershell)
         self.assertLess(powershell.index("$tar -tzf"), powershell.index("$tar -xzf"))
+        self.assertIn("manifest is missing version", powershell)
+        self.assertIn("manifest checksum is invalid", powershell)
+        self.assertIn('Test-Path -LiteralPath $dir', powershell)
         self.assertIn("cannot unpack the download", powershell)
         self.assertIn('Test-Path -LiteralPath "$staged\\torcho-app.exe" -PathType Leaf', powershell)
         self.assertIn('Test-Path -LiteralPath "$staged\\uninstall.ps1" -PathType Leaf', powershell)
+        self.assertIn('(Get-Item -LiteralPath $staged -Force).Attributes -band [IO.FileAttributes]::ReparsePoint', powershell)
         self.assertIn("ReparsePoint", powershell)
+        self.assertIn("$registerExit = $LASTEXITCODE", powershell)
+        self.assertIn("exit $registerExit", powershell)
+        self.assertIn("TrimEnd('\\', '/') -ieq $dir.TrimEnd('\\', '/')", powershell)
+        self.assertIn("DoNotExpandEnvironmentNames", powershell)
+        self.assertIn('function Fail($why) { throw "torcho: $why" }', powershell)
         self.assertIn("cannot prepare registration", powershell)
         self.assertIn("cannot prepare replacement", powershell)
         self.assertIn("residual files remain at $dir", powershell)
@@ -408,6 +417,27 @@ exit 0''')
         self.assertIn(f"<key>CFBundleShortVersionString</key><string>{version}</string>", plist)
         self.assertIn(f"<key>CFBundleVersion</key><string>{version}</string>", plist)
         self.assertNotIn("<string>0.0.1</string>", plist)
+        for line in (
+            "<key>CFBundleExecutable</key><string>torcho-app</string>",
+            "<key>CFBundleIdentifier</key><string>dev.torcho.app</string>",
+            "<key>CFBundleName</key><string>Torcho</string>",
+            "<key>CFBundleDisplayName</key><string>Torcho</string>",
+        ):
+            self.assertIn(line, plist)
+        for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSAppleEventsUsageDescription"):
+            line = next(line for line in plist.splitlines() if key in line)
+            self.assertIn("<string>Terminal programs running in Torcho", line)
+
+    def test_linux_desktop_metadata_uses_torcho_brand(self):
+        shell = (ROOT / "distribution/install.sh").read_text()
+        for line in (
+            "Name=Torcho",
+            "Exec=$bin/torcho-app",
+            "Icon=torcho-app",
+            "StartupWMClass=torcho-app",
+        ):
+            self.assertIn(line, shell)
+        self.assertIn('fail() { say "torcho: $*" >&2; exit 1; }', shell)
 
     def test_supported_installers_still_try_download(self):
         for os_name, arch in (("Darwin", "arm64"), ("Darwin", "x86_64"), ("Linux", "x86_64"), ("Linux", "aarch64")):

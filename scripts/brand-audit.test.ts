@@ -104,7 +104,31 @@ test("brand cleanup preserves app and core contracts", async () => {
   expect(installPowerShell).toContain('"Torcho.lnk"');
   expect(uninstallPowerShell).toContain("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Torcho");
   expect(uninstallPowerShell).toContain("$key.SetValue('DisplayName', 'Torcho')");
+  expect(uninstallPowerShell).toContain("$key.SetValue('Publisher', 'Torcho, Inc.')");
+  expect(uninstallPowerShell).toContain("Join-Path $Destination 'torcho-app.exe'");
+  expect(uninstallPowerShell).toContain("WindowsPowerShell\\v1.0\\powershell.exe");
+  expect(uninstallPowerShell).toContain("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File");
+  expect(uninstallPowerShell).toContain("$key.SetValue('QuietUninstallString', $uninstall + ' -Quiet')");
   expect(uninstallPowerShell).toContain("'Torcho.lnk'");
+  expect(uninstallPowerShell).toContain('Could not uninstall Torcho:');
+  expect(installShell).toContain("Name=Torcho");
+  expect(installShell).toContain("Icon=torcho-app");
+  expect(installShell).toContain("StartupWMClass=torcho-app");
+  expect(installShell).toContain("Exec=$bin/torcho-app");
+  const installMacos = await readFile(new URL("../scripts/install-macos", import.meta.url), "utf8");
+  for (const snippet of [
+    'app="$HOME/Applications/Torcho.app"',
+    "<key>CFBundleExecutable</key><string>torcho-app</string>",
+    "<key>CFBundleIdentifier</key><string>dev.torcho.app</string>",
+    "<key>CFBundleName</key><string>Torcho</string>",
+    "<key>CFBundleDisplayName</key><string>Torcho</string>",
+    "<key>NSMicrophoneUsageDescription</key><string>Terminal programs running in Torcho",
+    "<key>NSCameraUsageDescription</key><string>Terminal programs running in Torcho",
+    "<key>NSAppleEventsUsageDescription</key><string>Terminal programs running in Torcho",
+  ]) expect(installMacos).toContain(snippet);
+  const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+  expect(readme).toContain("HERDR_APP_RELEASE");
+  expect(readme).toContain("keep in-app updates and telemetry off until a Torcho release channel is configured");
   expect(security).toContain("https://github.com/gongshangzheng/torcho-core");
   expect(security).not.toContain("https://github.com/herdrdev/herdr-core");
 

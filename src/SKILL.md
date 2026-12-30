@@ -144,7 +144,13 @@ The shipped read-only `task-graph` workspace mod opens beside terminals or in
 its own tab with explicit `root` and `change` props:
 `torcho-app do pane.split '{"direction":"right","mod":"task-graph","props":{"root":"/path/to/repo","change":"demo"}}'`.
 It runs strictly on-demand without a background daemon and does not fall back
-to the legacy `task_graph.*` overlay or the standalone `tspec graph` CLI.
+to the legacy `task_graph.*` overlay or the standalone `tspec graph` CLI. Its
+"Design principles" action routes through `wiki.open {change?, cwd?, source?}`
+to the same read-only `tspec graph` host session (without caching Wiki content
+or injecting DOM clicks), where users select "Design principles" in the page
+toolbar. Host-layer failures (missing `tspec`, 10-second start timeout, process
+exit, unsupported WebView platform) show a native error panel with Retry that
+keeps the startup-pinned active core result.
 
 On Windows, Settings → Machines can run "This computer" inside a WSL
 distribution. Choose Restart or run `app.restart` to apply a selection; until

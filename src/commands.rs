@@ -100,6 +100,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("task_graph.open", &[opt("change"), opt("cwd")], "Open the task graph in the embedded WebView panel (change: tspec change id, cwd: repository root)."),
     cmd("task_graph.close", &[], "Close the embedded task graph WebView and stop its tspec host."),
     cmd("task_graph.status", &[], "Report task graph state and a live DOM probe from the embedded WebView."),
+    cmd("wiki.open", &[opt("change"), opt("cwd"), opt("source")], "Open the frozen Wiki host page in the embedded WebView panel (change: tspec change id, cwd: repository root, source: task_graph_overlay, multi_view, workspace_block, or app_menu)."),
     cmd("app.check_updates", &[], "Look for a newer Torcho and herdr-core now, even when automatic checks are off."),
     cmd("app.download_update", &[], "Download an available Torcho update and stage it for restart."),
     cmd("app.test_notification", &[], "Send a test system notification now (macOS asks for permission the first time)."),
