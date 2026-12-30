@@ -3,6 +3,8 @@
 export const COMPUTE_API_VERSION = 1;
 export const BRIDGE_PROTOCOL_VERSION = 1;
 export const SNAPSHOT_SCHEMA_VERSION = 1;
+export const WIKI_TOOLBAR_GUIDANCE =
+  'Select "Design principles" in the page toolbar to view the read-only Wiki.';
 
 const PLATFORMS = new Set(["darwin", "linux", "win32"]);
 const SHA256_K = new Uint32Array([

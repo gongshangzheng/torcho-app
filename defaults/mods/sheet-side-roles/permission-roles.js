@@ -82,8 +82,9 @@ export async function loadPermissionRoles({ run, checkout = null, on = null, tim
   }
   const parsed = parseJson(result.stdout);
   if (!parsed || !Array.isArray(parsed.roles)
+    || parsed.roles.length === 0
     || !parsed.roles.every(role => role && typeof role.name === "string" && role.name.trim())
-    || new Set(parsed.roles.map(role => role.name)).size !== parsed.roles.length) {
+    || new Set(parsed.roles.map(role => role.name.trim())).size !== parsed.roles.length) {
     const message = "torcho role catalog returned malformed role entries";
     const error = { kind: "invalid_output", code: result.code, message, hint: "" };
     return { ok: false, error, notice: failureNotice(error) };
@@ -167,9 +168,151 @@ export async function switchPermissionRole({ bridge, target, roleName, notifyUse
     response = await bridge(request);
   } catch (error) {
     const failure = bridgeFailure(error);
-    return { status: "failed", error: failure, notice: failureNotice(failure) };
+    const outcome = { status: "failed", error: failure, notice: failureNotice(failure) };
+    if (notifyUser) notifyUser(outcome.notice);
+    return outcome;
   }
   const outcome = classifyRoleSwitchResponse(response);
   if (notifyUser) notifyUser(outcome.notice);
   return outcome;
+}
+
+// App-side presentation FSM matching fsms/permission-switch-outcome.mmd.
+// Core remains the source of truth for permissions, Waiting state, and labels.
+export function createPermissionSwitchController({ initialLabels = {} } = {}) {
+  let state = "idle";
+  let badge = permissionRoleBadge(initialLabels);
+  let notice = null;
+  let waitOwner = null;
+  let deliveryError = null;
+  let lastError = null;
+  let disposed = false;
+  let activeRequestId = 0;
+
+  const snapshot = () => ({
+    state,
+    badge: { ...badge },
+    notice,
+    waitOwner,
+    deliveryError,
+    error: lastError,
+  });
+
+  const emit = (notifyUser, nextNotice) => {
+    notice = nextNotice;
+    if (notifyUser && nextNotice) notifyUser(nextNotice);
+  };
+
+  return {
+    snapshot,
+    applyCoreLabels(labels) {
+      if (state === "disposed") return { accepted: false, ...snapshot() };
+      badge = permissionRoleBadge(labels);
+      return { accepted: true, ...snapshot() };
+    },
+    async requestSwitch({ bridge, target, roleName, notifyUser = null }) {
+      if (state !== "idle") return { accepted: false, ...snapshot() };
+      const request = roleSwitchRequest({ ...target, roleName });
+      const requestId = ++activeRequestId;
+      state = "in_flight";
+      notice = null;
+      waitOwner = null;
+      deliveryError = null;
+      lastError = null;
+
+      let response;
+      try {
+        response = await bridge(request);
+      } catch (error) {
+        if (disposed || requestId !== activeRequestId || state !== "in_flight") {
+          return { accepted: false, disposed: true, ...snapshot() };
+        }
+        const failure = bridgeFailure(error);
+        state = "failed";
+        lastError = failure;
+        const outcome = { status: "failed", error: failure, notice: failureNotice(failure) };
+        emit(notifyUser, outcome.notice);
+        return { accepted: true, outcome, ...snapshot() };
+      }
+
+      if (disposed || requestId !== activeRequestId || state !== "in_flight") {
+        return { accepted: false, disposed: true, ...snapshot() };
+      }
+
+      const outcome = classifyRoleSwitchResponse(response);
+      if (outcome.status === "switched") {
+        state = "applied";
+        deliveryError = null;
+      } else if (outcome.status === "switched_delivery_failed") {
+        state = "delivery_warning";
+        deliveryError = outcome.deliveryError;
+      } else if (outcome.status === "pending_authority") {
+        state = "pending_authority";
+        waitOwner = outcome.waitOwner;
+      } else {
+        state = "failed";
+        lastError = outcome.error;
+      }
+      emit(notifyUser, outcome.notice);
+      return { accepted: true, outcome, ...snapshot() };
+    },
+    applyCoreResume({ labels, response, notifyUser = null }) {
+      if (state !== "pending_authority") return { accepted: false, ...snapshot() };
+      const outcome = classifyRoleSwitchResponse(response);
+      const nextBadge = permissionRoleBadge(labels);
+      if (outcome.status !== "switched" && outcome.status !== "switched_delivery_failed") {
+        return { accepted: false, ...snapshot() };
+      }
+      if (!nextBadge.isSet || nextBadge.roleName !== outcome.roleName) {
+        return { accepted: false, ...snapshot() };
+      }
+      badge = nextBadge;
+      waitOwner = null;
+      lastError = null;
+      if (outcome.status === "switched") {
+        state = "applied";
+        deliveryError = null;
+      } else {
+        state = "delivery_warning";
+        deliveryError = outcome.deliveryError;
+      }
+      emit(notifyUser, outcome.notice);
+      return { accepted: true, outcome, ...snapshot() };
+    },
+    applyCoreDenial({ response, notifyUser = null }) {
+      if (state !== "pending_authority") return { accepted: false, ...snapshot() };
+      const outcome = classifyRoleSwitchResponse(response);
+      if (outcome.status !== "failed") return { accepted: false, ...snapshot() };
+      state = "failed";
+      waitOwner = null;
+      deliveryError = null;
+      lastError = outcome.error;
+      emit(notifyUser, outcome.notice);
+      return { accepted: true, outcome, ...snapshot() };
+    },
+    dismissNotice() {
+      if (state !== "applied" && state !== "delivery_warning" && state !== "failed") {
+        return { accepted: false, ...snapshot() };
+      }
+      state = "idle";
+      notice = null;
+      waitOwner = null;
+      deliveryError = null;
+      lastError = null;
+      return { accepted: true, ...snapshot() };
+    },
+    closeSidebar() {
+      if (state !== "idle" && state !== "in_flight" && state !== "pending_authority") {
+        return { accepted: false, ...snapshot() };
+      }
+      disposed = true;
+      activeRequestId += 1;
+      state = "disposed";
+      notice = null;
+      waitOwner = null;
+      deliveryError = null;
+      lastError = null;
+      return { accepted: true, ...snapshot() };
+    },
+  };
 }

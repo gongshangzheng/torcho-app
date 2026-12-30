@@ -3,8 +3,8 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, readTextFile, theme, watchFolder, window } from "herdr";
-import { computeSnapshot, resolveTaskGraphProps } from "./contract.js";
+import { props, readTextFile, run, theme, watchFolder, window } from "herdr";
+import { WIKI_TOOLBAR_GUIDANCE, computeSnapshot, resolveTaskGraphProps } from "./contract.js";
 
 function changePlatform() {
   const platform = window()?.platform;
@@ -150,8 +150,7 @@ export default class TaskGraph extends View {
     return "ready";
   }
 
-  errorPanel(t, cx) {
-    const error = this.propsError ?? this.error ?? { code: "error", message: "Unknown error" };
+  errorPanel(t, cx, error) {
     return v_flex()
       .gap(6)
       .child(div().text_size(13).font_semibold().text_color(t.blocked).child(error.code))
@@ -201,14 +200,55 @@ export default class TaskGraph extends View {
 
   render(cx) {
     const t = theme();
-    const location = this.context ? { root: this.context.root, change: this.context.change } : null;
+    const resolved = this.context
+      ? { ok: true, root: this.context.root, change: this.context.change }
+      : this.propsError ?? resolveTaskGraphProps(props());
+    const location = resolved.ok ? { root: resolved.root, change: resolved.change } : null;
     let body = null;
-    if (this.propsError) body = this.errorPanel(t, cx);
-    else if (this.error) body = this.errorPanel(t, cx);
+    if (!resolved.ok) body = this.errorPanel(t, cx, resolved);
+    else if (this.error) body = this.errorPanel(t, cx, this.error);
     else if (this.phase === "opening") body = div().text_size(12).text_color(t.muted).child("Reading tasks.org…");
     else if (this.response?.status === "empty") body = div().text_size(12).text_color(t.muted).child("No tasks in this change.");
     else if (this.response?.status === "ready") body = this.readyPanel(t);
     else body = div().text_size(12).text_color(t.muted).child("Waiting for tasks.org…");
+    const content = v_flex().flex_1().min_h(0).gap(12);
+    if (location) {
+      content.child(
+        v_flex()
+          .gap(6)
+          .child(div().text_size(12).text_color(t.muted).child(`Root: ${location.root}`))
+          .child(div().text_size(12).text_color(t.muted).child(`Change: ${location.change}`))
+          .child(
+            h_flex()
+              .items_center()
+              .gap(8)
+              .child(
+                div()
+                  .id("task-graph-wiki-open")
+                  .px(10)
+                  .py(6)
+                  .rounded(6)
+                  .border_1()
+                  .border_color(t.border)
+                  .bg(t.surface)
+                  .text_size(12)
+                  .font_semibold()
+                  .text_color(t.foreground)
+                  .cursor_pointer()
+                  .on_click(() =>
+                    run("wiki.open", {
+                      cwd: location.root,
+                      change: location.change,
+                      source: "workspace_block",
+                    }),
+                  )
+                  .child("Design principles"),
+              ),
+          )
+          .child(div().text_size(12).text_color(t.dim).child(WIKI_TOOLBAR_GUIDANCE)),
+      );
+    }
+    content.child(div().flex_1().min_h(0).overflow_y_scroll().child(body));
     return v_flex()
       .id("task-graph-block")
       .size_full()
@@ -233,7 +273,7 @@ export default class TaskGraph extends View {
             ),
           ),
       )
-      .child(div().flex_1().min_h(0).overflow_y_scroll().child(body))
+      .child(content)
       .child(
         div()
           .text_size(10)

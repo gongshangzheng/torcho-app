@@ -205,7 +205,7 @@ export function collectBrandSurfaces(repoRoot = fileURLToPath(new URL("../", imp
   sources.push(...walkSources(join(repoRoot, "docs"), "docs"));
   sources.push(...walkSources(join(repoRoot, "distribution"), "distribution"));
   sources.push(...walkSources(join(repoRoot, "src"), "src"));
-  const extraPaths = ["README.md", "scripts/package"];
+  const extraPaths = ["README.md", "scripts/package", "scripts/install-macos"];
   for (const relative of extraPaths) {
     const path = join(repoRoot, relative);
     sources.push({ path: relative, text: readFileSync(path, "utf8") });

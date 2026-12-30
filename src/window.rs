@@ -804,8 +804,8 @@ pub struct AppWindow {
     core_update_error_dismissed: Option<String>,
     update_success: bool,
     update_status: String,
-    /// The embedded task graph WebView and its local tspec host, when open.
-    task_graph: Option<crate::extensions::task_graph_host::TaskGraphSession>,
+    /// The embedded task graph / frozen Wiki host panel state machine and session.
+    task_graph: crate::extensions::task_graph_host::TaskGraphPanel,
     focus: FocusHandle,
     _tasks: Vec<Task<()>>,
     /// Gives the keyboard back when what had it leaves the screen (`restore_focus`).
@@ -926,7 +926,9 @@ impl AppWindow {
             core_update_error_dismissed: None,
             update_success: false,
             update_status: String::new(),
-            task_graph: None,
+            task_graph: crate::extensions::task_graph_host::TaskGraphPanel::new(
+                crate::core_bin::pinned_task_graph_core(),
+            ),
             focus: cx.focus_handle(),
             _tasks: Vec::new(),
             _focus_lost: None,
@@ -956,6 +958,7 @@ impl AppWindow {
                 return false;
             }
             let _ = closing.update(cx, |this, cx| {
+                this.task_graph.close_immediate();
                 this.drain_documents(window, cx);
                 this.close_mods_now(std::time::Instant::now() + Duration::from_millis(250), window, cx);
             });
@@ -4607,55 +4610,34 @@ impl AppWindow {
                 return;
             }
             "task_graph.open" => {
-                let cwd = Self::owned(a, "cwd")
-                    .or_else(|| {
-                        self.model
-                            .focused_pane()
-                            .and_then(|pane| self.model.address_of(&pane))
-                            .and_then(|address| self.cwds.get(&address).cloned())
-                    })
-                    .or_else(|| self.model.active_space().map(|space| space.folder.clone()))
-                    .unwrap_or_else(|| ".".to_owned());
-                let cwd = crate::extensions::task_graph_host::expand_path(&cwd);
-                let change = Self::owned(a, "change")
-                    .filter(|value| !value.trim().is_empty())
-                    .or_else(|| crate::extensions::task_graph_host::discover_change(&cwd));
-                let Some(change) = change else {
-                    return self.fail("task_graph.open needs change (no change found under .torcho/tspec/changes)");
+                self.open_wiki_command(
+                    a,
+                    crate::extensions::task_graph_host::WikiEntrySource::TaskGraphOverlay,
+                    window,
+                    cx,
+                );
+            }
+            "wiki.open" => {
+                let source = match Self::owned(a, "source") {
+                    Some(raw) => match crate::extensions::task_graph_host::WikiEntrySource::parse(&raw) {
+                        Ok(source) => source,
+                        Err(error) => return self.fail(error),
+                    },
+                    None => crate::extensions::task_graph_host::WikiEntrySource::AppMenu,
                 };
-                self.task_graph = None;
-                match crate::extensions::task_graph_host::open(&cwd, &change, window, cx) {
-                    Ok(session) => {
-                        let url = session.host.url.clone();
-                        self.task_graph = Some(session);
-                        self.answer(Ok(json!({ "ok": true, "change": change, "cwd": cwd.to_string_lossy(), "url": url })));
-                        cx.notify();
-                    }
-                    Err(error) => self.fail(format!("cannot open task graph: {error}")),
-                }
+                self.open_wiki_command(a, source, window, cx);
             }
             "task_graph.close" => {
-                let closed = self.task_graph.take().is_some();
-                self.answer(Ok(json!({ "ok": true, "closed": closed })));
+                let closed = self.task_graph.close();
+                self.answer(Ok(json!({
+                    "ok": true,
+                    "closed": closed,
+                    "state": self.task_graph.state().as_str(),
+                })));
                 cx.notify();
             }
             "task_graph.status" => {
-                let status = if let Some(session) = self.task_graph.as_ref() {
-                    session.webview.probe();
-                    let webview = session.webview.status();
-                    json!({
-                        "open": true,
-                        "change": session.change.clone(),
-                        "cwd": session.cwd.to_string_lossy(),
-                        "host_url": session.host.url.clone(),
-                        "url": webview.url,
-                        "probe": webview.probe,
-                        "probe_error": webview.error,
-                        "probe_sequence": webview.sequence,
-                    })
-                } else {
-                    json!({ "open": false })
-                };
+                let status = self.task_graph.status_json();
                 self.answer(Ok(status));
                 cx.notify();
             }
@@ -4713,7 +4695,7 @@ impl AppWindow {
                 self.write_person(|p| p.zoom = zoom, window, cx);
             }
             "app.quit" => {
-                self.task_graph = None;
+                self.task_graph.close_immediate();
                 cx.quit();
             }
             "app.update" | "app.restart" => {
@@ -4735,7 +4717,7 @@ impl AppWindow {
                 if !crate::update::relaunch() && !updating {
                     return self.fail("cannot restart Torcho; close and reopen it to switch");
                 }
-                self.task_graph = None;
+                self.task_graph.close_immediate();
                 cx.quit();
             }
             "window.close" | "window.minimize" | "window.maximize" => return self.window_command(name, window, cx),
@@ -5269,6 +5251,9 @@ impl AppWindow {
 
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_documents(false, window, cx);
+        if self.task_graph.poll_liveness() {
+            cx.notify();
+        }
         let ready = Self::update_label();
         if ready != self.update_ready {
             self.update_ready = ready;
@@ -6119,12 +6104,356 @@ impl AppWindow {
         }
     }
 
+    fn open_wiki_command(
+        &mut self,
+        a: &Value,
+        source: crate::extensions::task_graph_host::WikiEntrySource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cwd = Self::owned(a, "cwd")
+            .or_else(|| {
+                self.model
+                    .focused_pane()
+                    .and_then(|pane| self.model.address_of(&pane))
+                    .and_then(|address| self.cwds.get(&address).cloned())
+            })
+            .or_else(|| self.model.active_space().map(|space| space.folder.clone()))
+            .unwrap_or_else(|| ".".to_owned());
+        let cwd = crate::extensions::task_graph_host::expand_path(&cwd);
+        let change = Self::owned(a, "change")
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| crate::extensions::task_graph_host::discover_change(&cwd));
+        let Some(change) = change else {
+            return self.fail(
+                "wiki entry needs change (no change found under .torcho/tspec/changes or tspec/changes)",
+            );
+        };
+        let _ = self.task_graph.poll_liveness();
+        let key = self.task_graph.session_key_for(&cwd);
+        if self.task_graph.can_reuse(&key, &change) {
+            match self.task_graph.refresh_current() {
+                Ok(url) => {
+                    self.answer(Ok(json!({
+                        "ok": true,
+                        "reused": true,
+                        "state": self.task_graph.state().as_str(),
+                        "change": change,
+                        "cwd": cwd.to_string_lossy(),
+                        "url": url,
+                        "entry_source": source.as_str(),
+                        "guidance": crate::extensions::task_graph_host::WIKI_TOOLBAR_GUIDANCE,
+                    })));
+                    cx.notify();
+                }
+                Err(error) => {
+                    self.fail(format!("cannot refresh task graph session: {error}"));
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        if matches!(
+            self.task_graph.state(),
+            crate::extensions::task_graph_host::WikiHostState::Starting
+                | crate::extensions::task_graph_host::WikiHostState::Closing
+        ) {
+            return self.fail("wiki session is starting or closing; wait for cleanup before reopening");
+        }
+        match self.task_graph.begin_open(&cwd, change.clone(), source) {
+            Ok((generation, cancel)) => {
+                self.spawn_wiki_host(generation, cwd.clone(), change.clone(), source, cancel, window, cx);
+                self.answer(Ok(json!({
+                    "ok": true,
+                    "reused": false,
+                    "state": self.task_graph.state().as_str(),
+                    "generation": generation,
+                    "change": change,
+                    "cwd": cwd.to_string_lossy(),
+                    "entry_source": source.as_str(),
+                    "guidance": crate::extensions::task_graph_host::WIKI_TOOLBAR_GUIDANCE,
+                })));
+                cx.notify();
+            }
+            Err(error) => self.fail(format!("cannot open task graph: {error}")),
+        }
+    }
+
+    fn retry_wiki_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.task_graph.begin_retry() {
+            Ok((generation, cwd, change, source, cancel)) => {
+                self.spawn_wiki_host(generation, cwd, change, source, cancel, window, cx);
+                cx.notify();
+            }
+            Err(error) => self.command_error("wiki.retry", &error, window, cx),
+        }
+    }
+
+    fn spawn_wiki_host(
+        &mut self,
+        generation: u64,
+        cwd: std::path::PathBuf,
+        change: String,
+        source: crate::extensions::task_graph_host::WikiEntrySource,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Reuse the startup-pinned core result captured at App launch without rediscovery.
+        let core = self.task_graph.fsm.pinned_core().clone();
+        let cwd_bg = cwd.clone();
+        let change_bg = change.clone();
+        let job = cx.background_executor().spawn(async move {
+            crate::extensions::task_graph_host::TaskGraphHost::start_checked(
+                &cwd_bg,
+                &change_bg,
+                &core,
+                &cancel,
+            )
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let changed = match result {
+                    Ok(host) => {
+                        let webview_result = if generation != this.task_graph.fsm.generation()
+                            || this.task_graph.state()
+                                != crate::extensions::task_graph_host::WikiHostState::Starting
+                        {
+                            Err(anyhow::anyhow!("wiki session start cancelled"))
+                        } else {
+                            crate::extensions::webview::WebView::new(&host.url, window, cx)
+                        };
+                        this.task_graph.finish_spawn_ok(
+                            generation,
+                            host,
+                            cwd,
+                            change,
+                            source,
+                            webview_result,
+                        )
+                    }
+                    Err(failure) => this.task_graph.finish_spawn_err(generation, failure),
+                };
+                if changed {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn render_task_graph(&self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.task_graph.as_ref()?;
+        use crate::extensions::task_graph_host::{WIKI_TOOLBAR_GUIDANCE, WikiHostState};
+        if !self.task_graph.is_visible() {
+            return None;
+        }
+        let state = self.task_graph.state();
         let width = (viewport.width - px(96.0)).max(px(480.0)).min(px(1120.0));
         let height = (viewport.height - px(96.0)).max(px(320.0)).min(px(780.0));
-        let native = session.webview.native_view();
-        let title = format!("Task graph - {}", session.change);
+        let change = self.task_graph.fsm.change().unwrap_or("wiki");
+        let title = format!("Task graph - {change}");
+        let close_label = if state == WikiHostState::Starting { "Cancel" } else { "Close" };
+        let mut header = div()
+            .h(px(38.0))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(12.0))
+            .bg(c("surface"))
+            .child(
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .text_size(settings::z(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c("foreground"))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(settings::z(11.0))
+                    .text_color(c("dim"))
+                    .child("read-only"),
+            );
+        if state == WikiHostState::PageReady {
+            header = header.child(
+                div()
+                    .id("task-graph-refresh")
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(settings::z(6.0))
+                    .cursor_pointer()
+                    .text_color(c("dim"))
+                    .hover(|style| style.bg(c("raised")).text_color(c("foreground")))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let _ = this.task_graph.refresh_current();
+                        cx.notify();
+                    }))
+                    .child("Refresh"),
+            );
+        }
+        header = header.child(
+            div()
+                .id("task-graph-close")
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(settings::z(6.0))
+                .cursor_pointer()
+                .text_color(c("dim"))
+                .hover(|style| style.bg(c("raised")).text_color(c("foreground")))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.run("task_graph.close", json!({}), window, cx);
+                }))
+                .child(close_label),
+        );
+        let body: AnyElement = match state {
+            WikiHostState::PageReady => {
+                if let Some(session) = self.task_graph.session.as_ref() {
+                    let native = session.webview.native_view();
+                    div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex_none()
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .border_b_1()
+                                .border_color(c("border"))
+                                .bg(c("surface"))
+                                .text_size(settings::z(11.0))
+                                .text_color(c("muted"))
+                                .child(WIKI_TOOLBAR_GUIDANCE),
+                        )
+                        .child(div().flex_1().min_h(px(0.0)).w_full().child(native))
+                        .into_any_element()
+                } else {
+                    div().flex_1().into_any_element()
+                }
+            }
+            WikiHostState::Starting => {
+                let source_label = self
+                    .task_graph
+                    .fsm
+                    .entry_source()
+                    .map(|source| source.label())
+                    .unwrap_or("Host entry");
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .p(px(24.0))
+                    .child(
+                        div()
+                            .text_size(settings::z(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c("foreground"))
+                            .child("Starting tspec graph session…"),
+                    )
+                    .child(
+                        div()
+                            .text_size(settings::z(12.0))
+                            .text_color(c("muted"))
+                            .child(format!("Entry: {source_label}")),
+                    )
+                    .child(
+                        div()
+                            .text_size(settings::z(12.0))
+                            .text_color(c("dim"))
+                            .child(WIKI_TOOLBAR_GUIDANCE),
+                    )
+                    .into_any_element()
+            }
+            WikiHostState::Closing => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(24.0))
+                .text_size(settings::z(13.0))
+                .text_color(c("muted"))
+                .child("Closing tspec graph session and releasing resources…")
+                .into_any_element(),
+            WikiHostState::HostError => {
+                let (code, message, hint) = match self.task_graph.fsm.failure() {
+                    Some(failure) => (
+                        failure.kind.code().to_owned(),
+                        failure.message.clone(),
+                        failure.hint,
+                    ),
+                    None => (
+                        "host_error".to_owned(),
+                        "The Wiki host session failed.".to_owned(),
+                        "Retry the session to start a fresh tspec graph process.",
+                    ),
+                };
+                div()
+                    .id("task-graph-host-error")
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.0))
+                    .p(px(24.0))
+                    .child(
+                        div()
+                            .text_size(settings::z(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c("blocked"))
+                            .child(format!("Wiki session failed ({code})")),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(560.0))
+                            .text_size(settings::z(12.0))
+                            .text_color(c("foreground"))
+                            .child(message),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(560.0))
+                            .text_size(settings::z(12.0))
+                            .text_color(c("muted"))
+                            .child(hint),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(560.0))
+                            .text_size(settings::z(11.0))
+                            .text_color(c("dim"))
+                            .child("Retrying restarts only the tspec graph session and keeps the startup-pinned core result."),
+                    )
+                    .child(
+                        div()
+                            .id("task-graph-retry")
+                            .mt(px(4.0))
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded(settings::z(6.0))
+                            .bg(c("accent"))
+                            .text_color(c("accent_foreground"))
+                            .text_size(settings::z(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.retry_wiki_host(window, cx);
+                            }))
+                            .child("Retry session"),
+                    )
+                    .into_any_element()
+            }
+            WikiHostState::Idle | WikiHostState::Destroyed => return None,
+        };
         Some(
             div()
                 .id("task-graph-layer")
@@ -6147,41 +6476,8 @@ impl AppWindow {
                         .border_1()
                         .border_color(c("border"))
                         .bg(c("popover"))
-                        .child(
-                            div()
-                                .h(px(38.0))
-                                .flex_none()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.0))
-                                .px(px(12.0))
-                                .bg(c("surface"))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .overflow_hidden()
-                                        .text_size(settings::z(13.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(c("foreground"))
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .id("task-graph-close")
-                                        .px(px(8.0))
-                                        .py(px(3.0))
-                                        .rounded(settings::z(6.0))
-                                        .cursor_pointer()
-                                        .text_color(c("dim"))
-                                        .hover(|style| style.bg(c("raised")).text_color(c("foreground")))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.run("task_graph.close", json!({}), window, cx);
-                                        }))
-                                        .child("Close"),
-                                ),
-                        )
-                        .child(div().flex_1().min_h(px(0.0)).w_full().child(native)),
+                        .child(header)
+                        .child(body),
                 )
                 .into_any_element(),
         )

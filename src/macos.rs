@@ -113,6 +113,8 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
             command("Zoom Out", "app.zoom_out"),
             MenuItem::separator(),
             command("Command Palette…", "app.palette"),
+            MenuItem::separator(),
+            command("Design Principles…", "wiki.open"),
         ]),
         Menu::new("Window").items([
             command("Minimize", "window.minimize"),

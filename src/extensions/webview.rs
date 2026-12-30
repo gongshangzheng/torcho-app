@@ -6,6 +6,8 @@ use std::rc::Rc;
 
 #[cfg(target_os = "macos")]
 use anyhow::{Context, anyhow};
+#[cfg(not(target_os = "macos"))]
+use anyhow::anyhow;
 #[cfg(target_os = "macos")]
 use block2::RcBlock;
 #[cfg(target_os = "macos")]
@@ -44,12 +46,45 @@ pub struct WebView {
     webview: Retained<WKWebView>,
 }
 
+/// Validates that a WebView URL targets only the local loopback HTTP server.
+pub fn validate_loopback_url(url: &str, expected_port: Option<u16>) -> anyhow::Result<u16> {
+    let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
+        return Err(anyhow!("WebView URL must use http://127.0.0.1:<port>: {url}"));
+    };
+    let port_len = rest
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if port_len == 0 {
+        return Err(anyhow!("WebView URL is missing a loopback port: {url}"));
+    }
+    let port: u16 = rest[..port_len]
+        .parse()
+        .map_err(|_| anyhow!("WebView URL has an invalid loopback port: {url}"))?;
+    if port == 0 {
+        return Err(anyhow!("WebView URL port must be non-zero: {url}"));
+    }
+    if let Some(expected) = expected_port
+        && port != expected
+    {
+        return Err(anyhow!(
+            "WebView URL port {port} does not match expected session port {expected}: {url}"
+        ));
+    }
+    let tail = &rest[port_len..];
+    if !(tail.is_empty() || tail.starts_with('/') || tail.starts_with('?')) {
+        return Err(anyhow!("WebView URL has an unexpected host or delimiter: {url}"));
+    }
+    Ok(port)
+}
+
 impl WebView {
     pub fn new(
         url: &str,
         window: &mut gpui::Window,
         cx: &mut gpui::App,
     ) -> anyhow::Result<Self> {
+        validate_loopback_url(url, None)?;
         #[cfg(target_os = "macos")]
         {
             let mtm = MainThreadMarker::new()
@@ -85,6 +120,7 @@ impl WebView {
     }
 
     pub fn load(&self, url: &str) -> anyhow::Result<()> {
+        validate_loopback_url(url, None)?;
         #[cfg(target_os = "macos")]
         {
             let ns_url = NSURL::URLWithString(&NSString::from_str(url))
@@ -99,6 +135,11 @@ impl WebView {
             let _ = url;
             Err(anyhow::anyhow!("embedded WebView is only available on macOS"))
         }
+    }
+
+    pub fn reload(&self) -> anyhow::Result<()> {
+        let url = self.state.borrow().url.clone();
+        self.load(&url)
     }
 
     pub fn probe(&self) {
@@ -158,5 +199,33 @@ impl Drop for WebView {
         unsafe {
             self.webview.stopLoading();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_loopback_url;
+
+    #[test]
+    fn allows_only_loopback_http_urls_on_expected_port() {
+        assert_eq!(validate_loopback_url("http://127.0.0.1:4317", Some(4317)).unwrap(), 4317);
+        assert_eq!(
+            validate_loopback_url("http://127.0.0.1:4317/?change=demo", Some(4317)).unwrap(),
+            4317
+        );
+        assert_eq!(
+            validate_loopback_url("http://127.0.0.1:4317/index.html", None).unwrap(),
+            4317
+        );
+        assert!(validate_loopback_url("http://127.0.0.1:4318/", Some(4317)).is_err());
+        assert!(validate_loopback_url("http://127.0.0.1:0/", None).is_err());
+        assert!(validate_loopback_url("http://127.0.0.1:/", None).is_err());
+        assert!(validate_loopback_url("http://127.0.0.1:4317@evil.example/", None).is_err());
+        assert!(validate_loopback_url("http://127.0.0.1:4317.evil.example/", None).is_err());
+        assert!(validate_loopback_url("https://127.0.0.1:4317/", None).is_err());
+        assert!(validate_loopback_url("https://example.com/", None).is_err());
+        assert!(validate_loopback_url("file:///etc/passwd", None).is_err());
+        assert!(validate_loopback_url("javascript:alert(1)", None).is_err());
+        assert!(validate_loopback_url("data:text/html,<script>", None).is_err());
     }
 }
