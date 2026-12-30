@@ -168,9 +168,18 @@ the highlighted line shows where it will land.
   parent's tab without a pane; the default sidebar shows them,
   `terminal.peek` opens a running one, `terminal.keep` gives one a pane.
   Exited sub-agents (core `finished`) stay dimmed and read-only under their
-  live parent as `Exited` while the core keeps their history record; `peek`
+  live parent with outcome marks (`Done`, `Failed`, `Stopped`, or `Exited`)
+  while the core keeps their history record; `peek`
   auto-closes when its target exits, and right-clicking an exited row allows
-  read-only actions only (such as copying its terminal ID).
+  read-only actions only (such as copying its terminal ID). In the default
+  `sheet-side-roles` sidebar, live rows distinguish `Needs you`, `Failed`,
+  `Working`, `Waiting` (`herdr.bg=paused`), `Background` (other truthy
+  `herdr.bg`), `Done`, `Idle`, and `Running` with compact glyphs and tooltips.
+  Row-menu `Kill…` requires exact-target confirmation, checks the local Core's
+  guarded `terminal.kill` contract and live instance identity, sends one
+  non-forced `hc --json kill <address>`, and surfaces `run_bound` refusals
+  without retrying or forcing. Remote rows keep status and ID copy controls;
+  row Kill stays unavailable on remote rows and unguarded Cores.
   When the shown space is on another machine, the peek's Keep button uses the
   nearest ancestor's space on the terminal's machine, or the first space there
   if no ancestor has a pane there. Keep is hidden if that machine has no space.

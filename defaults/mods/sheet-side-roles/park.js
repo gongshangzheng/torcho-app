@@ -52,7 +52,7 @@ export function reconcileParked(list, statusOf, now, idleSince) {
   const unparkedAt = readMap("agents.unparkedAt");
   let parkedDirty = false;
   let unparkedDirty = false;
-  const active = status => status === "working" || status === "blocked";
+  const active = status => status === "working" || status === "waiting" || status === "needs_you" || status === "background";
 
   for (const a of list) {
     if (!parked[a.address]) continue;
