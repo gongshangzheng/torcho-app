@@ -248,10 +248,10 @@ impl GraphBlockFsm {
                 self.state = GraphBlockState::Ready;
                 Ok(parsed)
             }
-            Ok(parsed @ ComputeResponseV1::Error { ref error, .. }) => {
+            Ok(ref parsed @ ComputeResponseV1::Error { ref error, .. }) => {
                 self.last_error = Some(error.clone());
                 self.state = GraphBlockState::Error;
-                Ok(parsed)
+                Ok(parsed.clone())
             }
             Err(err) => {
                 let compute_err = ComputeError {

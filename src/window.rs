@@ -3260,7 +3260,7 @@ impl AppWindow {
                 record.transition(LaunchEvent::ConfirmedPreSpawnFailure);
                 return (false, json!({ "error": format!("cannot start a terminal: {error}") }), None);
             }
-            LaunchRunResult::Unknown { core_result, error, attempt } => {
+            LaunchRunResult::Unknown { core_result, error, attempt: _ } => {
                 record.transition(LaunchEvent::CoreTimeoutOrUnknown(core_result));
                 record.transition(LaunchEvent::ReconcileWindowElapsed);
                 let payload = json!({
