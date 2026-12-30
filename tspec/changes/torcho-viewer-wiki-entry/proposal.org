@@ -15,7 +15,7 @@
 - 定义 App 三处前端入口到同一冻结 Wiki 视图的可达性契约：现有 ~task_graph.open~ overlay、~torcho-viewer~ 多视图导航中的 Wiki/设计原则入口、以及 209 ~task-graph~ React Flow 工作区 block 的入口。
 - 统一经 ~tspec graph~ 页面承载 Wiki：App 新入口默认打开一个按冻结规则传入启动期固定 active core 结果的 ~tspec graph~ 会话页面，并引导用户使用页面工具栏内始终可见的“设计原则”入口；不通过 DOM 选择器注入或自绘 HTML 绕过冻结页面。
 - 规定宿主级只读约束与失败提示边界：Wiki 视图不可编辑、App 不缓存或预取正文、不附带本地文件 fallback；区分“Wiki 视图内 unavailable/version-mismatch”（由冻结页面呈现）与“App 会话启动失败/平台不支持”（由 App 宿主显示可操作错误，且不伪造 Wiki 响应）。
-- 把与 ~gpui-native-diagram-panel~ 删除 ~task_graph.*~、209 新页面入口形态及 ~wiki-core-boundary~ 冲突写入 Open Questions，并用 ~WAITING~ 决策门阻断实施直到上游冻结任务完成且冲突获 owner/Can 裁决。
+- 把与 ~gpui-native-diagram-panel~ 宿主入口衔接及冻结验收预期更新写入本 Change：2026-12-30 owner 已裁决（~decisions.yaml~ ~4669e03d~）在 ~torcho-app~ 内采用原生 ~gpui-native-diagram-panel~ 并同步更新冻结验收预期以匹配原生面板。
 
 * Non-Goals
 
@@ -39,7 +39,7 @@
 
 * Open Questions
 
-- ~gpui-native-diagram-panel~ 计划无别名删除 ~task_graph.open/close/status~，而冻结任务 ~c67bc4de-ad3d-49ab-be91-32cefdf17aed~ 明确以 ~task_graph.open~ 做 WKWebView 验收。owner 与 Can 必须裁决：保留 ~task_graph.open~ 兼容别名、用 ~torcho_viewer.open~ 承接并在冻结 Change 归档前批准后继 delta 更新验收命令，还是先完成冻结 Wiki 再迁移。裁决前不得删除旧入口。
+- 已裁决（见 ~decisions.yaml~ ~4669e03d-f8a1-4cb7-ae90-00acc3f45a2a~，2026-12-30）：在 ~torcho-app~ 采用原生 ~gpui-native-diagram-panel~，并将冻结验收预期（含 ~c67bc4de~）同步更新为匹配原生面板；不再以保留旧 ~task_graph.open~ 别名或上游 Can 审批作为阻塞门。
 - Core ~wiki-core-boundary~（2026-12-27 核对 ~torcho-core origin/master@c435eba9~）已对齐已冻结的 ~task-graph-design-wiki~（以 ~docs/design-principles.org~ 为唯一源、页面由 ~tspec graph~ 承载；~wcb00001~ ~DONE~、~wcb00002~ ~TODO~），不再构成契约冲突。
 - 从新 React Flow block 或 ~torcho-viewer~ 点击“设计原则”是否只打开任务图宿主页面（用户在页面工具栏再点一次），还是要求冻结上游补充直达 Wiki 的 URL hash/启动参数契约？未获上游契约扩展前只做打开宿主页面与显式提示，不注入脚本模拟点击。
 - Windows 下 ~src/extensions/webview.rs~ 当前仅支持 macOS WKWebView；Wiki 在 Windows App 内嵌 WebView 的可用性与冻结 Change 的 Windows 浏览器验收分别记录，不能相互替代。

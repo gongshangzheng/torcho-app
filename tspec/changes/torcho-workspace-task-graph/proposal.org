@@ -15,10 +15,10 @@
 * What Changes
 
 - 保留 ~82ba5309~ 的 ~workspace-task-graph~ 能力增量、任务图 block、只读输入边界与离线资产清单设计，并在 ~design.org~ 记录精确出处与冲突。
-- 明确区分顶层 ~tspec graph~、旧 ~task_graph.*~ overlay 调用和新 React Flow 工作区 block；任何旧入口删除、重定向或布局迁移均需 Can 审批兼容性方案，本设计不假定 ~gpui-native-diagram-panel~ 提出的无别名删除 ~task_graph.*~ 已获批准。
-- 补齐按 worktree 独立按需打开、最后一个视图关闭回收（本地会话或回环服务进程、端口、watcher 与缓存按最终选型对应回收）、跨 worktree 授权过滤与真实 ~tasks.org~ 更新验收。
+- 明确区分顶层 ~tspec graph~、旧 ~task_graph.*~ overlay 调用和新 React Flow 工作区 block；按 2026-12-30 owner 裁决（~decisions.yaml~ ~0a3af266~），任务图计算严格按需执行（不设常驻后台守护进程），且不保留旧命令兼容。
+- 补齐按 worktree 独立按需打开、最后一个视图关闭回收（释放按需计算会话、watcher 与缓存）、跨 worktree 授权过滤与真实 ~tasks.org~ 更新验收。
 - 明确 App 不随包分发 Node/Bun；若最终选择候选 B 的外部 ~tspec graph~ 链路，外部 tspec/Node 运行时依赖必须作为待核决策显式批准，不能宣称无 Node 运行。
-- 所有实施、打包与 GUI/Windows/安装版验收任务保持未完成；外部契约冻结与 Can 宿主/兼容性裁决使用 ~workflow-v1~ 的 ~WAITING~ 决策节点阻断，后继任务依赖该节点。
+- 决策门 ~0a3af266~ 已记录，所有实施、打包与 GUI/Windows/安装版验收任务保持 ~TODO~。
 
 * Non-Goals
 
@@ -43,9 +43,8 @@
 
 * Open Questions
 
-- 共享计算契约选哪一份：候选 A 的 ~ComputeRequestV1~（~173f2f4e~，页面内纯计算）还是候选 B 的 tspec 一次性共享快照（浏览器只适配）？两者快照字段、计算位置和 ~tspec graph~ 页面关系不同，未裁决前不得冻结接口。
-- 每个 worktree 的“按需打开服务”指逻辑读取/计算会话还是独立回环 HTTP 服务实例？若选候选 A，则无 HTTP 监听端口，只有每 worktree 独立会话与引用计数；若选候选 B 或回环服务，则需明确端口分配、进程所有权与外部 Node/tspec 依赖，且与“不随应用打包 Node”同时满足的方式待 owner 确认。
-- Can 是否批准 ~task-graph~ mod block 原生挂载这一 app-core 扩展？旧 ~task_graph.open/close/status~ 是保留别名、迁移到新 block，还是按 Core ~gpui-native-diagram-panel~ 提案无别名删除？
+- 已裁决（见 ~decisions.yaml~ ~0a3af266-9937-43af-a22f-a94a1b869d58~，2026-12-30）：任务图计算严格按需执行，不设常驻后台守护进程；旧命令兼容（~task_graph.*~ / 旧 CLI）明确放弃，不再等待 Can 兼容审批。
+- 共享计算契约选哪一份：候选 A 的 ~ComputeRequestV1~（~173f2f4e~，页面内纯计算）还是候选 B 的 tspec 一次性共享快照（浏览器只适配）？实施前需锁定唯一契约。
 - Windows 是否实现 WebView2 块，还是首版在 Windows 显式报不支持并保留旧安装/升级行为？~src/extensions/webview.rs~ 当前非 macOS 返回错误。
 - 顶层 ~tspec graph~ 页面内 Wiki 工具栏与新 React Flow 页面入口如何并存？在 ~torcho-viewer-wiki-entry~ 和冻结的 ~task-graph-design-wiki~ 下对齐，不修改冻结契约。
 - 跨仓基线同步（2026-12-27）：~torcho-spec@35f81d07~ 已合入 ~GET /api/fsms~（~src/core/org-task-graph-serve.ts~）、~GET /api/research~ 及 ~packages/spec-viz/src/viewer/main.tsx~ 的 viewer 接线（上游报告 54/54 通过）；~torcho-core@c435eba9~ 已将 ~web/task-graph-host/src/snapshotSource.ts~ 迁移为只读调用 ~torcho-spec/org-task-graph~（~loadProjectedOrgTaskGraph~，替换已退役的 ~tspec task graph~ CLI），并在 ~.torcho/tspec/fsms/~ 发布 7 份拆分基线 FSM（~agent~、~decision-cursor~、~decision-tree~、~group~、~node~、~recovery-barrier~、~worktree~）。App 侧仍待共享计算契约、按 worktree 服务形态与 ~task_graph.*~ 兼容性裁决，本条不改变既有待决状态。

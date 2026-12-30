@@ -2,17 +2,34 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
-* WAITING 裁决上游计算契约、worktree 服务形态与 Can 宿主兼容审批
+* DONE 裁决上游计算契约、worktree 服务形态与 Can 宿主兼容审批
 :PROPERTIES:
 :ID: 0a3af266-9937-43af-a22f-a94a1b869d58
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: 上游 browser-task-graph-compute 契约未冻结且 Can 宿主扩展与旧命令兼容裁决未完成
+:DRIVER: orca
 :HANDLE: worktree-can
 :END:
-外部裁决门：确认候选 A 页面内纯计算契约（173f2f4e）还是候选 B tspec 共享快照契约；确认每 worktree 逻辑会话还是独立回环服务实例；确认 Windows 范围；取得 Can 对 task-graph 原生 block 宿主扩展、api-update 和旧 task_graph.open/close/status 去留/别名方案的书面批准。未满足前保持 WAITING，后继任务不得解锁。
+2026-12-30 owner 裁决已记录于 ~decisions.yaml~：任务图计算严格按需执行（不设常驻后台守护进程），且不保留旧命令兼容；资源随首个授权视图按需创建、最后一个视图关闭后回收。所有实施、打包、GUI、Windows 与最终安装版验收任务仍保持 ~TODO~。
 ** Criteria
-有上游契约冻结 commit 与独立审阅记录；Can 对宿主扩展和 task_graph.* 去留/别名书面批准；Windows 范围成文；覆盖 Scenario: 三入口互不混称、Scenario: 旧命令兼容性受控、Scenario: Windows scope unresolved。
+记录按需计算、无常驻守护进程、无旧命令兼容裁决及 Windows 范围；覆盖 Scenario: 三入口互不混称、Scenario: 按需计算且不保留旧命令兼容、Scenario: Windows scope unresolved。
+** Evidences
+*** Decision record: strictly on-demand computation, no daemon, no legacy compat
+:PROPERTIES:
+:ID: 9f4a2d1e-5b7c-4e3a-8d61-2c4b6e8f0a12
+:SLUG: decision-record-on-demand-no-daemon-no-legacy-compat
+:END:
+decisions.yaml records approve for 0a3af266-9937-43af-a22f-a94a1b869d58 (decided_at: 2026-12-30T13:44:37.000Z): task graph computation is strictly on-demand with no persistent background daemon and no legacy command compatibility. Implementation, packaging, GUI, Windows, and installed acceptance tasks remain TODO.
+*** [PASS] 2026-12-30T13:44:37.000Z Decision recorded: on-demand computation, no daemon, no legacy compat
+:PROPERTIES:
+:ID: 74138f16-9a58-440f-b617-9ab6f9f0d6d0
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: c027a0ab60d27871e341a3ff66d4d24a812892b8990087cc25a3f93420e95620
+:RECORDED_AT: 2026-12-30T13:44:37.000Z
+:END:
+decisions.yaml records approve for 0a3af266-9937-43af-a22f-a94a1b869d58: task graph computation is strictly on-demand with no persistent background daemon and no legacy command compatibility. Downstream tasks remain TODO.
 * TODO 按批准契约接入共享快照与类型边界
 :PROPERTIES:
 :ID: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9

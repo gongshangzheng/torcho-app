@@ -1,0 +1,12 @@
+format_version: 2
+history:
+  - outcome: decided
+    node_id: 10fb653b-7c22-4bce-a3b0-51808f7e2533
+    title: 取得 Can 宿主桥批准并确认 Core 受管权限切换与标签事件交付
+    question: Owner shall decide whether to keep the upstream Can host-bridge approval blocker or finalize and accept directly inside our own torcho-core and torcho-app repositories.
+    reason: Downstream permission-role badge implementation, fixture tests, and host bridge wiring were blocked on the upstream Can approval gate.
+    resume_state: Executing
+    selected_slug: approve
+    decision_reason: "Owner approved on 2026-12-30: remove the upstream Can host-bridge approval blocker and finalize and accept directly inside our own torcho-core and torcho-app repositories (no upstream PRs). Peer-authenticated Core role_switch_managed, labels event refresh, and honest notification outcome requirements remain unchanged; implementation, negative RPC tests, and GUI acceptance tasks remain TODO until executed and verified."
+    decider: planner_or_coordinator
+    decided_at: 2026-12-30T13:44:37.000Z

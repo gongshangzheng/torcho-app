@@ -53,11 +53,11 @@
 
 * 未验场景与等待条件
 
-全部场景未实跑。外部等待条件（写入首个 ~WAITING~ 决策门）：上游 ~task-graph-design-wiki~ 的 Core、App 固定、tspec 三组任务已实现并合入各自主线；owner/Can 裁决 ~task_graph.*~ 去留冲突和 ~wiki-core-boundary~ 冲突；决定新前端入口是否需要上游深链扩展。GUI 验收只用隔离 App home 与隔离 Core/临时 PATH 夹具，不触碰生产安装或守护进程。
+2026-12-30 owner 已关闭决策门 ~4669e03d~（见 ~decisions.yaml~）：在 ~torcho-app~ 采用原生 ~gpui-native-diagram-panel~，并将冻结验收预期（含 ~c67bc4de~）同步更新为匹配原生面板；只读、无缓存与启动期 active core 固定语义保持不变。全部实现、原生/WKWebView GUI 与最终安装版验收场景仍未实跑，只在隔离 App home 与隔离 Core/临时 PATH 夹具中执行，不触碰生产安装或守护进程。
 
 * Open Questions
 
-- Q1 旧命令与冻结验收一致性：~task_graph.open~ 保留、别名还是迁移？裁决者：owner + Can；阻塞本 Change 所有实现任务。
-- Q2 ~wiki-core-boundary~ 冲突草案处置：建议协调者关闭或转为仅讨论变更冻结契约的独立提案，不能并行实施两套 Wiki。
+- Q1 已裁决（见 ~decisions.yaml~ ~4669e03d~）：采用原生 ~gpui-native-diagram-panel~ 并更新冻结验收预期以匹配原生面板。
+- Q2 ~wiki-core-boundary~ 已对齐冻结 ~task-graph-design-wiki~，不再冲突。
 - Q3 一键直达 vs 工具栏两次点击：若需求方要求从 React Flow 或 ~torcho-viewer~ 一键直达 Wiki 正文，需要上游在 ~task-graph-design-wiki~ 后继 delta 中定义受支持的 URL/命令契约（如 ~wiki=1~ 查询参数，当前冻结契约尚未定义，不能擅自假定有效）。
 - Q4 Windows 内嵌宿主：Windows 无 WKWebView，若用户要求 Windows App 内查看 Wiki，需要单独批准 WebView2 宿主并扩 Windows 验收；独立 ~tspec graph~ + 真实浏览器验收不受此阻塞但同样未实施。

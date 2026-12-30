@@ -1,0 +1,12 @@
+format_version: 2
+history:
+  - outcome: decided
+    node_id: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
+    title: 确认 Core 启动结果/错误细分契约与 owner/Can 落位兼容裁决
+    question: Owner shall decide whether to keep the upstream Can/owner approval blocker or finalize and accept directly inside our own torcho-core and torcho-app repositories.
+    reason: Downstream launch reconciliation, complete_launch refactoring, and acceptance tasks were blocked on the upstream Can/owner approval gate while Core terminal-launch-timeout-placement already completed at c435eba9.
+    resume_state: Executing
+    selected_slug: approve
+    decision_reason: "Owner approved on 2026-12-30: remove the upstream Can/owner approval blocker and finalize and accept directly inside our own torcho-core and torcho-app repositories (no upstream PRs). Core terminal-launch-timeout-placement is completed at c435eba9; implementation, isolated Core fault-matrix tests, and installed GUI acceptance tasks remain TODO until executed and verified."
+    decider: planner_or_coordinator
+    decided_at: 2026-12-30T13:44:37.000Z

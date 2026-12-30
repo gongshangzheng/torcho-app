@@ -3,17 +3,34 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* WAITING 取得 Can 宿主桥批准并确认 Core 受管权限切换与标签事件交付
+* DONE 取得 Can 宿主桥批准并确认 Core 受管权限切换与标签事件交付
 :PROPERTIES:
 :ID: 10fb653b-7c22-4bce-a3b0-51808f7e2533
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: Can 未批准宿主原生桥且 Core 宿主专属 role_switch_managed 未交付
+:DRIVER: orca
 :HANDLE: can-core
 :END:
-外部裁决门：Can 按 AGENTS.md 三问题批准最小 App Rust/mod API 原生桥 diff（含 just api-update 范围）；Core 交付宿主专属 IPC 上带内核级对端身份验证的 authority.role_switch_managed（拒绝公开 RPC/coordinator.token 路径）、ambiguous_target_grant 拒绝、role_name 字段、真实有效权限切换与旧权限撤销（受管 Shell/OS 沙箱按 Core 权限规则收敛，torcho.permission_role 标签仅为结果投影）、权限收敛后广播 labels 事件、由 Core 通知 Agent 自查权限以及明确的 notification_delivered/notification_error 返回。未满足前保持 WAITING，所有实施、测试与接线任务不解锁。
+2026-12-30 owner 裁决已记录于 ~decisions.yaml~：移除上游 Can 宿主桥审批阻塞，直接在本方 ~torcho-core~ / ~torcho-app~ 仓库完成定稿与验收（不提交上游 PR）。内核级对端认证、~labels~ 事件广播与通知结果诚实呈现等技术约束保持不变；后续实现、测试与 GUI 验收任务仍保持 ~TODO~。
 ** Criteria
-Can 书面批准记录与 Core 合入主线 commit、独立验收证据齐全；隔离 Core socket 与普通子进程负向测试夹具可用；覆盖 Scenario: 普通终端子进程直连 RPC 切换被拒 的前置环境。
+记录移除上游 Can 审批阻塞、直接在本方 ~torcho-core~ / ~torcho-app~ 仓内定稿与验收的书面裁决；隔离 Core socket 与普通子进程负向测试夹具在下游验收阶段核验。
+** Evidences
+*** Decision record: finalize directly in own repos without upstream Can blocker
+:PROPERTIES:
+:ID: 6a19c7e2-5d4b-4f8a-9c2e-1b3d5e7f9a02
+:SLUG: decision-record-no-upstream-can-blocker
+:END:
+decisions.yaml records approve for 10fb653b-7c22-4bce-a3b0-51808f7e2533 (decided_at: 2026-12-30T13:44:37.000Z): remove the upstream Can host-bridge approval blocker and finalize/accept directly inside our own torcho-core and torcho-app repos (no upstream PRs). All downstream implementation, RPC tests, and GUI acceptance tasks remain TODO.
+*** [PASS] 2026-12-30T13:44:37.000Z Decision recorded: remove upstream Can blocker, finalize in own repos
+:PROPERTIES:
+:ID: d4480153-48a7-44bf-a047-c6935a1a375b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 56d38e053e13d59b615c0c3097242e70d8bf354bdd68877d7687f540bc822a7a
+:RECORDED_AT: 2026-12-30T13:44:37.000Z
+:END:
+decisions.yaml records approve for 10fb653b-7c22-4bce-a3b0-51808f7e2533: remove upstream Can host-bridge approval blocker and finalize/accept directly inside our own torcho-core and torcho-app repos. Downstream tasks remain TODO.
 * TODO 实现权限角色徽章读取、目录加载与结果分类模块
 :PROPERTIES:
 :ID: 39c6c843-a988-48a8-b67b-c304e31cc701
@@ -32,12 +49,12 @@ bun test scripts/permission-roles.test.ts 通过（真实子进程夹具，无�
 在 scripts/permission-roles.test.ts 覆盖真实子进程 torcho catalog 输出（Core 错误信封、usage 错误、畸形 JSON、缺失二进制、重名/空角色）以及桥返回的 delivered、undelivered+notification_error、permission_denied/role_denied/ambiguous_target_grant、needs_authority（验证走 pending_authority 且暂停期零重发、随后按 Core labels 或权威拒绝刷新，并覆盖批准后恢复但 notification_delivered false 进入 switched_delivery_failed/DeliveryWarning 的分支，以及 InFlight/PendingAuthority 下 sidebar_closed 只释放 UI 投影不影响 Core Waiting）、reject、畸形 envelope；覆盖 fsms/permission-switch-outcome.mmd 全部迁移。
 ** Criteria
 测试零失败且零假成功/假失败；覆盖 Scenario: Switch by terminal address、Scenario: Ambiguous or conflicting target input、Scenario: Ambiguous target grant refusal、Scenario: needs_authority enters pending-authority waiting without retry、Scenario: authority approval or denial updates only from Core events、Scenario: authority approval with delivery failure yields switched_delivery_failed warning、Scenario: sidebar close during inflight or pending authority only releases UI projection、Scenario: Role switched but notification delivery failed、Scenario: Role switched with delivered notification waits for core labels refresh （含通知送达但等待 labels 事件刷新徽章）。
-* TODO 实现经 Can 批准的宿主原生桥并接线到侧栏权限角色与菜单
+* TODO 实现宿主原生桥并接线到侧栏权限角色与菜单
 :PROPERTIES:
 :ID: b7f67ffd-22f6-4300-b63e-6bd589def42b
 :DEPENDS_ON: 10fb653b-7c22-4bce-a3b0-51808f7e2533, 39c6c843-a988-48a8-b67b-c304e31cc701, 977c0cd6-34c7-4a90-9009-1647673a6f45
 :HANDLE: can
 :END:
-按 Can 批准的 diff 实现宿主 Rust/mod API 桥，调用 Core 宿主专属 authority.role_switch_managed 并原样转发 labels 或错误 envelope（按需执行 just api-update）。仅在隔离 Core socket 与隔离 HOME 验证对端认证、labels 广播后，把 permissionRoleBadge 与角色目录接入 agents.js/row-menu.js，同步文档与 API 声明。
+在本方 ~torcho-app~ / ~torcho-core~ 实现宿主 Rust/mod API 桥，调用 Core 宿主专属 authority.role_switch_managed 并原样转发 labels 或错误 envelope（按需执行 just api-update）。仅在隔离 Core socket 与隔离 HOME 验证对端认证、labels 广播后，把 permissionRoleBadge 与角色目录接入 agents.js/row-menu.js，同步文档与 API 声明。
 ** Criteria
 覆盖 Scenario: 普通终端子进程直连 RPC 切换被拒 的正反对照，以及隔离端到端 badge 更新、未设置、拒绝不更新、switched_delivery_failed 警告与 pending_authority 等待审批后 Core labels 刷新（覆盖 Scenario: needs_authority enters pending-authority waiting without retry、Scenario: authority approval or denial updates only from Core events、Scenario: authority approval with delivery failure yields switched_delivery_failed warning、Scenario: sidebar close during inflight or pending authority only releases UI projection）；最后在隔离环境目标安装版真实 GUI 验收通过，且需独立 recorder 验收。

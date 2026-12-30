@@ -192,7 +192,7 @@ The authoritative tspec waves SHALL be compared with tspec baselines independent
 - *THEN* the shared path policy rejects it.
 
 ** Requirement: 三类任务图入口明确区分且不混称可达
-设计、文档和验收 SHALL 区分顶层 ~tspec graph [change]~、当前主线旧 ~task_graph.open/close/status~ overlay 以及新 React Flow 工作区 block。旧 ~tspec task graph~ 子命令退役与 App 旧命令去留 SHALL 分别按各自上游变更和 Can 兼容性审批处理；未实现的新 block SHALL NOT 声称为已可达。
+设计、文档和验收 SHALL 区分顶层 ~tspec graph [change]~、旧 ~task_graph.open/close/status~ overlay 与新 React Flow 工作区 block；按 2026-12-30 owner 裁决（~0a3af266~），任务图计算严格按需执行（不设常驻后台守护进程），不保留旧命令兼容，未实现的新 block SHALL NOT 声称为已可达。
 
 *** Scenario: 三入口互不混称
 - *GIVEN* 基准主线仅含 ~task_graph.open~ overlay 和外部 ~tspec graph~ 命令
@@ -200,9 +200,10 @@ The authoritative tspec waves SHALL be compared with tspec baselines independent
 - *THEN* 三者分别标明调用方、生命周期、资源形态与实现状态
 - *AND* 不把旧 overlay 或 CLI 页面报告为新 React Flow block 已完成
 
-*** Scenario: 旧命令兼容性受控
-- *WHEN* 尚未取得 Can 对旧命令去留或别名迁移的明确批准
-- *THEN* 旧 ~task_graph.open~、~task_graph.close~、~task_graph.status~ 的既有行为不被删除或静默改义
+*** Scenario: 按需计算且不保留旧命令兼容
+- *WHEN* 检查任务图运行时生命周期与命令兼容策略
+- *THEN* 任务图计算仅在存在授权视图时按需创建并在最后一个视图关闭时回收，不运行常驻后台守护进程
+- *AND* 不为旧 ~task_graph.*~ 或已退役 CLI 保留兼容层
 
 ** Requirement: 按 worktree 独立按需打开与最后视图回收
 系统 SHALL 按规范化 worktree 根目录隔离底层读取、监听和服务实例；第一个授权视图打开时按需创建，最后一个视图关闭时 SHALL 回收该 worktree 的 watcher、缓存、WebView/会话句柄以及所选架构下的服务子进程与端口。隐藏 tab 或 Space 关闭时同样计入视图移除。

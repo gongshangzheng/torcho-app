@@ -1,0 +1,12 @@
+format_version: 2
+history:
+  - outcome: decided
+    node_id: 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a
+    title: 确认冻结 Wiki 上游实现完成与宿主入口冲突裁决
+    question: Owner shall decide whether torcho-app proceeds with the native gpui-native-diagram-panel host entry and updates frozen acceptance expectations accordingly.
+    reason: Downstream Wiki entry routing and host acceptance depended on resolving the conflict between legacy task_graph.* commands and gpui-native-diagram-panel.
+    resume_state: Executing
+    selected_slug: approve
+    decision_reason: "Owner approved on 2026-12-30: proceed with native gpui-native-diagram-panel in torcho-app and update frozen acceptance expectations to match the native panel. Read-only, no-cache, and startup active-core pinning semantics remain unchanged. Implementation, WKWebView/native GUI, and installed acceptance tasks remain TODO until executed and verified."
+    decider: planner_or_coordinator
+    decided_at: 2026-12-30T13:44:37.000Z
