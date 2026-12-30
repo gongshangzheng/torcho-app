@@ -31,11 +31,12 @@ decisions.yaml records approve for 10fb653b-7c22-4bce-a3b0-51808f7e2533 (decided
 :RECORDED_AT: 2026-12-30T13:44:37.000Z
 :END:
 decisions.yaml records approve for 10fb653b-7c22-4bce-a3b0-51808f7e2533: remove upstream Can host-bridge approval blocker and finalize/accept directly inside our own torcho-core and torcho-app repos. Downstream tasks remain TODO.
-* TODO 实现权限角色徽章读取、目录加载与结果分类模块
+* VERIFY 实现权限角色徽章读取、目录加载与结果分类模块
 :PROPERTIES:
 :ID: 39c6c843-a988-48a8-b67b-c304e31cc701
 :DEPENDS_ON: 10fb653b-7c22-4bce-a3b0-51808f7e2533
 :HANDLE: 39c6c843-a988-48a8-b67b-c304e31cc701
+:DRIVER: orca
 :END:
 在门通过后实现 defaults/mods/sheet-side-roles/permission-roles.js：permissionRoleBadge 只读 torcho.permission_role（否则 未设置）、loadPermissionRoles（torcho role catalog --json 校验非空/非重名）、roleSwitchRequest（严格二选一 target + role_name）、classifyRoleSwitchResponse 与 switchPermissionRole（仅注入 bridge，无 token/grant/CLI/写标签）。
 ** Criteria

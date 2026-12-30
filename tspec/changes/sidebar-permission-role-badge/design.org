@@ -44,7 +44,11 @@
 
 上述请求展示结果的状态转换见 ~fsms/permission-switch-outcome.mmd~（状态 ~Idle~、~InFlight~、~PendingAuthority~、~Applied~、~DeliveryWarning~、~Failed~，完整 Mermaid 图保存在本 Change 内）。该 FSM 只是 App 对单次请求展示结果的生命周期投影：权限 Node 的 ~Waiting~/恢复/终态真源在 Core，App 不保存第二份权限状态。侧栏关闭释放路径为 ~InFlight --> [*]~ 与 ~PendingAuthority --> [*]~ 的 ~sidebar_closed~（以及原有 ~Idle --> [*]~）：只释放 App 侧投影、订阅与本地提示视图，不取消 Core 原请求、不改变 Core Node ~Waiting~ 或 ~waitOwner~、不重发请求、不写标签也不发消息；用户之后重开侧栏时从 Core ~labels~ 与权威状态重新读取当前徽章，不重新发起切换。
 
-* 等待条件与未验场景
+* Approach
+
+先落地 ~permission-roles.js~ 的纯函数边界：~permissionRoleBadge~ 只读取 ~labels["torcho.permission_role"]~；~loadPermissionRoles~ 通过注入 ~run~ 执行真实 ~torcho role catalog --json~ 并统一校验目录；~roleSwitchRequest~ 在发出桥请求前完成 target 与角色名的严格二选一校验；~classifyRoleSwitchResponse~ 把失败、~needs_authority~ 暂停、完整成功和通知未送达分成四个结果，~switchPermissionRole~ 只调用一次注入 ~bridge~。测试使用真实子进程可执行文件夹具和注入桥函数，不使用模块 mock；宿主原生桥接线、Core 对端认证与 GUI 验收留在 b7f67ffd。
+
+* Risks & Boundaries
 
 ** 决策状态与前置条件
 
