@@ -13,7 +13,7 @@
 ** 页面输入与视图模型边界
 
 - 页面打开参数：~{ sessionId, rootNodeUuid, worktreeScope, focusNodeUuid? }~。~rootNodeUuid~ 取自当前 Session 的 Core runtime 根/当前节点（默认当前 Session 根，若用户深入子节点可通过面包屑回到根）；~worktreeScope~ 默认取自宿主启动期已授权的 Session 上下文中的 worktree 标识，不以页面路径或终端名推断。
-- 数据唯一权威来源与授权投影：owner 确认的 Core v6 ~node.graph~ RPC（CLI 对应 ~torcho get <node_uuid> --graph~）返回按认证主体有效权限过滤后的授权节点与边投影。宿主先限定已授权 worktree scope，Core 在查询内再次执行权限过滤；App 消费该授权投影，不自行增删未授权节点、不拼接不同 worktree 快照。v6 基线中节点带稳定 UUID、~node_kind~、标题/摘要、~state~、~attempt~ 等字段，结果字段 ~termination_reason~/~exit_code~/~ended~ 与 ~worktree_uuid~ 目前只在 command Node 结果视图中定义；一般节点的 ~worktree_uuid~ 与非 command 节点的结果视图字段是后续 Core 扩展，未交付前前端不假定其存在。~spawned~ 有向边为 creator -> created，每个子节点至多一个 ~spawned~ 入边且整图无环。
+- 数据唯一权威来源与授权投影：owner 确认的 Core v6 ~node.graph~ RPC（CLI 对应 ~torcho get <node_uuid> --graph~）返回按认证主体有效权限过滤后的授权节点与边投影。宿主先限定已授权 worktree scope，Core 在查询内再次执行权限过滤；App 消费该授权投影，不自行增删未授权节点、不拼接不同 worktree 快照。v6 基线中节点带稳定 UUID、~node_kind~、标题/摘要、~state~、~attempt~、可选节点级 ~worktree_uuid~ 等字段；~worktree_uuid~ 缺失的节点不能按路径、终端名或父链猜测归属。结果字段 ~termination_reason~/~exit_code~/~ended~ 目前只在 command Node 结果视图中定义，非 command 节点的结果视图字段是后续 Core 扩展，未交付前前端不假定其存在。~spawned~ 有向边为 creator -> created，每个子节点至多一个 ~spawned~ 入边且整图无环。
 - 前端不做业务推导：不在浏览器或页面 JS 中计算派发是否合法、是否可重试、Agent 是否可复用、权限是否授予、任务是否完成或 waves。前端仅做投影字段到图渲染模型（React Flow 或 GPUI 原生只读拓扑节点）的纯映射、视图级折叠/筛选/缩放，以及宿主转发的导航请求。
 
 ** 无悬空节点与边完整性校验

@@ -115,6 +115,13 @@ pub struct ValidatedNodeGraph {
     pub hidden_cross_edge_count: usize,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NodeGraphExpectation {
+    pub root_node_uuids: Vec<String>,
+    pub focus_node_uuid: Option<String>,
+    pub worktree_uuid: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeGraphError {
     EmptyNodeUuid,
@@ -138,6 +145,26 @@ pub enum NodeGraphError {
     },
     SpawnedCycle {
         node_uuid: String,
+    },
+    MissingExpectedRoot(String),
+    SelectedNodeMismatch {
+        expected: String,
+        actual: Option<String>,
+    },
+    ParentListMismatch {
+        node_uuid: String,
+    },
+    RootListMismatch {
+        node_uuid: String,
+    },
+    WorktreeMismatch {
+        node_uuid: String,
+        expected: String,
+        actual: String,
+    },
+    FocusOutsideExpectedRoot {
+        focus_node_uuid: String,
+        expected_root_node_uuids: Vec<String>,
     },
 }
 
@@ -172,21 +199,64 @@ impl fmt::Display for NodeGraphError {
             Self::SpawnedCycle { node_uuid } => {
                 write!(f, "node.graph spawned edges form a cycle at {node_uuid}")
             }
+            Self::MissingExpectedRoot(uuid) => {
+                write!(f, "node.graph response is missing the requested Session root {uuid}")
+            }
+            Self::SelectedNodeMismatch { expected, actual } => match actual {
+                Some(actual) => write!(
+                    f,
+                    "node.graph selected node is {actual}, but the request focused {expected}"
+                ),
+                None => write!(
+                    f,
+                    "node.graph response has no selected node, but the request focused {expected}"
+                ),
+            },
+            Self::ParentListMismatch { node_uuid } => write!(
+                f,
+                "node.graph node {node_uuid} has parent_node_uuids that disagree with spawned edges"
+            ),
+            Self::RootListMismatch { node_uuid } => write!(
+                f,
+                "node.graph node {node_uuid} has a root status that disagrees with root_node_uuids"
+            ),
+            Self::WorktreeMismatch {
+                node_uuid,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "node.graph node {node_uuid} belongs to worktree {actual}, outside the authorized {expected}"
+            ),
+            Self::FocusOutsideExpectedRoot {
+                focus_node_uuid,
+                expected_root_node_uuids,
+            } => write!(
+                f,
+                "node.graph focus {focus_node_uuid} does not descend from expected Session root(s) {expected_root_node_uuids:?}"
+            ),
         }
     }
 }
 
 impl std::error::Error for NodeGraphError {}
 
-pub fn fetch(core: &crate::hc::Core, request: &NodeGraphRequest) -> Result<ValidatedNodeGraph> {
+pub fn fetch(
+    core: &crate::hc::Core,
+    request: &NodeGraphRequest,
+    expectation: &NodeGraphExpectation,
+) -> Result<ValidatedNodeGraph> {
     let params = serde_json::to_value(request).context("cannot encode node.graph request")?;
     let response = core.call(NODE_GRAPH_METHOD, params)?;
     let raw: NodeGraphResult =
         serde_json::from_value(response).context("cannot decode node.graph response")?;
-    validate_snapshot(raw).map_err(anyhow::Error::new)
+    validate_snapshot(raw, expectation).map_err(anyhow::Error::new)
 }
 
-pub fn validate_snapshot(raw: NodeGraphResult) -> std::result::Result<ValidatedNodeGraph, NodeGraphError> {
+pub fn validate_snapshot(
+    raw: NodeGraphResult,
+    expectation: &NodeGraphExpectation,
+) -> std::result::Result<ValidatedNodeGraph, NodeGraphError> {
     let mut node_uuids: HashSet<&str> = HashSet::with_capacity(raw.nodes.len());
     for node in &raw.nodes {
         if node.node_uuid.trim().is_empty() {
@@ -205,13 +275,36 @@ pub fn validate_snapshot(raw: NodeGraphResult) -> std::result::Result<ValidatedN
             return Err(NodeGraphError::MissingRootNode(root.clone()));
         }
     }
+    for root in &expectation.root_node_uuids {
+        if !raw.root_node_uuids.contains(root) {
+            return Err(NodeGraphError::MissingExpectedRoot(root.clone()));
+        }
+    }
     if let Some(selected) = raw.selected_node_uuid.as_deref()
         && !node_uuids.contains(selected)
     {
         return Err(NodeGraphError::MissingSelectedNode(selected.to_owned()));
     }
+    if let Some(expected) = expectation.focus_node_uuid.as_deref()
+        && raw.selected_node_uuid.as_deref() != Some(expected)
+    {
+        return Err(NodeGraphError::SelectedNodeMismatch {
+            expected: expected.to_owned(),
+            actual: raw.selected_node_uuid.clone(),
+        });
+    }
 
     for node in &raw.nodes {
+        if let Some(expected) = expectation.worktree_uuid.as_deref()
+            && let Some(actual) = node.worktree_uuid.as_deref()
+            && actual != expected
+        {
+            return Err(NodeGraphError::WorktreeMismatch {
+                node_uuid: node.node_uuid.clone(),
+                expected: expected.to_owned(),
+                actual: actual.to_owned(),
+            });
+        }
         for parent in &node.parent_node_uuids {
             if !node_uuids.contains(parent.as_str()) {
                 return Err(NodeGraphError::MissingSpawnedParent {
@@ -222,9 +315,10 @@ pub fn validate_snapshot(raw: NodeGraphResult) -> std::result::Result<ValidatedN
         }
     }
 
+    let spawned_parent: HashMap<&str, &str>;
     {
         let mut edge_uuids: HashSet<&str> = HashSet::with_capacity(raw.edges.len());
-        let mut spawned_parent: HashMap<&str, &str> = HashMap::new();
+        let mut parents: HashMap<&str, &str> = HashMap::new();
         for edge in &raw.edges {
             if edge.edge_uuid.trim().is_empty() {
                 return Err(NodeGraphError::EmptyEdgeUuid);
@@ -242,7 +336,7 @@ pub fn validate_snapshot(raw: NodeGraphResult) -> std::result::Result<ValidatedN
                         to_node_uuid: edge.to_node_uuid.clone(),
                     });
                 }
-                if spawned_parent
+                if parents
                     .insert(edge.to_node_uuid.as_str(), edge.from_node_uuid.as_str())
                     .is_some()
                 {
@@ -263,12 +357,64 @@ pub fn validate_snapshot(raw: NodeGraphResult) -> std::result::Result<ValidatedN
                         node_uuid: current.to_owned(),
                     });
                 }
-                match spawned_parent.get(current) {
+                match parents.get(current) {
                     Some(&parent) => current = parent,
                     None => break,
                 }
             }
             verified_acyclic.extend(path);
+        }
+        spawned_parent = parents;
+    }
+
+    for node in &raw.nodes {
+        let mut declared: Vec<&str> = node.parent_node_uuids.iter().map(String::as_str).collect();
+        let mut actual: Vec<&str> = spawned_parent
+            .iter()
+            .filter_map(|(child, parent)| (*child == node.node_uuid.as_str()).then_some(*parent))
+            .collect();
+        declared.sort_unstable();
+        actual.sort_unstable();
+        if declared != actual {
+            return Err(NodeGraphError::ParentListMismatch {
+                node_uuid: node.node_uuid.clone(),
+            });
+        }
+        let is_root = !spawned_parent.contains_key(node.node_uuid.as_str());
+        let is_listed_root = raw.root_node_uuids.iter().any(|root| root == &node.node_uuid);
+        if is_root != is_listed_root {
+            return Err(NodeGraphError::RootListMismatch {
+                node_uuid: node.node_uuid.clone(),
+            });
+        }
+    }
+
+    if let Some(focus) = expectation.focus_node_uuid.as_deref()
+        && !expectation.root_node_uuids.is_empty()
+    {
+        let expected_roots: HashSet<&str> =
+            expectation.root_node_uuids.iter().map(String::as_str).collect();
+        let mut cursor = focus;
+        let mut visited: HashSet<&str> = HashSet::new();
+        loop {
+            if expected_roots.contains(cursor) {
+                break;
+            }
+            if !visited.insert(cursor) {
+                return Err(NodeGraphError::FocusOutsideExpectedRoot {
+                    focus_node_uuid: focus.to_owned(),
+                    expected_root_node_uuids: expectation.root_node_uuids.clone(),
+                });
+            }
+            match spawned_parent.get(cursor) {
+                Some(parent) => cursor = parent,
+                None => {
+                    return Err(NodeGraphError::FocusOutsideExpectedRoot {
+                        focus_node_uuid: focus.to_owned(),
+                        expected_root_node_uuids: expectation.root_node_uuids.clone(),
+                    });
+                }
+            }
         }
     }
 
@@ -331,6 +477,10 @@ mod tests {
             created_ms: 1,
             origin: "core".to_owned(),
         }
+    }
+
+    fn validate(raw: NodeGraphResult) -> std::result::Result<ValidatedNodeGraph, NodeGraphError> {
+        validate_snapshot(raw, &NodeGraphExpectation::default())
     }
 
     fn sample_payload() -> Value {
@@ -401,7 +551,7 @@ mod tests {
     #[test]
     fn validates_snapshot_and_separates_core_and_consumer_omissions() {
         let raw: NodeGraphResult = serde_json::from_value(sample_payload()).unwrap();
-        let graph = validate_snapshot(raw).unwrap();
+        let graph = validate(raw).unwrap();
         assert_eq!(graph.root_node_uuids, vec!["r1"]);
         assert_eq!(graph.selected_node_uuid.as_deref(), Some("c1"));
         assert_eq!(graph.nodes[0].worktree_uuid, None);
@@ -436,7 +586,7 @@ mod tests {
             edges: vec![],
             omitted_edge_count: 0,
         };
-        assert_eq!(validate_snapshot(empty), Err(NodeGraphError::EmptyNodeUuid));
+        assert_eq!(validate(empty), Err(NodeGraphError::EmptyNodeUuid));
 
         let dup = NodeGraphResult {
             root_node_uuids: vec!["a".to_owned()],
@@ -446,7 +596,7 @@ mod tests {
             omitted_edge_count: 0,
         };
         assert_eq!(
-            validate_snapshot(dup),
+            validate(dup),
             Err(NodeGraphError::DuplicateNodeUuid("a".to_owned()))
         );
     }
@@ -460,7 +610,7 @@ mod tests {
             edges: vec![],
             omitted_edge_count: 0,
         };
-        assert_eq!(validate_snapshot(no_roots), Err(NodeGraphError::EmptyRoots));
+        assert_eq!(validate(no_roots), Err(NodeGraphError::EmptyRoots));
 
         let missing_root = NodeGraphResult {
             root_node_uuids: vec!["r-missing".to_owned()],
@@ -470,7 +620,7 @@ mod tests {
             omitted_edge_count: 0,
         };
         assert_eq!(
-            validate_snapshot(missing_root),
+            validate(missing_root),
             Err(NodeGraphError::MissingRootNode("r-missing".to_owned()))
         );
 
@@ -482,7 +632,7 @@ mod tests {
             omitted_edge_count: 0,
         };
         assert_eq!(
-            validate_snapshot(missing_selected),
+            validate(missing_selected),
             Err(NodeGraphError::MissingSelectedNode("s-missing".to_owned()))
         );
 
@@ -494,7 +644,7 @@ mod tests {
             omitted_edge_count: 0,
         };
         assert_eq!(
-            validate_snapshot(missing_parent),
+            validate(missing_parent),
             Err(NodeGraphError::MissingSpawnedParent {
                 node_uuid: "a".to_owned(),
                 parent_node_uuid: "p-missing".to_owned(),
@@ -512,7 +662,7 @@ mod tests {
             omitted_edge_count: 0,
         };
         assert_eq!(
-            validate_snapshot(dangling),
+            validate(dangling),
             Err(NodeGraphError::DanglingSpawnedEdge {
                 edge_uuid: "e1".to_owned(),
                 from_node_uuid: "missing".to_owned(),
@@ -535,7 +685,7 @@ mod tests {
             omitted_edge_count: 0,
         };
         assert_eq!(
-            validate_snapshot(multi),
+            validate(multi),
             Err(NodeGraphError::MultipleSpawnedParents {
                 node_uuid: "c".to_owned(),
             })
@@ -554,7 +704,7 @@ mod tests {
             ],
             omitted_edge_count: 0,
         };
-        assert!(matches!(validate_snapshot(cyclic), Err(NodeGraphError::SpawnedCycle { .. })));
+        assert!(matches!(validate(cyclic), Err(NodeGraphError::SpawnedCycle { .. })));
     }
 
     #[test]
@@ -570,6 +720,11 @@ mod tests {
                 node_id: Some("c1".to_owned()),
                 worktree_uuid: Some("wt-1".to_owned()),
                 ..Default::default()
+            },
+            &NodeGraphExpectation {
+                root_node_uuids: vec!["r1".to_owned()],
+                focus_node_uuid: Some("c1".to_owned()),
+                worktree_uuid: None,
             },
         )
         .unwrap();
@@ -592,7 +747,7 @@ mod tests {
             ],
             omitted_edge_count: 0,
         };
-        let validated = validate_snapshot(with_visible_cross).unwrap();
+        let validated = validate(with_visible_cross).unwrap();
         assert_eq!(validated.cross_edges.len(), 2);
         assert_eq!(validated.cross_edges[0].kind, EdgeKind::DependsOn);
         assert_eq!(validated.cross_edges[0].from_node_uuid, "b");
@@ -600,5 +755,170 @@ mod tests {
         assert_eq!(validated.cross_edges[1].kind, EdgeKind::HandedOffTo);
         assert_eq!(validated.cross_edges[1].from_node_uuid, "a");
         assert_eq!(validated.cross_edges[1].to_node_uuid, "b");
+    }
+
+    #[test]
+    fn validates_session_root_focus_and_worktree_scope() {
+        let mut payload = sample_payload();
+        payload["nodes"][0]["worktree_uuid"] = json!("wt-1");
+        let raw: NodeGraphResult = serde_json::from_value(payload).unwrap();
+        let graph = validate_snapshot(
+            raw,
+            &NodeGraphExpectation {
+                root_node_uuids: vec!["r1".to_owned()],
+                focus_node_uuid: Some("c1".to_owned()),
+                worktree_uuid: Some("wt-1".to_owned()),
+            },
+        )
+        .unwrap();
+        assert_eq!(graph.selected_node_uuid.as_deref(), Some("c1"));
+    }
+
+    #[test]
+    fn rejects_projection_that_trimmed_the_session_root() {
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["c1".to_owned()],
+            selected_node_uuid: Some("c1".to_owned()),
+            nodes: vec![node("c1", "prompt", &[], None)],
+            edges: vec![],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate_snapshot(
+                raw,
+                &NodeGraphExpectation {
+                    root_node_uuids: vec!["r1".to_owned()],
+                    focus_node_uuid: Some("c1".to_owned()),
+                    worktree_uuid: None,
+                },
+            ),
+            Err(NodeGraphError::MissingExpectedRoot("r1".to_owned()))
+        );
+    }
+
+    #[test]
+    fn rejects_focus_that_does_not_match_the_request() {
+        let raw: NodeGraphResult = serde_json::from_value(sample_payload()).unwrap();
+        assert_eq!(
+            validate_snapshot(
+                raw,
+                &NodeGraphExpectation {
+                    root_node_uuids: vec!["r1".to_owned()],
+                    focus_node_uuid: Some("c2".to_owned()),
+                    worktree_uuid: None,
+                },
+            ),
+            Err(NodeGraphError::SelectedNodeMismatch {
+                expected: "c2".to_owned(),
+                actual: Some("c1".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_focus_outside_the_expected_root() {
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned(), "r2".to_owned()],
+            selected_node_uuid: Some("c2".to_owned()),
+            nodes: vec![
+                node("r1", "prompt", &[], None),
+                node("r2", "prompt", &[], None),
+                node("c2", "command", &["r2"], None),
+            ],
+            edges: vec![edge("e-spawn", EdgeKind::Spawned, "r2", "c2")],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate_snapshot(
+                raw,
+                &NodeGraphExpectation {
+                    root_node_uuids: vec!["r1".to_owned()],
+                    focus_node_uuid: Some("c2".to_owned()),
+                    worktree_uuid: None,
+                },
+            ),
+            Err(NodeGraphError::FocusOutsideExpectedRoot {
+                focus_node_uuid: "c2".to_owned(),
+                expected_root_node_uuids: vec!["r1".to_owned()],
+            })
+        );
+    }
+
+    #[test]
+    fn accepts_multiple_roots_when_the_focus_descends_from_one() {
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned(), "r2".to_owned()],
+            selected_node_uuid: Some("c1".to_owned()),
+            nodes: vec![
+                node("r1", "prompt", &[], None),
+                node("r2", "prompt", &[], None),
+                node("c1", "command", &["r1"], None),
+            ],
+            edges: vec![edge("e-spawn", EdgeKind::Spawned, "r1", "c1")],
+            omitted_edge_count: 0,
+        };
+        validate_snapshot(
+            raw,
+            &NodeGraphExpectation {
+                root_node_uuids: vec!["r1".to_owned()],
+                focus_node_uuid: Some("c1".to_owned()),
+                worktree_uuid: None,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn rejects_worktree_outside_the_authorized_scope() {
+        let mut payload = sample_payload();
+        payload["nodes"][0]["worktree_uuid"] = json!("wt-2");
+        payload["nodes"][1]["worktree_uuid"] = json!("wt-2");
+        let raw: NodeGraphResult = serde_json::from_value(payload).unwrap();
+        assert_eq!(
+            validate_snapshot(
+                raw,
+                &NodeGraphExpectation {
+                    root_node_uuids: vec!["r1".to_owned()],
+                    focus_node_uuid: Some("c1".to_owned()),
+                    worktree_uuid: Some("wt-1".to_owned()),
+                },
+            ),
+            Err(NodeGraphError::WorktreeMismatch {
+                node_uuid: "r1".to_owned(),
+                expected: "wt-1".to_owned(),
+                actual: "wt-2".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn accepts_nodes_without_a_node_level_worktree() {
+        let raw: NodeGraphResult = serde_json::from_value(sample_payload()).unwrap();
+        validate_snapshot(
+            raw,
+            &NodeGraphExpectation {
+                root_node_uuids: vec!["r1".to_owned()],
+                focus_node_uuid: Some("c1".to_owned()),
+                worktree_uuid: Some("wt-1".to_owned()),
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn rejects_parent_lists_that_disagree_with_spawned_edges() {
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![node("r1", "prompt", &[], None), node("c1", "command", &[], None)],
+            edges: vec![edge("e-spawn", EdgeKind::Spawned, "r1", "c1")],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(raw),
+            Err(NodeGraphError::ParentListMismatch {
+                node_uuid: "c1".to_owned(),
+            })
+        );
     }
 }
