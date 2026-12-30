@@ -96,6 +96,16 @@ Accepted by independent-verifier after independent verification.
 实现独立页面入口、当前 Session 根与 worktree 范围显示、面包屑根切换、折叠/缩放视图态隔离及 session-execution-page FSM 生命周期；按批准方案衔接 torcho-viewer 命令入口和旧命令隔离。
 ** Criteria
 覆盖 Scenario: 打开当前 Session 独立执行页、Scenario: 显式切换视图根保持根可见、Scenario: 与 torcho-viewer 多视图互跳、Scenario: 四类视图边界清晰且不覆盖冻结 Wiki、Scenario: Core 投影不可用保持失败关闭（含 Ready->Stale、Ready->Error、仅从 Stale/Error 经 Refreshing 全量恢复）及全部状态机迁移测试。
+** Evidences
+*** [PARTIAL] 2026-12-30T21:53:06.044Z Verified on d8cb3fc: bun 10/10 and Cargo reported 11/11; host command wiring and ClosePage tests remain
+:PROPERTIES:
+:ID: c13678af-0a11-43b5-917b-55f91c6654fc
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: e5ed696ade5966dd99a886276cf76678a86f12e4cce55a29f747c17bd38e97cb
+:RECORDED_AT: 2026-12-30T21:53:06.044Z
+:END:
+Verified on d8cb3fc: src/extensions/session_execution.rs implements SessionPageFsm, SessionPage, SessionPageRegistry, TorchoViewerTarget, and ViewerSlot, and defaults/mods/session-execution/{mod.json,contract.js,main.js} provides the mod contract and UI. Fresh bun test scripts/session-execution.test.ts passed 10/10 (163 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): session_execution 11/11, session_graph 29/29. Kept TODO because: (1) torcho_viewer.open, torcho_viewer.return, session_execution.switch_root, and session_execution.navigate are not wired in src/commands.rs or src/window.rs (session_execution appears only in src/extensions/mod.rs and src/extensions/session_execution.rs); (2) Rust FSM tests exercise ClosePage only from Ready, leaving Loading -> Closed, Refreshing -> Closed, Stale -> Closed, and Error -> Closed untested.
 * TODO 实现跨 worktree 受权跳转与 Research 三图跨图引用
 :PROPERTIES:
 :ID: f1b0d661-38fe-4d45-b781-fcd40c264bfb
@@ -105,6 +115,16 @@ Accepted by independent-verifier after independent verification.
 实现宿主侧目标 worktree 权限预检、Core/服务端二次过滤、独立目标 scope 页面打开与 authorization_missing 提示；实现 EXP-runtime、CONC-acceptance 等显式引用与 Specviz 问题/知识/执行三图的双向跳转和失败关闭。
 ** Criteria
 双 worktree 不同权限 fixture 验证 Core 授权投影与宿主预检双层过滤下无越权数据读取或缓存、前端不拼接跨 worktree 快照；覆盖 Scenario: 未授权跨 worktree 跳转被拒、Scenario: 授权后按目标 worktree 独立打开、Scenario: 研究图跳转执行页复用 Core 投影、Scenario: 四类视图边界清晰且不覆盖冻结 Wiki。
+** Evidences
+*** [PARTIAL] 2026-12-30T21:53:06.730Z Verified on d8cb3fc: bun 10/10 and Cargo reported 11/11; dual-worktree Core fixture and host wiring remain
+:PROPERTIES:
+:ID: c5cc6d26-a700-4b00-88bf-afaf4dffc53b
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 5d43c0658e27c652415dc2d2ee4869518d44b67e18bb71f9098f594f8df460cc
+:RECORDED_AT: 2026-12-30T21:53:06.730Z
+:END:
+Verified on d8cb3fc: authorize_cross_worktree, open_target_scope_page, ResearchReference/ResearchProjectionContext, and ViewerSlot implement preflight checks, separate target scopes, EXP-runtime/CONC-acceptance validation, and frozen Wiki protection. Fresh bun test scripts/session-execution.test.ts passed 10/10 (163 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): session_execution 11/11, session_graph 29/29. Kept TODO because: (1) cross_worktree_navigation_requires_preflight_and_never_merges_snapshots uses in-memory WorktreeAccessSet/NodeGraphResult structs instead of a dual-worktree Core RPC/socket fixture exercising both host preflight and Core server-side filtering; (2) session_execution.navigate, torcho_viewer.open, and torcho_viewer.return are not wired in src/commands.rs or src/window.rs.
 * TODO 执行隔离环境真实 GUI 与重启复原验收
 :PROPERTIES:
 :ID: 85ab94b1-229e-470c-ac93-80d8599b76d7

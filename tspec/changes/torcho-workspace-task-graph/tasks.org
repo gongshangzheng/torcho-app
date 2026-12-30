@@ -131,6 +131,16 @@ Fresh bun test scripts/task-graph.test.ts passed 12/12 (60 expect() calls). Coor
 实现固定 SpecViz/compute 版本的页面构建、资产 manifest（修订、schema、lockfile、构建工具、许可证、逐文件 SHA-256 与长度）及打包在 mac-sign 前注入资源目录；验证包内无 Node/Bun 二进制。
 ** Criteria
 校验缺失、多余、逃逸、篡改资产均失败；覆盖 Scenario: Asset integrity failure、Scenario: Signed offline bundle、Scenario: Package assets before signing、Scenario: Open without Node or Bun （仅在候选 A 分支声称无 Node 运行）。
+** Evidences
+*** [PARTIAL] 2026-12-30T21:53:06.044Z Verified on d8cb3fc: manifest, pre-sign script, bun 19/19, test_distribution 19/19; signed bundle run pending
+:PROPERTIES:
+:ID: ae28c5bf-8808-42f4-b17f-8d4abec75cb8
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: b0d77e5eb769a4bf0edff8cbb19e1b849dc25a3186efbc69972470fd816d5c9f
+:RECORDED_AT: 2026-12-30T21:53:06.044Z
+:END:
+Verified on d8cb3fc: assets/task-graph/provenance.json pins spec-viz 0.1.0 (173f2f4e27f3cd681efddf8d1a4c6d7a0e8f311e), compute apiVersion 1, snapshotSchemaVersion 1, and licenses; scripts/task-graph-assets.mjs generates manifest.json (with bun.lock SHA-256, build tool/version, per-file SHA-256 and byte length) and rejects missing, extra, duplicate, escaping, external, tampered files and Node/Bun binaries; scripts/package runs build, verify, and verify-package before scripts/mac-sign and re-runs verify-package after signing; .github/workflows/release.yml and docs/signing.md are updated. Fresh bun test scripts/task-graph.test.ts scripts/docs.test.ts passed 19/19 (110 expect() calls) and python3 -m unittest scripts.test_distribution passed 19/19 (29.826s). Kept TODO because Scenario Signed offline bundle (real signed bundle verified and opened offline) and Scenario Open without Node or Bun (isolated Torcho installation with Node and Bun unavailable opening a local graph) have not been executed.
 * TODO 执行隔离环境 macOS 真实 GUI 集成验收
 :PROPERTIES:
 :ID: 6e1c7e31-5e53-4241-a483-ba780d81a124
