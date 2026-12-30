@@ -2,6 +2,8 @@
 
 export const COMPUTE_API_VERSION = 1;
 export const BRIDGE_PROTOCOL_VERSION = 1;
+export const WIKI_TOOLBAR_GUIDANCE =
+  'Select "Design principles" in the page toolbar to view the read-only Wiki.';
 
 export function isV1InputFile(fileName) {
   return fileName === "tasks.org";
