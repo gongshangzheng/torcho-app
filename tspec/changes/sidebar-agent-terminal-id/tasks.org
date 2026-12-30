@@ -31,7 +31,7 @@ decisions.yaml records approve for node d08eab97-3817-40d2-ae9d-446dfa710db6 (de
 :RECORDED_AT: 2026-12-30T13:39:12.000Z
 :END:
 decisions.yaml records approve for d08eab97-3817-40d2-ae9d-446dfa710db6 using torcho-brand-surface-verification allowlist (3f18a59e) and existing row-menu.js trim/copy implementation. Remaining GUI clipboard acceptance stays TODO (ca38ef93).
-* VERIFY 绑定右键行 terminalId 并在色板上方渲染左上 ID 头部
+* DONE 绑定右键行 terminalId 并在色板上方渲染左上 ID 头部
 :PROPERTIES:
 :ID: d650d4ea-db82-4895-8def-4bb0d8d815b8
 :DEPENDS_ON: d08eab97-3817-40d2-ae9d-446dfa710db6
@@ -54,16 +54,56 @@ Audited defaults/mods/sheet-side-roles/{row-menu,agents}.js and scripts/sheet-si
 :SLUG: decision-gate-d08eab97-settled-cargo-gui-pending
 :END:
 Decision d08eab97 is now formally recorded in decisions.yaml (approve: "Torcho Terminal ID" label, trim-then-check whitespace policy). Static read of src/mods/render_tests.rs confirms render assertions already check "Torcho Terminal ID", absence of "Herdr Core Terminal ID", trim tooltip/text, helper omission, invalid/missing hiding, and exited read-only behavior. Cargo/render tests were not run in this docs-only update and installed GUI clipboard acceptance remains TODO (ca38ef93).
+*** [PASS] 2026-12-30T17:04:16.644Z Verified d650d4ea on cccb0c8: render and bun tests pass 100%
+:PROPERTIES:
+:ID: cc89249c-5446-4a36-bb9d-2fa96e171ef5
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: f889c6b42f12e3601cadf2d1d3daa3b107e51ebf115c7d76f46f1104727931f4
+:RECORDED_AT: 2026-12-30T17:04:16.644Z
+:END:
+Verified on cccb0c8: decision d08eab97 is DONE (Torcho Terminal ID, trim-then-check). Cargo GPUI render test sheet_side_roles_row_menu_renders_terminal_id_header passed 1/1 and bun test scripts/sheet-side-roles.test.ts passed 23/23. All criteria covered: agent-terminal-id before agent-colors, remote/t7 and trimmed display/tooltip, invalid/missing/blank/non-string hiding without extra divider, non-focused row binding, parentless top-level menu intact, and Torcho Terminal ID label without Herdr Core Terminal ID. Installed GUI geometry and clipboard acceptance remains in ca38ef93.
+*** [PASS] 2026-12-30T17:04:18.339Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: b9df8398-be85-49d4-9ade-fe420fa00efe
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: f889c6b42f12e3601cadf2d1d3daa3b107e51ebf115c7d76f46f1104727931f4
+:RECORDED_AT: 2026-12-30T17:04:18.339Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
-* TODO 精确复制目标 ID、保持菜单并保留既有菜单项限制
+* DONE 精确复制目标 ID、保持菜单并保留既有菜单项限制
 :PROPERTIES:
 :ID: f2c2ce19-1297-4a6a-a468-479fa993e046
 :DEPENDS_ON: d08eab97-3817-40d2-ae9d-446dfa710db6, d650d4ea-db82-4895-8def-4bb0d8d815b8
 :HANDLE: id-f2c2ce19
+:DRIVER: orca
 :END:
 在 row-menu.js 复制点击中执行 stop_propagation、仅把该行 terminalId 传给 write_to_clipboard、不关闭 overlay、切换到 check.svg 与 Copied tooltip；关闭并重开菜单时复制图标复位。验证非聚焦行、无父顶层行和 finished helper 行绑定正确，颜色、角色、重命名、nest、independent、park 与 helper 裁剪不变；与 210 联合测试左键不触发 focus/peek。
 ** Criteria
 测试断言剪贴板对 t1、remote/t7、非聚焦行、无父顶层行及 finished helper 分别精确等于目标 ID，重开菜单后 this.copied 复位；覆盖 Scenario: Copy from a parent row and then a child helper row、Scenario: Menu without parent still exposes colour, role, rename, and park controls、Scenario: 右键已结束的非聚焦 helper 行复制其自身 ID、Scenario: 复制父行后重开子行菜单不残留 Copied。
+** Evidences
+*** [PASS] 2026-12-30T17:04:53.261Z Verified f2c2ce19 on cccb0c8: exact copy, menu retention, and reopen reset pass
+:PROPERTIES:
+:ID: 1594f664-a777-462f-b3e0-44a7f1528361
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 13703b656852b07c7bce2c4088378a3683db9a72b6215af40f9e49e9baceb4c0
+:RECORDED_AT: 2026-12-30T17:04:53.261Z
+:END:
+Verified on cccb0c8 via fresh bun test scripts/sheet-side-roles.test.ts (23/23 pass) and Cargo GPUI render test sheet_side_roles_row_menu_renders_terminal_id_header (1/1 pass): copy writes only trimmed target ID (t1, remote/t3, remote/t7), calls stop_propagation, keeps overlay open, swaps to check.svg/Copied, resets to files.svg/Copy terminal ID on reopen without mutating clipboard; parentless top-level menu preserves colour, role, rename, nest, park, auto-park, and kill; helper omits parent actions; non-focused/parentless/exited row right-click binds own terminalId with zero focus/peek calls; exited RowMenu is read-only and left-click on exited helper emits zero commands. Real GUI popup geometry and system clipboard readback remain in ca38ef93.
+*** [PASS] 2026-12-30T17:04:55.223Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 5eda8908-614c-47c2-af34-5cb4d76c096f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 13703b656852b07c7bce2c4088378a3683db9a72b6215af40f9e49e9baceb4c0
+:RECORDED_AT: 2026-12-30T17:04:55.223Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 * TODO 执行真实 GUI 弹层几何、系统剪贴板与最终安装版验收
 :PROPERTIES:
 :ID: ca38ef93-221c-444d-8625-dec326d7457b

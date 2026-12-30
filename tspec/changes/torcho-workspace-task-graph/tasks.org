@@ -39,6 +39,14 @@ decisions.yaml records approve for 0a3af266-9937-43af-a22f-a94a1b869d58: task gr
 依据裁决结果实现唯一生效的共享快照消费契约；若选候选 A，固定上游 compute 包与 ComputeResponseV1 类型并完成纯函数契约测试；若选候选 B，实现 tspec 快照到 React Flow 的只读适配层。不得同时保留两套隐式回退计算。
 ** Criteria
 契约测试覆盖 ready、empty、error、不支持 apiVersion、无 Node-only 模块依赖和 UI 状态不写回 tasks.org；对应 Scenario: Multiple changes、Scenario: Read and refresh a graph、Scenario: Unsupported contract version、Scenario: Valid empty task document、Scenario: Decision file is not a v1 input、Scenario: Pure computation receives text、Scenario: Multiple roots use change identifier。
+** Evidences
+*** Verification pass on cccb0c8: contract 9/9, block 4/4, bun 6/6 pass; Read and refresh a graph pending
+:PROPERTIES:
+:ID: 81938384-4028-4344-bef7-89cff0013ab9
+:SLUG: verification-pass-on-cccb0c8-contract-9-9-block-4-4-bun-6-6-pass
+:END:
+On cccb0c8, task_graph_contract passed 9/9, task_graph_block passed 4/4, and fresh bun test scripts/task-graph.test.ts passed 6/6 covering request/response v1 states, unsupported apiVersion, decisions.yaml exclusion, dependency projection, title fallback, criteria normalization, Windows trailing space/dot rejection, and Node-only module exclusion. Scenario: Read and refresh a graph (recomputing on changed task source in a block) is not implemented yet. Kept TODO.
+
 * TODO 实现工作区 task-graph mod block 与单块生命周期
 :PROPERTIES:
 :ID: dedc448f-0b3f-4648-96e1-4943031ceeb8

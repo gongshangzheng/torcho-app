@@ -70,6 +70,12 @@ Completed the two-test gap for d1b5bf4d in src/hc.rs and src/window.rs: finished
 :SLUG: code-only-fsm-expired-finished-and-state-gating
 :END:
 Production code for d1b5bf4d was already landed in src/hc.rs (listed/listed_for/normalized), src/window.rs (listed_for subscription loop and live-only self.live in terminals_listed), and src/mods.rs (strict state == "live" in terminal_address). Added remaining code-only unit test coverage for expired finished record removal, subagent-visibility FSM transitions (Working/Idle/Blocked/Exited/[*] including stale working/blocked status and missed replacement), matching local-id/host-alpha parent normalization across live_for and listed_for, null/non-string state rejection in terminal_address and terminals_listed, and live->finished->removed transitions in window.rs. Note: src/hc.rs apply() allows a lost event to set state back to "live" on any existing record; left untouched as Core protocol behavior. Cargo tests were not run because nuckelavee holds the serial Cargo lock.
+*** Verification pass on cccb0c8: 2/2 targeted Cargo tests passed; mods and hc normalization tests not in batch
+:PROPERTIES:
+:ID: a0c01721-5049-441b-bdae-0978394a2ad7
+:SLUG: verification-pass-on-cccb0c8-2-2-targeted-cargo-tests-passed-mod
+:END:
+On cccb0c8, finished_terminals_reach_mods_without_becoming_attachable (1/1) and subagent_visibility_lifecycle_and_expired_finished_removal (1/1) passed. However, src/mods.rs terminal_links_resolve_live_addresses_only (covering missing state field t8 and empty state) and src/hc.rs finished_children_stay_under_their_parent_with_normalized_addresses were not included in the 6 Cargo test groups run on cccb0c8. Kept TODO until those tests are executed in Cargo.
 
 
 * TODO 在 sheet-side-roles 渲染结束 helper 并修正残留 status 聚合漏判
@@ -87,6 +93,14 @@ Production code for d1b5bf4d was already landed in src/hc.rs (listed/listed_for/
 :VERIFIER: intelligence
 :END:
 测试夹具必须包含“子项最后上报 status=working（或 blocked）后收到 finished 事件且 status 字段仍存在”的记录，验证父 status、sectionOf、parkState 仍为 idle 且不进入 Background；覆盖 Scenario: Live parent has both live and finished helpers、Scenario: Idle parent with only finished children stays idle and parkable、Scenario: 子项以 working 状态结束后父仍保持 idle。
+** Evidences
+*** Verification pass on cccb0c8: bun sheet-side-roles 23/23 pass; awaits d1b5bf4d and herdr.d.ts note
+:PROPERTIES:
+:ID: 596f1a23-637a-4c14-aed5-b4b92e096ba1
+:SLUG: verification-pass-on-cccb0c8-bun-sheet-side-roles-23-23-pass-awa
+:END:
+Fresh bun test scripts/sheet-side-roles.test.ts passed 23/23 covering single-state exited helper rendering, stale working/blocked status exclusion from aggregate and below.worst, and idle parent staying idle/parkable. defaults/AGENTS.md and src/SKILL.md document exited sub-agents; defaults/herdr.d.ts terminals() comment does not yet mention finished/exited records, and dependency d1b5bf4d remains TODO.
+
 
 * TODO 补齐无父、普通终端、缺失父与多级结束树关系验证
 :PROPERTIES:
@@ -103,6 +117,14 @@ Production code for d1b5bf4d was already landed in src/hc.rs (listed/listed_for/
 :VERIFIER: intelligence
 :END:
 单元与 render 测试覆盖 Scenario: Parentless finished terminal is not promoted to top level、Scenario: Child of a non-displayed ordinary terminal is not given a fake parent、Scenario: Multi-level finished descendants stay in tree order under the live ancestor、Scenario: finished 父节点不作为嵌套子行的挂载父行 及“父记录被 removed 而子记录短暂保留”场景；非默认 agents 与 sheet-side 树仍只展示 live 子项。
+** Evidences
+*** Verification pass on cccb0c8: missing explicit removed-parent orphan fixture
+:PROPERTIES:
+:ID: ceac1cbb-3c32-4175-9e3f-55171f4509da
+:SLUG: verification-pass-on-cccb0c8-missing-explicit-removed-parent-orp
+:END:
+Fresh bun test scripts/sheet-side-roles.test.ts passed 23/23 covering parentless exited, ordinary terminal child, exited parent/intermediate helper, multi-level descendants, cycle handling, and non-default agents/sheet-side live-only filtering. No test fixture explicitly covers a child whose parent was removed from all while the child remains; also depends on d1b5bf4d. Kept TODO.
+
 * TODO 修复全量 terminals() 旁路消费并回归 peek 结束行为
 :PROPERTIES:
 :ID: 4b3dd3ba-3682-4aac-b70c-df419aab20b8
@@ -118,6 +140,14 @@ Production code for d1b5bf4d was already landed in src/hc.rs (listed/listed_for/
 :VERIFIER: intelligence
 :END:
 集成测试直接构造含 finished 父的 live kept 子代理列表验证菜单无 Send back，About 计数等于 live 数，peek 在 finished 后不产生成功 attach/keep；覆盖 Scenario: live kept 子代理的父已结束时右键菜单不提供 Send back、Scenario: Win98 About 与任务管理器计数排除已结束终端、Scenario: peek 目标结束后不保留可执行 attach 假象、Scenario: 非默认 agents 与 sheet-side 列表不混入 finished。
+** Evidences
+*** Verification pass on cccb0c8: JS bypass tests pass; awaits d1b5bf4d and 85980e5c
+:PROPERTIES:
+:ID: ca345838-11ec-448b-a8c2-274ba39337ef
+:SLUG: verification-pass-on-cccb0c8-js-bypass-tests-pass-awaits-d1b5bf4
+:END:
+Fresh bun test scripts/sheet-side-roles.test.ts passed 23/23 verifying peek auto-close on finished without keep/focus, pane context menu omitting Send back when parent is finished, Win98 About/tasks counting only live terminals, and non-default agents/sheet-side hiding exited helpers. Kept TODO because prerequisite tasks d1b5bf4d and 85980e5c remain TODO.
+
 * TODO 执行隔离真实 GUI 与最终安装版侧栏验收
 :PROPERTIES:
 :ID: acf06d39-6a3f-4a09-8a24-e7294a46283d
