@@ -1185,7 +1185,9 @@ mod tests {
             root: root.display().to_string(),
             change: "demo".to_owned(),
         };
-        let error = TaskGraphBlockSession::open(&props, "p1", 1, Platform::Linux).unwrap_err();
+        let error = TaskGraphBlockSession::open(&props, "p1", 1, Platform::Linux)
+            .err()
+            .expect("missing tasks should error");
         assert!(matches!(error, BlockSessionError::Source(SourceError::MissingTasks(_))));
         fs::remove_dir_all(root).unwrap();
     }
