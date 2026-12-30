@@ -1,0 +1,102 @@
+#+TITLE: Sidebar agent states and guarded Kill
+
+* Purpose
+
+Show why an agent is active, waiting, needs attention, or ended, and let an operator stop a single eligible sidebar terminal through Core.
+
+* ADDED Requirements
+
+** Requirement: Live activity and attention are distinct
+
+The default sidebar SHALL classify live rows by status evidence. An automatic wakeup wait SHALL appear as Waiting, ordinary labeled background work as Background, foreground work as Working, and a request for human or authority input as Needs you. Neutral legacy rows SHALL remain visible without inferred work or attention.
+
+*** Scenario: Antigravity yields to background work
+- *WHEN* a live agent with a ~working~ report has ~herdr.bg=paused~
+- *THEN* its row shows Waiting without a working spinner or attention count.
+- *AND* clearing the marker with ~working~ still reported restores Working.
+
+*** Scenario: Background work and input requests stay separate
+- *GIVEN* an idle terminal marked with ~herdr.bg=1~ and another live terminal with ~herdr.bg=paused~
+- *THEN* their marks show Background and Waiting respectively.
+- *WHEN* either terminal reports a blocking request for input or authority
+- *THEN* its mark changes to Needs you and the sidebar includes it in the attention summary.
+
+*** Scenario: Legacy or unreported activity
+- *WHEN* a legacy row is idle or a live helper has no recognized report and no background marker
+- *THEN* the sidebar shows Idle or Running respectively without assigning Waiting, Working, or Needs you.
+
+** Requirement: Turn outcomes and terminal exits remain distinguishable
+
+The sidebar SHALL show Done or Failed only when supported by a reported turn outcome or Core exit facts. Finished rows SHALL ignore stale reports, remain read-only under their live parent while retained, and leave when Core removes the record.
+
+*** Scenario: Finished records override stale status
+- *GIVEN* a live parent with helpers retained after a zero exit, a nonzero exit, a signal, a confirmed kill, and an exit with unknown outcome, all carrying stale Working or Needs you reports
+- *THEN* the helper marks are Done, Failed, Failed, Stopped, and Exited respectively.
+- *AND* none contributes live urgency, background work, or a top-level group.
+- *WHEN* Core removes a retained record
+- *THEN* that helper row disappears.
+
+*** Scenario: A live turn ends without terminating the terminal
+- *WHEN* a placed agent has an unseen Done turn or a live terminal reports ~error~
+- *THEN* the respective badge is Done or Failed and identifies a turn outcome in its tooltip.
+- *AND* the row remains live; a subsequent working report restores Working, and acknowledgement of the legacy Done turn preserves its existing return to Idle.
+
+** Requirement: Branch activity does not replace the row's own status
+
+The sidebar SHALL separate each row's own mark from its branch priority. Live descendants needing attention SHALL surface through the parent. Pending waits and active background branches SHALL remain out of auto-park. Retained descendants SHALL leave an otherwise idle branch parkable.
+
+*** Scenario: Parent delegates while the child progresses
+- *GIVEN* an idle parent and a working live helper beneath it
+- *THEN* the branch is grouped as Background while the parent remains Idle and only the helper shows Working.
+- *WHEN* the parent explicitly waits and the helper then reports Needs you
+- *THEN* the parent's mark stays Waiting while the Needs you helper raises the branch and opens the fold.
+
+*** Scenario: Parked and folded groups follow live facts
+- *GIVEN* a parked or parkable parent whose only descendants are retained exits
+- *THEN* the branch stays eligible for the existing Idle parking policy.
+- *WHEN* a live automatic wait or active background task appears in that branch
+- *THEN* the branch is visible outside Parked and stays outside auto-park while work is pending.
+
+** Requirement: Compact badges encode status by shape as well as color
+
+Each displayed agent or helper SHALL have one status mark distinct from its role and color tag. A full status label SHALL be discoverable from the row. Compact rows SHALL preserve readable titles and controls without adding a destructive hover target.
+
+*** Scenario: Narrow rows and compact rail
+- *GIVEN* Working, Waiting, Background, Needs you, Done, and Failed examples and a long role-tagged title
+- *WHEN* the sidebar is at its minimum expanded width or the agent rail is shown
+- *THEN* each displayed state has a distinguishable glyph and full tooltip label; only Working uses an animated indicator.
+- *AND* expanded rows keep status and existing controls visible without wrapping; the title truncates and hover shows no Kill button.
+
+** Requirement: Row Kill requires exact-target confirmation
+
+The sidebar SHALL expose ~Kill…~ in the eligible live row menu and require explicit confirmation naming the terminal ID. Each confirmation SHALL authorize at most one request for that exact terminal. Retained rows SHALL stay read-only; unsupported, remote, stale, or unverifiable targets SHALL send no kill.
+
+*** Scenario: Confirm a non-focused helper
+- *GIVEN* a focused parent and two eligible local helpers with the same display title, plus a distinct live Core terminal beneath the first helper
+- *WHEN* the operator opens the first helper's row menu and selects ~Kill…~
+- *THEN* the confirmation names that helper and its exact terminal ID, warns that its running program will end, and focuses Cancel first.
+- *WHEN* the operator activates Kill explicitly
+- *THEN* only that helper's address receives a kill request and the helper is observed stopped; the parent, sibling, and separately running descendant are not terminated by the action.
+
+*** Scenario: Cancel or lose the selected terminal
+- *WHEN* the operator cancels, presses Escape before submitting, or confirms after the selected terminal has disappeared, finished, or changed instance
+- *THEN* no kill is sent, and a stale-target confirmation explains why the request was not made.
+
+*** Scenario: Unsupported Core or destination
+- *GIVEN* a Core without the run-bound guard, a remote row, or an unverifiable terminal identity
+- *THEN* the sidebar marks the action unavailable with a reason before sending any kill; clipboard ID and existing non-destructive controls still follow their own eligibility rules.
+
+** Requirement: Core enforces the guard and reports the outcome
+
+Confirmed Kill SHALL use the single-terminal, non-forced Core operation. The sidebar MUST preserve Core's refusal, provide actionable guidance, and avoid duplicate or automatic retry requests. Terminal events SHALL determine row state.
+
+*** Scenario: Active run refuses terminal Kill
+- *GIVEN* a live row whose terminal is bound to an active run on the guarded Core
+- *WHEN* the operator confirms Kill
+- *THEN* Core returns ~run_bound~ and neither the terminal nor the run is stopped.
+- *AND* the sidebar identifies the refused run and attempt, points to authorized run cancellation, and sends no force, cancellation, or alternate request.
+
+*** Scenario: Pending or uncertain response
+- *WHEN* the confirmed request is in progress, returns an error, returns a still-live terminal, or loses its reply
+- *THEN* repeated activation during submission sends no duplicate and the sidebar reports rejection or an unconfirmed result as applicable.
+- *AND* no row is removed or relabeled optimistically, and the sidebar sends no automatic retry.

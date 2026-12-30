@@ -1,0 +1,26 @@
+%% tspec-fsm: mode=full slug=sidebar-row-kill lifecycle=terminating
+stateDiagram-v2
+    state "Row menu" as Menu
+    state "Confirm exact target" as Confirm
+    state "Revalidate" as Check
+    state "Core request pending" as Pending
+    state "Stop observed" as Stopped
+    state "Request refused" as Refused
+    state "Result unconfirmed" as Unconfirmed
+
+    [*] --> Menu : open_row_menu / bind_row_identity
+    Menu --> Confirm : choose_kill [eligible] / focus_cancel
+    Menu --> Menu : choose_kill [ineligible] / explain_unavailability
+    Menu --> [*] : dismiss / send_nothing
+    Confirm --> [*] : cancel / send_nothing
+    Confirm --> Check : confirm_kill / disable_submit_and_check_same_instance
+    Check --> Check : repeat_activation / ignore
+    Check --> [*] : verification_failed / report_no_request_sent
+    Check --> Pending : verified / send_one_nonforced_core_kill
+    Pending --> Pending : repeat_activation / ignore
+    Pending --> Stopped : core_observed_stop / report_stop_and_keep_row_event_driven
+    Pending --> Refused : core_refusal / report_error_without_retry
+    Pending --> Unconfirmed : reply_uncertain / report_unconfirmed_without_retry
+    Stopped --> [*] : finish_interaction
+    Refused --> [*] : finish_interaction
+    Unconfirmed --> [*] : finish_interaction
