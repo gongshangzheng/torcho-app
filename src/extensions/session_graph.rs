@@ -1,3 +1,4 @@
+use crate::hc::{Core, Stream};
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -184,6 +185,31 @@ pub struct ValidatedNodeGraph {
     pub hidden_cross_edge_count: usize,
 }
 
+impl ValidatedNodeGraph {
+    pub fn node(&self, node_uuid: &str) -> Option<&NodeGraphNodeView> {
+        self.nodes.iter().find(|node| node.node_uuid == node_uuid)
+    }
+
+    pub fn spawned_parent_edge(&self, node_uuid: &str) -> Option<&RuntimeEdge> {
+        self.spawned_edges.iter().find(|edge| edge.to_node_uuid == node_uuid)
+    }
+
+    pub fn main_children<'a>(&'a self, parent_node_uuid: &'a str) -> impl Iterator<Item = &'a NodeGraphNodeView> + 'a {
+        self.spawned_edges
+            .iter()
+            .filter(move |edge| edge.from_node_uuid == parent_node_uuid)
+            .filter_map(|edge| self.nodes.iter().find(|node| node.node_uuid == edge.to_node_uuid))
+    }
+
+    pub fn visible_edges(&self) -> impl Iterator<Item = &RuntimeEdge> {
+        self.spawned_edges.iter().chain(self.cross_edges.iter())
+    }
+
+    pub fn hidden_edge_count(&self) -> usize {
+        self.core_omitted_edge_count.saturating_add(self.hidden_cross_edge_count)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NodeGraphExpectation {
     pub root_node_uuids: Vec<String>,
@@ -199,6 +225,10 @@ pub enum NodeGraphError {
     EmptyEdgeUuid,
     DuplicateEdgeUuid(String),
     EmptyEdgeOrigin(String),
+    EmptyEdgeEndpoint {
+        edge_uuid: String,
+        endpoint: &'static str,
+    },
     SelfLoopEdge {
         edge_uuid: String,
         node_uuid: String,
@@ -262,6 +292,9 @@ impl fmt::Display for NodeGraphError {
             Self::DuplicateEdgeUuid(uuid) => write!(f, "node.graph response contains duplicate edge_uuid {uuid}"),
             Self::EmptyEdgeOrigin(edge_uuid) => {
                 write!(f, "node.graph edge {edge_uuid} has an empty origin")
+            }
+            Self::EmptyEdgeEndpoint { edge_uuid, endpoint } => {
+                write!(f, "node.graph edge {edge_uuid} has an empty {endpoint}")
             }
             Self::SelfLoopEdge {
                 edge_uuid,
@@ -346,7 +379,7 @@ impl fmt::Display for NodeGraphError {
 impl std::error::Error for NodeGraphError {}
 
 pub fn fetch(
-    core: &crate::hc::Core,
+    core: &Core,
     request: &NodeGraphRequest,
     expectation: &NodeGraphExpectation,
 ) -> Result<ValidatedNodeGraph> {
@@ -443,6 +476,18 @@ pub fn validate_snapshot(
             }
             if edge.origin.trim().is_empty() {
                 return Err(NodeGraphError::EmptyEdgeOrigin(edge.edge_uuid.clone()));
+            }
+            if edge.from_node_uuid.trim().is_empty() {
+                return Err(NodeGraphError::EmptyEdgeEndpoint {
+                    edge_uuid: edge.edge_uuid.clone(),
+                    endpoint: "from_node_uuid",
+                });
+            }
+            if edge.to_node_uuid.trim().is_empty() {
+                return Err(NodeGraphError::EmptyEdgeEndpoint {
+                    edge_uuid: edge.edge_uuid.clone(),
+                    endpoint: "to_node_uuid",
+                });
             }
             if edge.from_node_uuid == edge.to_node_uuid {
                 return Err(NodeGraphError::SelfLoopEdge {
@@ -578,6 +623,204 @@ pub fn validate_snapshot(
         core_omitted_edge_count: raw.omitted_edge_count,
         hidden_cross_edge_count,
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeGraphEventAction {
+    Ignore,
+    Refresh,
+    Reload,
+    Disconnected { stale: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodeGraphRefreshOutcome {
+    Applied {
+        generation: u64,
+    },
+    Superseded {
+        generation: u64,
+        current_generation: u64,
+    },
+    Failed {
+        generation: u64,
+        stale: bool,
+        error: String,
+    },
+}
+
+#[derive(Debug, Default)]
+pub struct NodeGraphEventBuffer {
+    pending: Vec<u8>,
+    seq: u64,
+}
+
+impl NodeGraphEventBuffer {
+    pub fn new(seq: u64) -> Self {
+        Self {
+            pending: Vec::new(),
+            seq,
+        }
+    }
+
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) -> NodeGraphEventAction {
+        self.pending.extend_from_slice(bytes);
+        let mut consumed = 0;
+        let mut lines = Vec::new();
+        for (index, byte) in self.pending.iter().enumerate() {
+            if *byte == b'\n' {
+                let line =
+                    serde_json::from_slice::<serde_json::Value>(&self.pending[consumed..index]).unwrap_or_default();
+                consumed = index + 1;
+                lines.push(line);
+            }
+        }
+        self.pending.drain(..consumed);
+
+        let mut action = NodeGraphEventAction::Ignore;
+        for line in lines {
+            let params = &line["params"];
+            let next = match line["method"].as_str() {
+                Some("missed") => {
+                    self.seq = params["seq"].as_u64().unwrap_or(self.seq);
+                    NodeGraphEventAction::Reload
+                }
+                Some("event") if params["seq"].as_u64().is_none_or(|seq| seq > self.seq) => {
+                    self.seq = params["seq"].as_u64().unwrap_or(self.seq);
+                    if event_refreshes_node_graph(params["type"].as_str().unwrap_or_default()) {
+                        NodeGraphEventAction::Refresh
+                    } else {
+                        NodeGraphEventAction::Ignore
+                    }
+                }
+                _ => NodeGraphEventAction::Ignore,
+            };
+            action = merge_event_action(action, next);
+        }
+        action
+    }
+}
+
+// v6 node.graph is not doc-backed; unknown event types refresh fail-safe so a
+// future Core event for runtime nodes is never silently dropped.
+fn event_refreshes_node_graph(event_type: &str) -> bool {
+    !matches!(event_type, "title" | "size" | "foreground" | "keep" | "doc")
+}
+
+fn merge_event_action(a: NodeGraphEventAction, b: NodeGraphEventAction) -> NodeGraphEventAction {
+    match (a, b) {
+        (NodeGraphEventAction::Reload, _) | (_, NodeGraphEventAction::Reload) => NodeGraphEventAction::Reload,
+        (NodeGraphEventAction::Refresh, _) | (_, NodeGraphEventAction::Refresh) => NodeGraphEventAction::Refresh,
+        _ => NodeGraphEventAction::Ignore,
+    }
+}
+
+pub struct NodeGraphClient {
+    channel: u32,
+    events: async_channel::Receiver<Stream>,
+    event_buffer: NodeGraphEventBuffer,
+    generation: u64,
+    snapshot: Option<ValidatedNodeGraph>,
+    disconnected: bool,
+}
+
+impl NodeGraphClient {
+    pub fn subscribe(core: &Core) -> Result<Self> {
+        let (channel, events, snapshot) = core.subscribe()?;
+        Ok(Self {
+            channel,
+            events,
+            event_buffer: NodeGraphEventBuffer::new(snapshot["seq"].as_u64().unwrap_or(0)),
+            generation: 0,
+            snapshot: None,
+            disconnected: false,
+        })
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn snapshot(&self) -> Option<&ValidatedNodeGraph> {
+        self.snapshot.as_ref()
+    }
+
+    pub fn has_snapshot(&self) -> bool {
+        self.snapshot.is_some()
+    }
+
+    pub fn is_disconnected(&self) -> bool {
+        self.disconnected
+    }
+
+    pub fn begin_refresh(&mut self) -> u64 {
+        self.generation = self.generation.saturating_add(1);
+        self.generation
+    }
+
+    pub fn apply(&mut self, generation: u64, result: Result<ValidatedNodeGraph>) -> NodeGraphRefreshOutcome {
+        if generation != self.generation {
+            return NodeGraphRefreshOutcome::Superseded {
+                generation,
+                current_generation: self.generation,
+            };
+        }
+        match result {
+            Ok(snapshot) => {
+                self.snapshot = Some(snapshot);
+                self.disconnected = false;
+                NodeGraphRefreshOutcome::Applied { generation }
+            }
+            Err(error) => NodeGraphRefreshOutcome::Failed {
+                generation,
+                stale: self.snapshot.is_some(),
+                error: format!("{error:#}"),
+            },
+        }
+    }
+
+    pub fn refresh(
+        &mut self,
+        core: &Core,
+        request: &NodeGraphRequest,
+        expectation: &NodeGraphExpectation,
+    ) -> NodeGraphRefreshOutcome {
+        let generation = self.begin_refresh();
+        let result = fetch(core, request, expectation);
+        self.apply(generation, result)
+    }
+
+    pub fn poll_events(&mut self, core: &Core) -> NodeGraphEventAction {
+        let mut action = NodeGraphEventAction::Ignore;
+        loop {
+            match self.events.try_recv() {
+                Ok(Stream::Data(bytes)) => {
+                    let pushed = self.event_buffer.push(&bytes);
+                    core.credit(self.channel, bytes.len());
+                    action = merge_event_action(action, pushed);
+                }
+                Ok(Stream::Lost | Stream::Closed(_)) => {
+                    self.disconnected = true;
+                    return NodeGraphEventAction::Disconnected {
+                        stale: self.snapshot.is_some(),
+                    };
+                }
+                Ok(_) => {}
+                Err(async_channel::TryRecvError::Empty) => break,
+                Err(async_channel::TryRecvError::Closed) => {
+                    self.disconnected = true;
+                    return NodeGraphEventAction::Disconnected {
+                        stale: self.snapshot.is_some(),
+                    };
+                }
+            }
+        }
+        action
+    }
 }
 
 #[cfg(test)]
@@ -1505,5 +1748,881 @@ mod tests {
             .map(|node| node.node_uuid.as_str())
             .collect();
         assert_eq!(shared_agent, ["n1", "n2"]);
+    }
+
+    #[test]
+    fn rejects_empty_cross_edge_endpoints_instead_of_hiding_them() {
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Root, &[], None),
+                node("c1", NodeKind::Command, &["r1"], None),
+            ],
+            edges: vec![
+                edge("e-spawn", EdgeKind::Spawned, "r1", "c1"),
+                edge("e-cross", EdgeKind::DependsOn, "c1", " "),
+            ],
+            omitted_edge_count: 0,
+        };
+        assert_eq!(
+            validate(raw),
+            Err(NodeGraphError::EmptyEdgeEndpoint {
+                edge_uuid: "e-cross".to_owned(),
+                endpoint: "to_node_uuid",
+            })
+        );
+    }
+
+    #[test]
+    fn snapshot_adapter_exposes_only_closed_tree_and_visible_edges() {
+        let raw = NodeGraphResult {
+            root_node_uuids: vec!["r1".to_owned()],
+            selected_node_uuid: None,
+            nodes: vec![
+                node("r1", NodeKind::Root, &[], None),
+                node("c1", NodeKind::Command, &["r1"], None),
+                node("c2", NodeKind::Command, &["c1"], None),
+            ],
+            edges: vec![
+                edge("e-spawn-1", EdgeKind::Spawned, "r1", "c1"),
+                edge("e-spawn-2", EdgeKind::Spawned, "c1", "c2"),
+                edge("e-retry", EdgeKind::RetryOf, "c2", "r1"),
+                edge("e-hidden", EdgeKind::DependsOn, "c2", "outside"),
+            ],
+            omitted_edge_count: 2,
+        };
+        let graph = validate(raw).unwrap();
+        assert!(graph.node("c2").is_some());
+        assert!(graph.node("outside").is_none());
+        assert_eq!(graph.spawned_parent_edge("c2").unwrap().from_node_uuid, "c1");
+        let children: Vec<&str> = graph.main_children("c1").map(|node| node.node_uuid.as_str()).collect();
+        assert_eq!(children, ["c2"]);
+        assert_eq!(graph.visible_edges().count(), 3);
+        assert!(
+            graph
+                .visible_edges()
+                .all(|edge| graph.node(&edge.from_node_uuid).is_some() && graph.node(&edge.to_node_uuid).is_some())
+        );
+        assert_eq!(graph.hidden_cross_edge_count, 1);
+        assert_eq!(graph.core_omitted_edge_count, 2);
+        assert_eq!(graph.hidden_edge_count(), 3);
+    }
+
+    #[test]
+    fn event_buffer_classifies_events_and_missed_reloads() {
+        let event = |seq: u64, kind: &str| {
+            format!(
+                "{}\n",
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "event",
+                    "params": {"seq": seq, "type": kind, "terminal": "t1", "data": {}}
+                })
+            )
+        };
+        let missed = |seq: u64| {
+            format!(
+                "{}\n",
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "missed",
+                    "params": {"seq": seq, "terminals": []}
+                })
+            )
+        };
+        let heartbeat = format!(
+            "{}\n",
+            json!({"jsonrpc": "2.0", "method": "heartbeat", "params": {"seq": 99}})
+        );
+
+        let mut buffer = NodeGraphEventBuffer::new(3);
+        assert_eq!(buffer.seq(), 3);
+        assert_eq!(buffer.push(event(3, "status").as_bytes()), NodeGraphEventAction::Ignore);
+        let mut seq = 4;
+        for kind in ["title", "size", "foreground", "keep", "doc"] {
+            assert_eq!(
+                buffer.push(event(seq, kind).as_bytes()),
+                NodeGraphEventAction::Ignore,
+                "{kind}"
+            );
+            seq += 1;
+        }
+        assert_eq!(
+            buffer.push(event(seq, "unknown_runtime_event").as_bytes()),
+            NodeGraphEventAction::Refresh
+        );
+        seq += 1;
+        assert_eq!(buffer.push(heartbeat.as_bytes()), NodeGraphEventAction::Ignore);
+        assert_eq!(buffer.push(missed(10).as_bytes()), NodeGraphEventAction::Reload);
+        assert_eq!(buffer.seq(), 10);
+        assert_eq!(buffer.push(event(10, "status").as_bytes()), NodeGraphEventAction::Ignore);
+        assert_eq!(buffer.push(event(11, "finished").as_bytes()), NodeGraphEventAction::Refresh);
+
+        let line = event(12, "status");
+        let (first, second) = line.as_bytes().split_at(line.len() / 2);
+        assert_eq!(buffer.push(first), NodeGraphEventAction::Ignore);
+        assert_eq!(buffer.push(second), NodeGraphEventAction::Refresh);
+
+        let mut burst = String::new();
+        burst.push_str(&event(13, "status"));
+        burst.push_str(&missed(20));
+        burst.push_str(&event(21, "created"));
+        assert_eq!(buffer.push(burst.as_bytes()), NodeGraphEventAction::Reload);
+        assert_eq!(buffer.seq(), 21);
+    }
+
+    #[test]
+    fn client_generations_discard_late_responses_and_keep_prior_snapshots() {
+        let (_tx, events) = async_channel::unbounded();
+        let mut client = NodeGraphClient {
+            channel: 0,
+            events,
+            event_buffer: NodeGraphEventBuffer::new(0),
+            generation: 0,
+            snapshot: None,
+            disconnected: false,
+        };
+        let first = validate(serde_json::from_value(sample_payload()).unwrap()).unwrap();
+        let second = validate(serde_json::from_value(sample_payload()).unwrap()).unwrap();
+
+        let older = client.begin_refresh();
+        let current = client.begin_refresh();
+        assert_eq!(
+            client.apply(older, Ok(first)),
+            NodeGraphRefreshOutcome::Superseded {
+                generation: 1,
+                current_generation: 2,
+            }
+        );
+        assert!(!client.has_snapshot());
+        assert_eq!(
+            client.apply(current, Ok(second)),
+            NodeGraphRefreshOutcome::Applied { generation: 2 }
+        );
+        assert!(client.has_snapshot());
+
+        let stale = client.begin_refresh();
+        let latest = client.begin_refresh();
+        assert_eq!(
+            client.apply(stale, Err(anyhow::anyhow!("late failure"))),
+            NodeGraphRefreshOutcome::Superseded {
+                generation: 3,
+                current_generation: 4,
+            }
+        );
+        assert!(client.has_snapshot());
+        assert_eq!(
+            client.apply(latest, Err(anyhow::anyhow!("current failure"))),
+            NodeGraphRefreshOutcome::Failed {
+                generation: 4,
+                stale: true,
+                error: "current failure".to_owned(),
+            }
+        );
+        assert!(client.has_snapshot());
+    }
+
+    #[test]
+    fn client_polls_events_and_marks_a_closed_channel_as_disconnected() {
+        let core = crate::hc::offline();
+        let (tx, events) = async_channel::unbounded();
+        let mut client = NodeGraphClient {
+            channel: 0,
+            events,
+            event_buffer: NodeGraphEventBuffer::new(0),
+            generation: 0,
+            snapshot: None,
+            disconnected: false,
+        };
+        tx.try_send(Stream::Data(
+            format!(
+                "{}\n",
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "event",
+                    "params": {"seq": 1, "type": "status", "terminal": "t1", "data": {}}
+                })
+            )
+            .into_bytes(),
+        ))
+        .unwrap();
+        assert_eq!(client.poll_events(&core), NodeGraphEventAction::Refresh);
+        drop(tx);
+        assert_eq!(
+            client.poll_events(&core),
+            NodeGraphEventAction::Disconnected { stale: false }
+        );
+        assert!(client.is_disconnected());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_core_fixture_refreshes_and_keeps_snapshots_dangling_free() {
+        const CHILD: &str = "TORCHO_APP_NODE_GRAPH_FIXTURE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "extensions::session_graph::tests::real_core_fixture_refreshes_and_keeps_snapshots_dangling_free",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        fixture::refresh_cycle_scenario();
+        fixture::dangling_and_broken_identity_scenario();
+        fixture::disconnect_scenario();
+        fixture::superseded_generation_scenario();
+        fixture::refresh_failure_scenario();
+    }
+
+    #[cfg(unix)]
+    mod fixture {
+        use super::*;
+        use crate::hc::Core;
+        use serde_json::{Value, json};
+        use std::path::{Path, PathBuf};
+        use std::time::{Duration, Instant};
+
+        const FIXTURE: &str = r#"import json
+import os
+import struct
+import sys
+import time
+
+def read_exact(count):
+    data = b""
+    while len(data) < count:
+        chunk = sys.stdin.buffer.read(count - len(data))
+        if not chunk:
+            return None
+        data += chunk
+    return data
+
+def read_frame():
+    header = read_exact(9)
+    if header is None:
+        return None
+    channel, kind, length = struct.unpack("<IBI", header)
+    payload = read_exact(length) if length else b""
+    if payload is None:
+        return None
+    return channel, kind, payload
+
+def write_frame(channel, kind, payload):
+    sys.stdout.buffer.write(struct.pack("<IBI", channel, kind, len(payload)) + payload)
+    sys.stdout.buffer.flush()
+
+hello = json.loads(sys.stdin.buffer.readline())
+sys.stdout.buffer.write((json.dumps({
+    "jsonrpc": "2.0",
+    "id": hello.get("id", 0),
+    "result": {"generation": 1, "version": "fixture", "features": ["framed"]},
+}) + "\n").encode())
+sys.stdout.buffer.flush()
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    config = json.load(handle)
+steps = list(config.get("steps", []))
+step_index = 0
+log_path = config.get("log")
+log = open(log_path, "a", encoding="utf-8") if log_path else None
+seq = 0
+
+while True:
+    frame = read_frame()
+    if frame is None:
+        break
+    channel, kind, payload = frame
+    if channel != 0 or kind != 0:
+        continue
+    message = json.loads(payload)
+    method = message.get("method")
+    if method == "events.subscribe":
+        reply = {
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "result": {"channel": 7, "seq": seq, "terminals": []},
+        }
+        write_frame(0, 0, (json.dumps(reply) + "\n").encode())
+        if config.get("disconnect_on_subscribe"):
+            time.sleep(0.1)
+            break
+        continue
+    if method == "node.graph":
+        if log:
+            log.write(json.dumps(message.get("params", {})) + "\n")
+            log.flush()
+        if step_index >= len(steps):
+            reply = {
+                "jsonrpc": "2.0",
+                "id": message["id"],
+                "error": {"code": -32000, "message": "fixture steps exhausted"},
+            }
+            write_frame(0, 0, (json.dumps(reply) + "\n").encode())
+            continue
+        step = steps[step_index]
+        step_index += 1
+        if step.get("disconnect_before_reply"):
+            break
+        if "error" in step:
+            reply = {"jsonrpc": "2.0", "id": message["id"], "error": step["error"]}
+            write_frame(0, 0, (json.dumps(reply) + "\n").encode())
+            continue
+        reply = {"jsonrpc": "2.0", "id": message["id"], "result": step["result"]}
+        write_frame(0, 0, (json.dumps(reply) + "\n").encode())
+        if "then_event" in step:
+            seq += 1
+            event = step["then_event"]
+            params = {
+                "seq": seq,
+                "type": event.get("type", "status"),
+                "terminal": event.get("terminal", "t1"),
+                "data": event.get("data", {}),
+            }
+            line = json.dumps({"jsonrpc": "2.0", "method": "event", "params": params}) + "\n"
+            write_frame(7, 0, line.encode())
+        if "then_missed" in step:
+            seq = step["then_missed"].get("seq", seq + 1)
+            line = json.dumps({
+                "jsonrpc": "2.0",
+                "method": "missed",
+                "params": {"seq": seq, "terminals": []},
+            }) + "\n"
+            write_frame(7, 0, line.encode())
+        if step.get("then_disconnect"):
+            break
+        continue
+    reply = {
+        "jsonrpc": "2.0",
+        "id": message.get("id"),
+        "error": {"code": -32601, "message": "unknown method"},
+    }
+    write_frame(0, 0, (json.dumps(reply) + "\n").encode())
+"#;
+
+        fn fixture_dir(label: &str) -> PathBuf {
+            let root = std::env::temp_dir().join(format!(
+                "torcho-app-node-graph-{label}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            root
+        }
+
+        fn sh_quote(path: &Path) -> String {
+            format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+        }
+
+        fn connect_fixture(root: &Path, config: Value) -> (std::sync::Arc<Core>, PathBuf) {
+            let script = root.join("fixture.py");
+            std::fs::write(&script, FIXTURE).unwrap();
+            let log = root.join("requests.log");
+            let mut config = config;
+            config["log"] = json!(log.to_string_lossy().into_owned());
+            let config_path = root.join("scenario.json");
+            std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+            let launcher = root.join("hc");
+            let launch = format!(
+                "#!/bin/sh\nexec python3 {} {}\n",
+                sh_quote(&script),
+                sh_quote(&config_path)
+            );
+            std::fs::write(&launcher, launch).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::core_bin::use_core(launcher);
+            (Core::connect().unwrap(), log)
+        }
+
+        fn fixture_node(uuid: &str, kind: &str, parents: &[&str], state: &str) -> Value {
+            json!({
+                "node_uuid": uuid,
+                "handle": format!("h-{uuid}"),
+                "node_kind": kind,
+                "title": format!("title {uuid}"),
+                "summary": "",
+                "state": state,
+                "attempt": 1,
+                "revision": 1,
+                "parent_node_uuids": parents,
+            })
+        }
+
+        fn fixture_edge(uuid: &str, kind: &str, from: &str, to: &str) -> Value {
+            json!({
+                "edge_uuid": uuid,
+                "kind": kind,
+                "from_node_uuid": from,
+                "to_node_uuid": to,
+                "created_ms": 1,
+                "origin": "core",
+            })
+        }
+
+        fn fixture_request() -> NodeGraphRequest {
+            NodeGraphRequest {
+                node_id: Some("c1".to_owned()),
+                session_uuid: Some("session-1".to_owned()),
+                worktree_uuid: Some("worktree-1".to_owned()),
+                caller: Some("terminal-1".to_owned()),
+                run_capability: Some("capability-1".to_owned()),
+                run_generation: Some(4),
+                coordinator_token: Some("token-1".to_owned()),
+            }
+        }
+
+        fn fixture_expectation() -> NodeGraphExpectation {
+            NodeGraphExpectation {
+                root_node_uuids: vec!["r1".to_owned()],
+                focus_node_uuid: Some("c1".to_owned()),
+                worktree_uuid: Some("worktree-1".to_owned()),
+            }
+        }
+
+        fn wait_for_action(
+            client: &mut NodeGraphClient,
+            core: &Core,
+            matches: impl Fn(NodeGraphEventAction) -> bool,
+        ) -> NodeGraphEventAction {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let action = client.poll_events(core);
+                if matches(action) {
+                    return action;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for a node.graph event action, last was {action:?}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        pub(super) fn refresh_cycle_scenario() {
+            let root = fixture_dir("refresh");
+            let mut first_nodes = vec![
+                fixture_node("r1", "prompt", &[], "active"),
+                fixture_node("c1", "command", &["r1"], "active"),
+            ];
+            first_nodes[0]["worktree_uuid"] = json!("worktree-1");
+            first_nodes[1]["worktree_uuid"] = json!("worktree-1");
+            let first = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": "c1",
+                "nodes": first_nodes,
+                "edges": [fixture_edge("e-spawn", "spawned", "r1", "c1")],
+                "omitted_edge_count": 0,
+            });
+            let second = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": "c1",
+                "nodes": [
+                    fixture_node("r1", "prompt", &[], "active"),
+                    fixture_node("c1", "command", &["r1"], "failed"),
+                    fixture_node("c2", "command", &["r1"], "active"),
+                ],
+                "edges": [
+                    fixture_edge("e-spawn", "spawned", "r1", "c1"),
+                    fixture_edge("e-spawn-2", "spawned", "r1", "c2"),
+                ],
+                "omitted_edge_count": 0,
+            });
+            let third = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": "c1",
+                "nodes": [
+                    fixture_node("r1", "prompt", &[], "active"),
+                    fixture_node("c1", "command", &["r1"], "failed"),
+                    fixture_node("c2", "command", &["r1"], "completed"),
+                ],
+                "edges": [
+                    fixture_edge("e-spawn", "spawned", "r1", "c1"),
+                    fixture_edge("e-spawn-2", "spawned", "r1", "c2"),
+                    fixture_edge("e-retry", "retry_of", "c2", "c1"),
+                ],
+                "omitted_edge_count": 1,
+            });
+            let config = json!({
+                "steps": [
+                    {"result": first, "then_event": {"type": "status"}},
+                    {"result": second, "then_missed": {"seq": 5}},
+                    {"result": third},
+                ]
+            });
+            let (core, log) = connect_fixture(&root, config);
+            let request = fixture_request();
+            let expectation = fixture_expectation();
+            let mut client = NodeGraphClient::subscribe(&core).unwrap();
+            assert_eq!(client.generation(), 0);
+            assert!(!client.has_snapshot());
+            assert_eq!(
+                client.refresh(&core, &request, &expectation),
+                NodeGraphRefreshOutcome::Applied { generation: 1 }
+            );
+            let graph = client.snapshot().unwrap();
+            assert_eq!(graph.nodes.len(), 2);
+            assert_eq!(graph.node("c1").unwrap().worktree_uuid.as_deref(), Some("worktree-1"));
+
+            assert_eq!(
+                wait_for_action(&mut client, &core, |action| action == NodeGraphEventAction::Refresh),
+                NodeGraphEventAction::Refresh
+            );
+            assert_eq!(
+                client.refresh(&core, &request, &expectation),
+                NodeGraphRefreshOutcome::Applied { generation: 2 }
+            );
+            assert_eq!(client.snapshot().unwrap().nodes.len(), 3);
+
+            assert_eq!(
+                wait_for_action(&mut client, &core, |action| action == NodeGraphEventAction::Reload),
+                NodeGraphEventAction::Reload
+            );
+            assert_eq!(
+                client.refresh(&core, &request, &expectation),
+                NodeGraphRefreshOutcome::Applied { generation: 3 }
+            );
+            let graph = client.snapshot().unwrap();
+            assert_eq!(graph.nodes.len(), 3);
+            assert_eq!(graph.cross_edges.len(), 1);
+            assert_eq!(graph.cross_edges[0].kind, EdgeKind::RetryOf);
+            assert_eq!(graph.cross_edges[0].from_node_uuid, "c2");
+            assert_eq!(graph.cross_edges[0].to_node_uuid, "c1");
+            assert_eq!(graph.core_omitted_edge_count, 1);
+
+            let requests: Vec<Value> = std::fs::read_to_string(&log)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(requests.len(), 3);
+            for request in &requests {
+                assert_eq!(
+                    request,
+                    &json!({
+                        "node_id": "c1",
+                        "session_uuid": "session-1",
+                        "worktree_uuid": "worktree-1",
+                        "caller": "terminal-1",
+                        "run_capability": "capability-1",
+                        "run_generation": 4,
+                        "coordinator_token": "token-1",
+                    })
+                );
+            }
+            drop(core);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+
+        pub(super) fn dangling_and_broken_identity_scenario() {
+            let root = fixture_dir("dangling");
+            let valid = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": null,
+                "nodes": [
+                    fixture_node("r1", "root", &[], "active"),
+                    fixture_node("c1", "command", &["r1"], "active"),
+                ],
+                "edges": [
+                    fixture_edge("e-spawn", "spawned", "r1", "c1"),
+                    fixture_edge("e-retry", "retry_of", "c1", "filtered-out"),
+                    fixture_edge("e-dep", "depends_on", "filtered-out", "c1"),
+                ],
+                "omitted_edge_count": 2,
+            });
+            let duplicate = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": null,
+                "nodes": [
+                    fixture_node("r1", "root", &[], "active"),
+                    fixture_node("r1", "root", &[], "active"),
+                ],
+                "edges": [],
+                "omitted_edge_count": 0,
+            });
+            let missing_parent = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": null,
+                "nodes": [
+                    fixture_node("r1", "root", &[], "active"),
+                    fixture_node("c1", "command", &["missing"], "active"),
+                ],
+                "edges": [],
+                "omitted_edge_count": 0,
+            });
+            let config = json!({
+                "steps": [
+                    {"result": valid},
+                    {"result": duplicate},
+                    {"result": missing_parent},
+                ]
+            });
+            let (core, _) = connect_fixture(&root, config);
+            let request = NodeGraphRequest::default();
+            let expectation = NodeGraphExpectation {
+                root_node_uuids: vec!["r1".to_owned()],
+                focus_node_uuid: None,
+                worktree_uuid: None,
+            };
+            let mut client = NodeGraphClient::subscribe(&core).unwrap();
+            assert_eq!(
+                client.refresh(&core, &request, &expectation),
+                NodeGraphRefreshOutcome::Applied { generation: 1 }
+            );
+            let graph = client.snapshot().unwrap();
+            assert_eq!(graph.nodes.len(), 2);
+            assert!(graph.node("filtered-out").is_none());
+            assert!(graph.cross_edges.is_empty());
+            assert_eq!(graph.hidden_cross_edge_count, 2);
+            assert_eq!(graph.core_omitted_edge_count, 2);
+            assert_eq!(graph.hidden_edge_count(), 4);
+            assert_eq!(graph.visible_edges().count(), 1);
+            assert_eq!(graph.spawned_parent_edge("c1").unwrap().from_node_uuid, "r1");
+            let children: Vec<&str> = graph.main_children("r1").map(|node| node.node_uuid.as_str()).collect();
+            assert_eq!(children, ["c1"]);
+            assert!(graph.visible_edges().all(|edge| {
+                graph.node(&edge.from_node_uuid).is_some() && graph.node(&edge.to_node_uuid).is_some()
+            }));
+
+            match client.refresh(&core, &request, &expectation) {
+                NodeGraphRefreshOutcome::Failed {
+                    generation,
+                    stale,
+                    error,
+                } => {
+                    assert_eq!(generation, 2);
+                    assert!(stale);
+                    assert!(error.contains("duplicate node_uuid"), "{error}");
+                }
+                other => panic!("expected a stale failure, got {other:?}"),
+            }
+            assert_eq!(client.snapshot().unwrap().nodes.len(), 2);
+
+            match client.refresh(&core, &request, &expectation) {
+                NodeGraphRefreshOutcome::Failed {
+                    generation,
+                    stale,
+                    error,
+                } => {
+                    assert_eq!(generation, 3);
+                    assert!(stale);
+                    assert!(error.contains("missing spawned parent"), "{error}");
+                }
+                other => panic!("expected a stale failure, got {other:?}"),
+            }
+            assert_eq!(client.snapshot().unwrap().nodes.len(), 2);
+            drop(core);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+
+        pub(super) fn disconnect_scenario() {
+            let root = fixture_dir("disconnect");
+            let valid = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": null,
+                "nodes": [fixture_node("r1", "root", &[], "active")],
+                "edges": [],
+                "omitted_edge_count": 0,
+            });
+            let config = json!({"steps": [{"result": valid, "then_disconnect": true}]});
+            let (core, _) = connect_fixture(&root, config);
+            let expectation = NodeGraphExpectation {
+                root_node_uuids: vec!["r1".to_owned()],
+                focus_node_uuid: None,
+                worktree_uuid: None,
+            };
+            let mut client = NodeGraphClient::subscribe(&core).unwrap();
+            assert_eq!(
+                client.refresh(&core, &NodeGraphRequest::default(), &expectation),
+                NodeGraphRefreshOutcome::Applied { generation: 1 }
+            );
+            assert_eq!(
+                wait_for_action(&mut client, &core, |action| matches!(
+                    action,
+                    NodeGraphEventAction::Disconnected { .. }
+                )),
+                NodeGraphEventAction::Disconnected { stale: true }
+            );
+            assert!(client.is_disconnected());
+            assert_eq!(client.snapshot().unwrap().nodes.len(), 1);
+            drop(core);
+            let _ = std::fs::remove_dir_all(&root);
+
+            let root = fixture_dir("disconnect-empty");
+            let (core, _) = connect_fixture(&root, json!({"disconnect_on_subscribe": true}));
+            let mut client = NodeGraphClient::subscribe(&core).unwrap();
+            assert_eq!(
+                wait_for_action(&mut client, &core, |action| matches!(
+                    action,
+                    NodeGraphEventAction::Disconnected { .. }
+                )),
+                NodeGraphEventAction::Disconnected { stale: false }
+            );
+            assert!(!client.has_snapshot());
+            drop(core);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+
+        pub(super) fn superseded_generation_scenario() {
+            let root = fixture_dir("generation");
+            let first = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": null,
+                "nodes": [
+                    fixture_node("r1", "root", &[], "active"),
+                    fixture_node("a", "task", &["r1"], "active"),
+                ],
+                "edges": [fixture_edge("e-a", "spawned", "r1", "a")],
+                "omitted_edge_count": 0,
+            });
+            let second = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": null,
+                "nodes": [
+                    fixture_node("r1", "root", &[], "active"),
+                    fixture_node("b", "task", &["r1"], "active"),
+                ],
+                "edges": [fixture_edge("e-b", "spawned", "r1", "b")],
+                "omitted_edge_count": 0,
+            });
+            let third = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": null,
+                "nodes": [
+                    fixture_node("r1", "root", &[], "active"),
+                    fixture_node("c", "task", &["r1"], "active"),
+                ],
+                "edges": [fixture_edge("e-c", "spawned", "r1", "c")],
+                "omitted_edge_count": 0,
+            });
+            let config = json!({
+                "steps": [
+                    {"result": first},
+                    {"result": second},
+                    {"result": third},
+                ]
+            });
+            let (core, _) = connect_fixture(&root, config);
+            let request = NodeGraphRequest::default();
+            let expectation = NodeGraphExpectation {
+                root_node_uuids: vec!["r1".to_owned()],
+                focus_node_uuid: None,
+                worktree_uuid: None,
+            };
+            let mut client = NodeGraphClient::subscribe(&core).unwrap();
+            let older = client.begin_refresh();
+            let current = client.begin_refresh();
+            let older_result = fetch(&core, &request, &expectation);
+            assert_eq!(
+                client.apply(older, older_result),
+                NodeGraphRefreshOutcome::Superseded {
+                    generation: 1,
+                    current_generation: 2,
+                }
+            );
+            let current_result = fetch(&core, &request, &expectation);
+            assert_eq!(
+                client.apply(current, current_result),
+                NodeGraphRefreshOutcome::Applied { generation: 2 }
+            );
+            assert!(client.snapshot().unwrap().node("b").is_some());
+            assert!(client.snapshot().unwrap().node("a").is_none());
+
+            let stale = client.begin_refresh();
+            let latest = client.begin_refresh();
+            assert_eq!(
+                client.apply(stale, Err(anyhow::anyhow!("late failure"))),
+                NodeGraphRefreshOutcome::Superseded {
+                    generation: 3,
+                    current_generation: 4,
+                }
+            );
+            let latest_result = fetch(&core, &request, &expectation);
+            assert_eq!(
+                client.apply(latest, latest_result),
+                NodeGraphRefreshOutcome::Applied { generation: 4 }
+            );
+            assert!(client.snapshot().unwrap().node("c").is_some());
+            drop(core);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+
+        pub(super) fn refresh_failure_scenario() {
+            let root = fixture_dir("failure");
+            let valid = json!({
+                "root_node_uuids": ["r1"],
+                "selected_node_uuid": null,
+                "nodes": [fixture_node("r1", "root", &[], "active")],
+                "edges": [],
+                "omitted_edge_count": 0,
+            });
+            let config = json!({
+                "steps": [
+                    {"result": valid},
+                    {"error": {"code": -32000, "message": "node.graph unavailable"}},
+                ]
+            });
+            let (core, _) = connect_fixture(&root, config);
+            let request = NodeGraphRequest::default();
+            let expectation = NodeGraphExpectation {
+                root_node_uuids: vec!["r1".to_owned()],
+                focus_node_uuid: None,
+                worktree_uuid: None,
+            };
+            let mut client = NodeGraphClient::subscribe(&core).unwrap();
+            assert_eq!(
+                client.refresh(&core, &request, &expectation),
+                NodeGraphRefreshOutcome::Applied { generation: 1 }
+            );
+            match client.refresh(&core, &request, &expectation) {
+                NodeGraphRefreshOutcome::Failed {
+                    generation,
+                    stale,
+                    error,
+                } => {
+                    assert_eq!(generation, 2);
+                    assert!(stale);
+                    assert!(error.contains("node.graph unavailable"), "{error}");
+                }
+                other => panic!("expected a stale failure, got {other:?}"),
+            }
+            assert!(client.has_snapshot());
+            drop(core);
+            let _ = std::fs::remove_dir_all(&root);
+
+            let root = fixture_dir("failure-empty");
+            let config = json!({
+                "steps": [
+                    {"error": {"code": -32000, "message": "node.graph unavailable"}},
+                ]
+            });
+            let (core, _) = connect_fixture(&root, config);
+            let mut client = NodeGraphClient::subscribe(&core).unwrap();
+            match client.refresh(&core, &request, &expectation) {
+                NodeGraphRefreshOutcome::Failed {
+                    generation,
+                    stale,
+                    error,
+                } => {
+                    assert_eq!(generation, 1);
+                    assert!(!stale);
+                    assert!(error.contains("node.graph unavailable"), "{error}");
+                }
+                other => panic!("expected an error, got {other:?}"),
+            }
+            assert!(!client.has_snapshot());
+            drop(core);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 }
