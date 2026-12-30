@@ -2500,6 +2500,9 @@ impl AppWindow {
             for machine in kept() {
                 let Some(name) = machine["name"].as_str() else { continue };
                 let state = machine["state"].as_str().unwrap_or("unavailable");
+                if state != "connected" {
+                    changed |= forget_machine_agents(&mut self.model, name);
+                }
                 let reason = (state != "connected").then(|| machine["why"].as_str().map(str::to_owned).unwrap_or_else(|| match state {
                     "needs_update" => format!("{name} needs a core update; run hc machine update {name}"),
                     "needs_login" => format!("{name} needs login; run hc machine login {name}"),
@@ -2636,6 +2639,7 @@ impl AppWindow {
         let visible: HashSet<String> = self.visible_addresses().into_iter().collect();
         let mut alerts = Vec::new();
         for (addr, rec) in &self.live {
+            if !terminal_connected(addr, &self.documents) { continue; }
             let word = rec.get("status").and_then(Value::as_str).map(str::to_owned);
             let app = rec.get("report").and_then(|r| r.get("app")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
             let looking = visible.contains(addr) && self.window_active;
@@ -6477,6 +6481,16 @@ fn sized(slot: Div, n: &Node, axis: Axis, total_weight: f32) -> Div {
     slot
 }
 
+fn forget_machine_agents(model: &mut Model, machine: &str) -> bool {
+    let before = model.agents.len();
+    model.agents.retain(|address, _| address.split_once('/').is_none_or(|(on, _)| on != machine));
+    before != model.agents.len()
+}
+
+fn terminal_connected(address: &str, documents: &BTreeMap<String, crate::mirror_sync::Slot>) -> bool {
+    address.split_once('/').is_none_or(|(machine, _)| documents.get(machine).is_none_or(|slot| slot.connected))
+}
+
 /// What a terminal runs now (core's `foreground`), else what it started with.
 fn legacy_terminal_core(address: &str, hello: &Value, documents: &BTreeMap<String, crate::mirror_sync::Slot>) -> bool {
     match address.split_once('/') {
@@ -6971,6 +6985,30 @@ mod tests {
         assert_eq!(super::new_space_machine(&json!({}), true, &model), None);
         model.active = Some("remote".into());
         assert_eq!(super::new_space_machine(&json!({}), true, &model).as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn unreachable_machine_agents_clear_until_they_reconnect() {
+        let mut model = crate::model::Model::default();
+        for address in ["remote/t1", "remote-two/t1", "t1"] {
+            model.set_word(address, Some("working".into()), Some("codex".into()), true);
+        }
+        assert!(super::forget_machine_agents(&mut model, "remote"));
+        assert_eq!(model.status("remote/t1"), None);
+        assert_eq!(model.status("remote-two/t1"), Some("working"));
+        assert_eq!(model.status("t1"), Some("working"));
+
+        let mut documents = std::collections::BTreeMap::new();
+        let mut remote = crate::mirror_sync::Slot::default();
+        remote.connection(false, None, Some("remote is unreachable".into()));
+        documents.insert("remote".to_owned(), remote);
+        assert!(!super::terminal_connected("remote/t1", &documents), "the live snapshot cannot restore its agents");
+        assert!(super::terminal_connected("t1", &documents));
+
+        documents.get_mut("remote").unwrap().connection(true, Some(1), None);
+        assert!(super::terminal_connected("remote/t1", &documents));
+        model.set_word("remote/t1", Some("working".into()), Some("codex".into()), true);
+        assert_eq!(model.status("remote/t1"), Some("working"));
     }
 
     #[gpui::test]
