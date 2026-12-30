@@ -101,6 +101,10 @@ pub const COMMANDS: &[Command] = &[
     cmd("task_graph.close", &[], "Close the embedded task graph WebView and stop its tspec host."),
     cmd("task_graph.status", &[], "Report task graph state and a live DOM probe from the embedded WebView."),
     cmd("wiki.open", &[opt("change"), opt("cwd"), opt("source")], "Open the frozen Wiki host page in the embedded WebView panel (change: tspec change id, cwd: repository root, source: task_graph_overlay, multi_view, workspace_block, or app_menu)."),
+    cmd("torcho_viewer.open", &[req("target"), req("correlationId")], "Open a torcho-viewer target through the public host entry, including a Session execution page."),
+    cmd("torcho_viewer.return", &[req("target"), req("correlationId")], "Return from a Session execution page to another torcho-viewer target without touching the frozen Wiki boundary."),
+    cmd("session_execution.switch_root", &[req("pageId"), req("sessionRootNodeUuid"), req("viewRootNodeUuid"), opt("focusNodeUuid"), req("worktreeScope")], "Switch a Session execution page view root and load a new generation from Core."),
+    cmd("session_execution.navigate", &[req("targetWorktree"), req("targetNodeUuid"), req("relationKind"), req("correlationId"), opt("sourcePageId"), opt("targetSessionId")], "Preflight a cross-worktree navigation and open a separate Session execution page in the target scope."),
     cmd("app.check_updates", &[], "Look for a newer Torcho and herdr-core now, even when automatic checks are off."),
     cmd("app.download_update", &[], "Download an available Torcho update and stage it for restart."),
     cmd("app.test_notification", &[], "Send a test system notification now (macOS asks for permission the first time)."),
@@ -148,7 +152,16 @@ pub fn validate_args(c: &Command, args: &Value) -> Result<(), String> {
                 return Err(format!("{}: unknown argument(s): {}; valid arguments: {valid}", c.name, unknown.join(", ")));
             }
             for (key, value) in args {
-                if matches!(key.as_str(), "id" | "pane" | "space" | "terminal" | "target") && !value.is_string() && !value.is_null() {
+                let viewer_target = matches!(c.name, "torcho_viewer.open" | "torcho_viewer.return")
+                    && key == "target";
+                if viewer_target && !value.is_object() && !value.is_null() {
+                    return Err(format!("{}: argument target must be an object (or null to omit it)", c.name));
+                }
+                if !viewer_target
+                    && matches!(key.as_str(), "id" | "pane" | "space" | "terminal" | "target")
+                    && !value.is_string()
+                    && !value.is_null()
+                {
                     return Err(format!("{}: argument {key} must be a string (or null to omit it)", c.name));
                 }
             }
@@ -202,7 +215,20 @@ mod tests {
             assert!(validate_args(c, &Value::Null).is_ok());
             assert!(validate_args(c, &json!({})).is_ok());
             assert!(validate_args(c, &json!(["target"])).is_err());
-            let args: serde_json::Map<String, Value> = c.args.iter().map(|a| (a.name.into(), json!("target"))).collect();
+            let args: serde_json::Map<String, Value> = c
+                .args
+                .iter()
+                .map(|a| {
+                    let value = if matches!(c.name, "torcho_viewer.open" | "torcho_viewer.return")
+                        && a.name == "target"
+                    {
+                        json!({ "view": "session_execution", "pageId": "page-1" })
+                    } else {
+                        json!("target")
+                    };
+                    (a.name.into(), value)
+                })
+                .collect();
             assert!(validate_args(c, &Value::Object(args)).is_ok());
         }
         let close = find("space.close").unwrap();
@@ -223,6 +249,24 @@ mod tests {
             for value in [Value::Null, json!("target")] {
                 assert!(validate_args(c, &json!({arg: value})).is_ok());
             }
+        }
+    }
+
+    #[test]
+    fn viewer_commands_accept_structured_targets() {
+        for name in ["torcho_viewer.open", "torcho_viewer.return"] {
+            let command = find(name).unwrap();
+            assert!(validate_args(command, &json!({
+                "target": { "view": "session_execution", "pageId": "page-1" },
+                "correlationId": "corr-1",
+            })).is_ok());
+            assert!(validate_args(command, &json!({
+                "target": "page-1",
+                "correlationId": "corr-1",
+            })).is_err());
+        }
+        for name in ["session_execution.switch_root", "session_execution.navigate"] {
+            assert!(find(name).is_some());
         }
     }
 

@@ -48,7 +48,7 @@ pub struct NodeGraphRequest {
     pub coordinator_token: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeGraphResult {
     pub root_node_uuids: Vec<String>,
     #[serde(default)]
@@ -58,7 +58,7 @@ pub struct NodeGraphResult {
     pub omitted_edge_count: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeGraphNodeView {
     pub node_uuid: String,
     pub handle: String,
@@ -80,7 +80,7 @@ pub struct NodeGraphNodeView {
     pub command: Option<NodeGraphCommandView>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeGraphCommandView {
     pub ended: bool,
     #[serde(default)]
@@ -163,7 +163,7 @@ impl EdgeKind {
 }
 
 // Matches torcho-core RuntimeEdge, which enforces deny_unknown_fields.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeEdge {
     pub edge_uuid: String,

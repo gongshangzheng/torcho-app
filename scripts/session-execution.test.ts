@@ -827,6 +827,7 @@ async function loadSessionExecutionView(
     "theme",
     "openSessionPage",
     "applyGraphResult",
+    "dispatchSessionPageEvent",
     "switchViewRoot",
     "selectBreadcrumb",
     "validateResearchReference",
@@ -845,6 +846,7 @@ async function loadSessionExecutionView(
     () => themeColors,
     openSessionPage,
     applyGraphResult,
+    dispatchSessionPageEvent,
     switchViewRoot,
     selectBreadcrumb,
     validateResearchReference,
@@ -943,7 +945,32 @@ test("session-execution page renders scope, breadcrumbs, and guarded navigation"
         targetNodeUuid: "t",
         relationKind: "handed_off_to",
         correlationId: "corr-1",
+        sourcePageId: "page-1",
+        targetSessionId: "session-1",
       },
     },
   ]);
+});
+
+test("session-execution mod preserves host view root and stale state", async () => {
+  const view = await loadSessionExecutionView(
+    {
+      ...identity(),
+      snapshot: sampleRaw(),
+      viewRootNodeUuid: "c1",
+      viewFocusNodeUuid: "c1",
+      pageState: "stale",
+      error: {
+        code: "projection_unavailable",
+        message: "Core projection is stale",
+      },
+    },
+    () => {},
+  );
+  const tree = view.render();
+  const text = textOf(tree);
+  expect(text).toContain("stale · non-live");
+  expect(text).toContain("View root: c1");
+  expect(findById(tree, "session-breadcrumb-c1")).toBeDefined();
+  expect(text).toContain("projection_unavailable");
 });

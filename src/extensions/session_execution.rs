@@ -100,6 +100,9 @@ pub enum SessionExecutionError {
     LegacyOverlayForbidden {
         command: String,
     },
+    UnsupportedViewerTarget {
+        view: String,
+    },
     FrozenWikiOverwriteForbidden,
     ViewerTargetMismatch,
     ConnectionLost,
@@ -134,6 +137,7 @@ impl SessionExecutionError {
             Self::ResearchScopeMismatch { .. } => "scope_mismatch",
             Self::ResearchProjectionUnavailable => "projection_unavailable",
             Self::LegacyOverlayForbidden { .. } => "legacy_overlay_forbidden",
+            Self::UnsupportedViewerTarget { .. } => "invalid_request",
             Self::FrozenWikiOverwriteForbidden => "frozen_wiki_overwrite_forbidden",
             Self::ViewerTargetMismatch => "viewer_target_mismatch",
             Self::ConnectionLost => "connection_lost",
@@ -280,6 +284,9 @@ impl fmt::Display for SessionExecutionError {
                 f,
                 "legacy task graph overlay command {command} is not a Session execution page entry"
             ),
+            Self::UnsupportedViewerTarget { view } => {
+                write!(f, "unknown torcho-viewer target view {view}")
+            }
             Self::FrozenWikiOverwriteForbidden => {
                 write!(
                     f,
@@ -535,6 +542,19 @@ impl SessionPageSnapshot {
             hidden_cross_edge_count: self.graph.hidden_cross_edge_count,
             core_omitted_edge_count: self.graph.core_omitted_edge_count,
             total_hidden_edge_count: self.graph.hidden_edge_count(),
+        }
+    }
+
+    pub fn node_graph_result(&self) -> NodeGraphResult {
+        NodeGraphResult {
+            root_node_uuids: self.graph.root_node_uuids.clone(),
+            selected_node_uuid: self.graph.selected_node_uuid.clone(),
+            nodes: self.graph.nodes.clone(),
+            edges: self.graph.visible_edges().cloned().collect(),
+            omitted_edge_count: self
+                .graph
+                .core_omitted_edge_count
+                .saturating_add(self.graph.hidden_cross_edge_count),
         }
     }
 }
@@ -1180,6 +1200,10 @@ impl WorktreeAccessSet {
     pub fn is_empty(&self) -> bool {
         self.authorized_worktrees.is_empty()
     }
+
+    pub fn uuids(&self) -> impl Iterator<Item = &String> + '_ {
+        self.authorized_worktrees.iter()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1594,6 +1618,69 @@ pub enum TorchoViewerTarget {
 }
 
 impl TorchoViewerTarget {
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, SessionExecutionError> {
+        let Some(view) = value.get("view").and_then(serde_json::Value::as_str) else {
+            return Err(SessionExecutionError::InvalidNavigationRequest { field: "view" });
+        };
+        let required = |field: &'static str| {
+            value
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .ok_or(SessionExecutionError::InvalidNavigationRequest { field })
+        };
+        let optional = |field: &'static str| match value.get(field) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(value)) if !value.trim().is_empty() => {
+                Ok(Some(value.trim().to_owned()))
+            }
+            Some(_) => Err(SessionExecutionError::InvalidNavigationRequest { field }),
+        };
+        match view {
+            "change" => Ok(Self::Change {
+                change_id: required("changeId")?,
+            }),
+            "frozen_wiki" => Ok(Self::FrozenWiki {
+                change_id: required("changeId")?,
+            }),
+            "session_execution" => {
+                if value
+                    .get("pageId")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|page_id| !page_id.trim().is_empty())
+                {
+                    return Ok(Self::SessionExecution {
+                        page_id: required("pageId")?,
+                    });
+                }
+                Ok(Self::SessionExecutionFocus {
+                    session_id: required("sessionId")?,
+                    root_node_uuid: required("rootNodeUuid")?,
+                    worktree_scope: required("worktreeScope")?,
+                    focus_node_uuid: required("focusNodeUuid")?,
+                })
+            }
+            "research_question" => Ok(Self::ResearchQuestion {
+                scope: required("scope")?,
+                version: required("version")?,
+                focus_uuid: optional("focusUuid")?,
+            }),
+            "research_knowledge" => Ok(Self::ResearchKnowledge {
+                scope: required("scope")?,
+                version: required("version")?,
+                focus_uuid: optional("focusUuid")?,
+            }),
+            "research_execution" => Ok(Self::ResearchExecution {
+                page_id: required("pageId")?,
+            }),
+            other => Err(SessionExecutionError::UnsupportedViewerTarget {
+                view: other.to_owned(),
+            }),
+        }
+    }
+
     pub fn domain(&self) -> ViewDomain {
         match self {
             Self::Change { .. } => ViewDomain::TaskGraph,
@@ -2537,6 +2624,64 @@ mod tests {
     }
 
     #[test]
+    fn close_page_from_loading_refreshing_stale_and_error_disposes_once() {
+        let snapshot = SessionPage::open(identity("snapshot-page", "r", "wt-a"))
+            .unwrap()
+            .view
+            .build_snapshot(sample_graph())
+            .unwrap();
+
+        let loading = SessionPage::open(identity("loading", "r", "wt-a")).unwrap();
+
+        let mut refreshing = SessionPage::open(identity("refreshing", "r", "wt-a")).unwrap();
+        refreshing
+            .handle(SessionPageEvent::SnapshotOk {
+                generation: 1,
+                snapshot: snapshot.clone(),
+            })
+            .unwrap();
+        refreshing
+            .handle(SessionPageEvent::ScopeOrGraphChanged)
+            .unwrap();
+
+        let mut stale = SessionPage::open(identity("stale", "r", "wt-a")).unwrap();
+        stale
+            .handle(SessionPageEvent::SnapshotOk {
+                generation: 1,
+                snapshot: snapshot.clone(),
+            })
+            .unwrap();
+        stale.handle(SessionPageEvent::ConnectionLost).unwrap();
+
+        let mut error = SessionPage::open(identity("error", "r", "wt-a")).unwrap();
+        error
+            .handle(SessionPageEvent::LoadFailed {
+                generation: 1,
+                error: SessionExecutionError::ConnectionLost,
+            })
+            .unwrap();
+
+        for (mut page, effect) in [
+            (loading, SessionPageEffect::CancelAndDispose),
+            (refreshing, SessionPageEffect::CancelAndDispose),
+            (stale, SessionPageEffect::DisposeSubscriptions),
+            (error, SessionPageEffect::DisposeSubscriptions),
+        ] {
+            assert_eq!(page.handle(SessionPageEvent::ClosePage), Ok(effect));
+            assert_eq!(page.fsm.state(), SessionPageState::Closed);
+            assert_eq!(
+                page.handle(SessionPageEvent::Dispose),
+                Ok(SessionPageEffect::Finish)
+            );
+            assert!(page.fsm.is_disposed());
+            assert_eq!(
+                page.handle(SessionPageEvent::Dispose),
+                Err(SessionExecutionError::AlreadyDisposed)
+            );
+        }
+    }
+
+    #[test]
     fn node_graph_event_actions_map_to_page_fsm_events() {
         assert_eq!(
             session_event_for_node_graph_action(
@@ -2701,6 +2846,36 @@ mod tests {
         assert_eq!(
             registry.page(&page_b).unwrap().view_state,
             SessionPageViewState::default()
+        );
+    }
+
+    #[test]
+    fn snapshot_round_trips_to_a_valid_dangling_free_node_graph_result() {
+        let snapshot = SessionPage::open(identity("page-1", "r", "wt-a"))
+            .unwrap()
+            .view
+            .build_snapshot(sample_graph())
+            .unwrap();
+        let raw = snapshot.node_graph_result();
+        let value = serde_json::to_value(&raw).unwrap();
+        let round_trip: NodeGraphResult = serde_json::from_value(value).unwrap();
+        let graph = validate_snapshot(
+            round_trip,
+            &NodeGraphExpectation {
+                root_node_uuids: vec!["r".to_owned()],
+                focus_node_uuid: None,
+                worktree_uuid: Some("wt-a".to_owned()),
+            },
+        )
+        .unwrap();
+        assert_eq!(graph.visible_edges().count(), snapshot.graph.visible_edges().count());
+        assert!(graph.visible_edges().all(|edge| {
+            graph.node(&edge.from_node_uuid).is_some()
+                && graph.node(&edge.to_node_uuid).is_some()
+        }));
+        assert_eq!(
+            graph.hidden_edge_count(),
+            snapshot.graph.hidden_edge_count()
         );
     }
 
@@ -3057,5 +3232,414 @@ mod tests {
         assert!(ViewDomain::ResearchExecution.consumes_runtime_node_graph());
         assert!(!ViewDomain::TaskGraph.consumes_runtime_node_graph());
         assert!(ViewDomain::ResearchQuestion.is_research());
+    }
+
+    #[test]
+    fn viewer_targets_round_trip_through_json_and_reject_unknown_views() {
+        for target in [
+            TorchoViewerTarget::Change {
+                change_id: "demo".to_owned(),
+            },
+            TorchoViewerTarget::FrozenWiki {
+                change_id: "demo".to_owned(),
+            },
+            TorchoViewerTarget::SessionExecution {
+                page_id: "page-1".to_owned(),
+            },
+            TorchoViewerTarget::SessionExecutionFocus {
+                session_id: "session-1".to_owned(),
+                root_node_uuid: "root-1".to_owned(),
+                worktree_scope: "wt-a".to_owned(),
+                focus_node_uuid: "node-1".to_owned(),
+            },
+            TorchoViewerTarget::ResearchQuestion {
+                scope: "research-1".to_owned(),
+                version: "1".to_owned(),
+                focus_uuid: Some("question-1".to_owned()),
+            },
+            TorchoViewerTarget::ResearchKnowledge {
+                scope: "research-1".to_owned(),
+                version: "1".to_owned(),
+                focus_uuid: None,
+            },
+            TorchoViewerTarget::ResearchExecution {
+                page_id: "research-page-1".to_owned(),
+            },
+        ] {
+            assert_eq!(TorchoViewerTarget::from_json(&target.to_json()), Ok(target));
+        }
+        assert_eq!(
+            TorchoViewerTarget::from_json(&json!({"view": "legacy"})),
+            Err(SessionExecutionError::UnsupportedViewerTarget {
+                view: "legacy".to_owned(),
+            })
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dual_worktree_core_fixture_enforces_host_preflight_and_server_filtering() {
+        const CHILD: &str = "TORCHO_APP_SESSION_EXECUTION_FIXTURE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "extensions::session_execution::tests::dual_worktree_core_fixture_enforces_host_preflight_and_server_filtering",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        fixture::dual_worktree_scenario();
+    }
+
+    #[cfg(unix)]
+    mod fixture {
+        use super::*;
+        use crate::extensions::session_graph::NODE_GRAPH_METHOD;
+        use crate::hc::Core;
+        use serde_json::{Value, json};
+        use std::path::{Path, PathBuf};
+
+        const FIXTURE: &str = r#"import json
+import struct
+import sys
+
+def read_exact(count):
+    data = b""
+    while len(data) < count:
+        chunk = sys.stdin.buffer.read(count - len(data))
+        if not chunk:
+            return None
+        data += chunk
+    return data
+
+def read_frame():
+    header = read_exact(9)
+    if header is None:
+        return None
+    channel, kind, length = struct.unpack("<IBI", header)
+    payload = read_exact(length) if length else b""
+    if payload is None:
+        return None
+    return channel, kind, payload
+
+def write_frame(channel, kind, payload):
+    sys.stdout.buffer.write(struct.pack("<IBI", channel, kind, len(payload)) + payload)
+    sys.stdout.buffer.flush()
+
+hello = json.loads(sys.stdin.buffer.readline())
+sys.stdout.buffer.write((json.dumps({
+    "jsonrpc": "2.0",
+    "id": hello.get("id", 0),
+    "result": {"generation": 1, "version": "fixture", "features": ["framed"]},
+}) + "\n").encode())
+sys.stdout.buffer.flush()
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    config = json.load(handle)
+allowed = set(config["allowed_worktrees"])
+nodes = config["nodes"]
+edges = config["edges"]
+with open(config["log"], "a", encoding="utf-8") as log:
+    while True:
+        frame = read_frame()
+        if frame is None:
+            break
+        channel, kind, payload = frame
+        if channel != 0 or kind != 0:
+            continue
+        message = json.loads(payload)
+        if message.get("method") != "node.graph":
+            reply = {
+                "jsonrpc": "2.0",
+                "id": message.get("id"),
+                "error": {"code": -32601, "message": "unknown method"},
+            }
+            write_frame(0, 0, (json.dumps(reply) + "\n").encode())
+            continue
+        params = message.get("params", {})
+        log.write(json.dumps(params) + "\n")
+        log.flush()
+        worktree = params.get("worktree_uuid")
+        if worktree not in allowed:
+            reply = {
+                "jsonrpc": "2.0",
+                "id": message["id"],
+                "error": {
+                    "code": -32001,
+                    "message": f"authorization_missing: worktree {worktree} is not authorized",
+                },
+            }
+            write_frame(0, 0, (json.dumps(reply) + "\n").encode())
+            continue
+        visible = [node for node in nodes if node.get("worktree_uuid") == worktree]
+        visible_ids = {node["node_uuid"] for node in visible}
+        visible_edges = [
+            edge
+            for edge in edges
+            if edge["from_node_uuid"] in visible_ids and edge["to_node_uuid"] in visible_ids
+        ]
+        roots = [
+            node["node_uuid"]
+            for node in visible
+            if not node.get("parent_node_uuids")
+        ]
+        selected = params.get("node_id")
+        if selected not in visible_ids:
+            selected = None
+        result = {
+            "root_node_uuids": roots,
+            "selected_node_uuid": selected,
+            "nodes": visible,
+            "edges": visible_edges,
+            "omitted_edge_count": 0,
+        }
+        reply = {"jsonrpc": "2.0", "id": message["id"], "result": result}
+        write_frame(0, 0, (json.dumps(reply) + "\n").encode())
+"#;
+
+        fn fixture_dir(label: &str) -> PathBuf {
+            let root = std::env::temp_dir().join(format!(
+                "torcho-app-session-execution-{label}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            root
+        }
+
+        fn sh_quote(path: &Path) -> String {
+            format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+        }
+
+        fn connect_fixture(
+            root: &Path,
+            allowed_worktrees: &[&str],
+        ) -> (std::sync::Arc<Core>, PathBuf) {
+            let script = root.join("fixture.py");
+            std::fs::write(&script, FIXTURE).unwrap();
+            let log = root.join("requests.log");
+            let config = json!({
+                "allowed_worktrees": allowed_worktrees,
+                "nodes": [
+                    fixture_node("ra", "root", &[], "wt-a"),
+                    fixture_node("a1", "task", &["ra"], "wt-a"),
+                    fixture_node("rb", "root", &[], "wt-b"),
+                    fixture_node("b1", "task", &["rb"], "wt-b"),
+                ],
+                "edges": [
+                    fixture_edge("ea", "spawned", "ra", "a1"),
+                    fixture_edge("eb", "spawned", "rb", "b1"),
+                    fixture_edge("cross", "handed_off_to", "a1", "b1"),
+                ],
+                "log": log.to_string_lossy().into_owned(),
+            });
+            let config_path = root.join("scenario.json");
+            std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+            let launcher = root.join("hc");
+            let launch = format!(
+                "#!/bin/sh\nexec python3 {} {}\n",
+                sh_quote(&script),
+                sh_quote(&config_path)
+            );
+            std::fs::write(&launcher, launch).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::core_bin::use_core(launcher);
+            (Core::connect().unwrap(), log)
+        }
+
+        fn fixture_node(
+            uuid: &str,
+            kind: &str,
+            parents: &[&str],
+            worktree: &str,
+        ) -> Value {
+            json!({
+                "node_uuid": uuid,
+                "handle": format!("h-{uuid}"),
+                "node_kind": kind,
+                "title": format!("title {uuid}"),
+                "summary": "",
+                "state": "active",
+                "attempt": 1,
+                "revision": 1,
+                "worktree_uuid": worktree,
+                "parent_node_uuids": parents,
+            })
+        }
+
+        fn fixture_edge(uuid: &str, kind: &str, from: &str, to: &str) -> Value {
+            json!({
+                "edge_uuid": uuid,
+                "kind": kind,
+                "from_node_uuid": from,
+                "to_node_uuid": to,
+                "created_ms": 1,
+                "origin": "core",
+            })
+        }
+
+        fn fetch_raw(core: &Core, request: &NodeGraphRequest) -> anyhow::Result<NodeGraphResult> {
+            let response = core.call(NODE_GRAPH_METHOD, serde_json::to_value(request)?)?;
+            Ok(serde_json::from_value(response)?)
+        }
+
+        fn request_log(path: &Path) -> Vec<Value> {
+            std::fs::read_to_string(path)
+                .unwrap_or_default()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
+        }
+
+        fn request(node_id: &str, session_id: &str, worktree: &str) -> NodeGraphRequest {
+            NodeGraphRequest {
+                node_id: Some(node_id.to_owned()),
+                session_uuid: Some(session_id.to_owned()),
+                worktree_uuid: Some(worktree.to_owned()),
+                ..NodeGraphRequest::default()
+            }
+        }
+
+        fn expectation(root: &str, focus: Option<&str>, worktree: &str) -> NodeGraphExpectation {
+            NodeGraphExpectation {
+                root_node_uuids: vec![root.to_owned()],
+                focus_node_uuid: focus.map(str::to_owned),
+                worktree_uuid: Some(worktree.to_owned()),
+            }
+        }
+
+        pub(super) fn dual_worktree_scenario() {
+            let root = fixture_dir("allowed");
+            let (core, log) = connect_fixture(&root, &["wt-a", "wt-b"]);
+            let mut registry = SessionPageRegistry::new();
+            registry
+                .open_page(identity("source-page", "ra", "wt-a"))
+                .unwrap();
+            let source_request = request("ra", "session-1", "wt-a");
+            let source_raw = fetch_raw(&core, &source_request).unwrap();
+            let source_graph =
+                validate_snapshot(source_raw, &expectation("ra", None, "wt-a")).unwrap();
+            registry
+                .page_mut("source-page")
+                .unwrap()
+                .apply_graph(1, source_graph)
+                .unwrap();
+
+            let mut access = WorktreeAccessSet::from_uuids(vec!["wt-a".to_owned()]);
+            let navigation = CrossWorktreeNavigationRequest {
+                target_worktree: "wt-b".to_owned(),
+                target_node_uuid: "b1".to_owned(),
+                relation_kind: EdgeKind::HandedOffTo,
+                correlation_id: "corr-1".to_owned(),
+            };
+            let before_blocked = request_log(&log).len();
+            assert_eq!(
+                authorize_cross_worktree(
+                    "source-page",
+                    "session-2",
+                    &navigation,
+                    &access
+                ),
+                Err(SessionExecutionError::AuthorizationMissing {
+                    target_worktree: "wt-b".to_owned(),
+                })
+            );
+            assert_eq!(
+                request_log(&log).len(),
+                before_blocked,
+                "host preflight must reject before issuing a Core RPC"
+            );
+
+            access.insert("wt-b");
+            let query =
+                authorize_cross_worktree("source-page", "session-2", &navigation, &access)
+                    .unwrap();
+            let target_raw = fetch_raw(&core, &query.node_graph_request()).unwrap();
+            assert!(
+                target_raw
+                    .nodes
+                    .iter()
+                    .all(|node| node.worktree_uuid.as_deref() == Some("wt-b"))
+            );
+            assert_eq!(
+                target_raw
+                    .nodes
+                    .iter()
+                    .map(|node| node.node_uuid.as_str())
+                    .collect::<Vec<_>>(),
+                ["rb", "b1"]
+            );
+            let opened = open_target_scope_page(&mut registry, &query, target_raw).unwrap();
+            assert_ne!(opened.page_id, "source-page");
+            assert_eq!(opened.worktree_scope, "wt-b");
+            assert_eq!(opened.root_node_uuid, "rb");
+            assert_eq!(opened.focus_node_uuid, "b1");
+            assert!(
+                opened
+                    .snapshot
+                    .graph
+                    .nodes
+                    .iter()
+                    .all(|node| node.worktree_uuid.as_deref() == Some("wt-b"))
+            );
+            assert_eq!(
+                registry
+                    .page("source-page")
+                    .unwrap()
+                    .fsm
+                    .snapshot()
+                    .unwrap()
+                    .graph
+                    .nodes
+                    .iter()
+                    .map(|node| node.node_uuid.as_str())
+                    .collect::<Vec<_>>(),
+                ["ra", "a1"],
+                "the target page must not merge into or replace the source snapshot"
+            );
+            assert_eq!(registry.page_count(), 2);
+            let requests = request_log(&log);
+            assert_eq!(
+                requests.last().unwrap(),
+                &json!({
+                    "node_id": "b1",
+                    "session_uuid": "session-2",
+                    "worktree_uuid": "wt-b",
+                })
+            );
+            drop(core);
+            let _ = std::fs::remove_dir_all(&root);
+
+            let root = fixture_dir("core-denied");
+            let (core, _) = connect_fixture(&root, &["wt-a"]);
+            let access =
+                WorktreeAccessSet::from_uuids(vec!["wt-a".to_owned(), "wt-b".to_owned()]);
+            let query =
+                authorize_cross_worktree("source-page", "session-2", &navigation, &access)
+                    .unwrap();
+            let error = fetch_raw(&core, &query.node_graph_request()).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("authorization_missing"),
+                "{error:#}"
+            );
+            let mut registry = SessionPageRegistry::new();
+            registry
+                .open_page(identity("source-page", "ra", "wt-a"))
+                .unwrap();
+            assert_eq!(registry.page_count(), 1);
+            drop(core);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 }

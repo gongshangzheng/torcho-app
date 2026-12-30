@@ -5,6 +5,15 @@
 //! anything: keys, mods, menus and agents all run them.
 
 use crate::hc::Core;
+use crate::extensions::session_execution::{
+    CrossWorktreeNavigationRequest, SessionExecutionError, SessionPageIdentity,
+    SessionPageRegistry, SessionPageState, TorchoViewerTarget, ViewerSlot,
+    WorktreeAccessSet, authorize_cross_worktree, open_target_scope_page,
+};
+use crate::extensions::session_graph::{
+    EdgeKind, NODE_GRAPH_METHOD, NodeGraphExpectation, NodeGraphRequest, NodeGraphResult,
+    validate_snapshot,
+};
 mod corners;
 mod floats;
 mod movable;
@@ -806,6 +815,11 @@ pub struct AppWindow {
     update_status: String,
     /// The embedded task graph / frozen Wiki host panel state machine and session.
     task_graph: crate::extensions::task_graph_host::TaskGraphPanel,
+    session_pages: SessionPageRegistry,
+    session_worktree_access: WorktreeAccessSet,
+    active_session_page: Option<String>,
+    viewer_slot: Option<ViewerSlot>,
+    viewer_return_target: Option<TorchoViewerTarget>,
     focus: FocusHandle,
     _tasks: Vec<Task<()>>,
     /// Gives the keyboard back when what had it leaves the screen (`restore_focus`).
@@ -929,6 +943,11 @@ impl AppWindow {
             task_graph: crate::extensions::task_graph_host::TaskGraphPanel::new(
                 crate::core_bin::pinned_task_graph_core(),
             ),
+            session_pages: SessionPageRegistry::new(),
+            session_worktree_access: WorktreeAccessSet::default(),
+            active_session_page: None,
+            viewer_slot: None,
+            viewer_return_target: None,
             focus: cx.focus_handle(),
             _tasks: Vec::new(),
             _focus_lost: None,
@@ -4627,6 +4646,18 @@ impl AppWindow {
                 };
                 self.open_wiki_command(a, source, window, cx);
             }
+            "torcho_viewer.open" | "torcho_viewer.return" => {
+                self.torcho_viewer_command(name == "torcho_viewer.return", a, window, cx);
+                return;
+            }
+            "session_execution.switch_root" => {
+                self.switch_session_root_command(a, window, cx);
+                return;
+            }
+            "session_execution.navigate" => {
+                self.navigate_session_page_command(a, window, cx);
+                return;
+            }
             "task_graph.close" => {
                 let closed = self.task_graph.close();
                 self.answer(Ok(json!({
@@ -6109,6 +6140,534 @@ impl AppWindow {
         } else if let Some(parent) = self.find_node_mut(&container) {
             resize(parent);
         }
+    }
+
+    fn session_arg(
+        args: &Value,
+        key: &'static str,
+    ) -> Result<String, SessionExecutionError> {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .ok_or(SessionExecutionError::InvalidNavigationRequest { field: key })
+    }
+
+    fn fail_session(&mut self, error: SessionExecutionError) {
+        let mut reply = error.to_json();
+        reply["error"] = json!(error.to_string());
+        self.reply = Some(reply);
+    }
+
+    fn session_snapshot_json(&self, page_id: &str) -> Value {
+        self.session_pages
+            .page(page_id)
+            .and_then(|page| page.fsm.snapshot())
+            .and_then(|snapshot| serde_json::to_value(snapshot.node_graph_result()).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    fn session_page_json(&self, page_id: &str) -> Value {
+        let Some(page) = self.session_pages.page(page_id) else {
+            return SessionExecutionError::MissingPage {
+                page_id: page_id.to_owned(),
+            }
+            .to_json();
+        };
+        let identity = page.fsm.identity();
+        json!({
+            "ok": true,
+            "pageId": page_id,
+            "sessionId": identity.session_id,
+            "rootNodeUuid": identity.root_node_uuid,
+            "worktreeScope": identity.worktree_scope,
+            "viewRootNodeUuid": page.view.view_root_node_uuid,
+            "focusNodeUuid": page.view.focus_node_uuid,
+            "state": page.fsm.state().as_str(),
+            "generation": page.fsm.generation(),
+            "snapshot": self.session_snapshot_json(page_id),
+            "error": page.fsm.error().map(SessionExecutionError::to_json),
+        })
+    }
+
+    fn open_session_page_overlay(
+        &mut self,
+        page_id: &str,
+        snapshot: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.session_pages.page(page_id) else {
+            return;
+        };
+        let identity = page.fsm.identity().clone();
+        let view_root_node_uuid = page.view.view_root_node_uuid.clone();
+        let view_focus_node_uuid = page.view.focus_node_uuid.clone();
+        let page_state = page.fsm.state().as_str();
+        let page_error = page.fsm.error().map(SessionExecutionError::to_json);
+        let authorized_worktrees: Vec<String> =
+            self.session_worktree_access.uuids().cloned().collect();
+        let viewer_target = self
+            .viewer_return_target
+            .as_ref()
+            .map(TorchoViewerTarget::to_json)
+            .or_else(|| {
+                self.task_graph
+                    .is_visible()
+                    .then(|| {
+                        self.task_graph
+                            .fsm
+                            .change()
+                            .map(|change| json!({"view": "change", "changeId": change}))
+                    })
+                    .flatten()
+            });
+        let props = json!({
+            "pageId": identity.page_id,
+            "sessionId": identity.session_id,
+            "rootNodeUuid": identity.root_node_uuid,
+            "worktreeScope": identity.worktree_scope,
+            "focusNodeUuid": identity.focus_node_uuid,
+            "viewRootNodeUuid": view_root_node_uuid,
+            "viewFocusNodeUuid": view_focus_node_uuid,
+            "pageState": page_state,
+            "error": page_error,
+            "snapshot": snapshot,
+            "authorizedWorktrees": authorized_worktrees,
+            "viewerTarget": viewer_target,
+        });
+        self.open_overlay(
+            format!("session-execution-{page_id}"),
+            json!({
+                "kind": "window",
+                "mod": "session-execution",
+                "key": format!("session-execution:{page_id}"),
+                "width": 960,
+                "height": 720,
+                "props": props,
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn enter_viewer_target(
+        &mut self,
+        target: &TorchoViewerTarget,
+    ) -> Result<(), SessionExecutionError> {
+        if let Some(slot) = self.viewer_slot.as_mut() {
+            slot.open(target)?;
+        } else {
+            let mut slot = ViewerSlot::new(target.domain());
+            slot.open(target)?;
+            self.viewer_slot = Some(slot);
+        }
+        Ok(())
+    }
+
+    fn viewer_target_allowed(
+        &self,
+        target: &TorchoViewerTarget,
+    ) -> Result<(), SessionExecutionError> {
+        if let Some(slot) = self.viewer_slot {
+            let mut probe = slot;
+            probe.open(target)?;
+        }
+        Ok(())
+    }
+
+    fn fetch_node_graph_raw(
+        &self,
+        request: &NodeGraphRequest,
+    ) -> Result<(NodeGraphResult, Value), SessionExecutionError> {
+        let params = serde_json::to_value(request).map_err(|error| {
+            SessionExecutionError::TargetProjectionRejected {
+                reason: error.to_string(),
+            }
+        })?;
+        let response = self.core.call(NODE_GRAPH_METHOD, params).map_err(|error| {
+            SessionExecutionError::TargetProjectionRejected {
+                reason: format!("{error:#}"),
+            }
+        })?;
+        let raw = serde_json::from_value(response.clone()).map_err(|error| {
+            SessionExecutionError::TargetProjectionRejected {
+                reason: error.to_string(),
+            }
+        })?;
+        Ok((raw, response))
+    }
+
+    fn load_session_focus_page(
+        &mut self,
+        session_id: String,
+        root_node_uuid: String,
+        worktree_scope: String,
+        focus_node_uuid: String,
+    ) -> Result<(String, Value), SessionExecutionError> {
+        let page_id = self.session_pages.allocate_page_id();
+        self.session_pages.open_page(SessionPageIdentity {
+            page_id: page_id.clone(),
+            session_id: session_id.clone(),
+            root_node_uuid: root_node_uuid.clone(),
+            worktree_scope: worktree_scope.clone(),
+            focus_node_uuid: Some(focus_node_uuid.clone()),
+        })?;
+        let request = NodeGraphRequest {
+            node_id: Some(focus_node_uuid.clone()),
+            session_uuid: Some(session_id),
+            worktree_uuid: Some(worktree_scope.clone()),
+            ..NodeGraphRequest::default()
+        };
+        let expectation = NodeGraphExpectation {
+            root_node_uuids: vec![root_node_uuid],
+            focus_node_uuid: Some(focus_node_uuid),
+            worktree_uuid: Some(worktree_scope.clone()),
+        };
+        let (raw, raw_json) = match self.fetch_node_graph_raw(&request) {
+            Ok(result) => result,
+            Err(error) => {
+                let page = self
+                    .session_pages
+                    .page_mut(&page_id)
+                    .ok_or_else(|| SessionExecutionError::MissingPage {
+                        page_id: page_id.clone(),
+                    })?;
+                let _ = page.fail_graph(1, error.clone());
+                return Err(error);
+            }
+        };
+        let graph = match validate_snapshot(raw, &expectation) {
+            Ok(graph) => graph,
+            Err(error) => {
+                let error = SessionExecutionError::TargetProjectionRejected {
+                    reason: error.to_string(),
+                };
+                let page = self
+                    .session_pages
+                    .page_mut(&page_id)
+                    .ok_or_else(|| SessionExecutionError::MissingPage {
+                        page_id: page_id.clone(),
+                    })?;
+                let _ = page.fail_graph(1, error.clone());
+                return Err(error);
+            }
+        };
+        let page = self
+            .session_pages
+            .page_mut(&page_id)
+            .ok_or_else(|| SessionExecutionError::MissingPage {
+                page_id: page_id.clone(),
+            })?;
+        page.apply_graph(1, graph)?;
+        if page.fsm.state() != SessionPageState::Ready {
+            return Err(page.fsm.error().cloned().unwrap_or(
+                SessionExecutionError::TargetProjectionRejected {
+                    reason: "Session execution projection did not become ready".to_owned(),
+                },
+            ));
+        }
+        self.session_worktree_access.insert(worktree_scope);
+        Ok((page_id, raw_json))
+    }
+
+    fn torcho_viewer_command(
+        &mut self,
+        return_only: bool,
+        args: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let correlation_id = match Self::session_arg(args, "correlationId") {
+            Ok(value) => value,
+            Err(error) => return self.fail_session(error),
+        };
+        let Some(raw_target) = args.get("target") else {
+            return self.fail_session(SessionExecutionError::InvalidNavigationRequest {
+                field: "target",
+            });
+        };
+        let target = match TorchoViewerTarget::from_json(raw_target) {
+            Ok(target) => target,
+            Err(error) => return self.fail_session(error),
+        };
+        if return_only && target.domain().as_str() == "session_execution" {
+            return self.fail_session(SessionExecutionError::ViewerTargetMismatch);
+        }
+        match &target {
+            TorchoViewerTarget::ResearchQuestion { .. }
+            | TorchoViewerTarget::ResearchKnowledge { .. }
+            | TorchoViewerTarget::ResearchExecution { .. } => {
+                return self.fail_session(SessionExecutionError::ResearchProjectionUnavailable);
+            }
+            _ => {}
+        }
+        if let Err(error) = self.viewer_target_allowed(&target) {
+            return self.fail_session(error);
+        }
+        match &target {
+            TorchoViewerTarget::Change { change_id }
+            | TorchoViewerTarget::FrozenWiki { change_id } => {
+                if let Err(error) = self.enter_viewer_target(&target) {
+                    return self.fail_session(error);
+                }
+                self.viewer_return_target = Some(target.clone());
+                if return_only
+                    && let Some(page_id) = self.active_session_page.take()
+                {
+                    self.close_overlay(&format!("session-execution-{page_id}"), window, cx);
+                }
+                self.open_wiki_command(
+                    &json!({ "change": change_id }),
+                    crate::extensions::task_graph_host::WikiEntrySource::MultiView,
+                    window,
+                    cx,
+                );
+                return;
+            }
+            TorchoViewerTarget::SessionExecution { page_id } => {
+                if self.session_pages.page(page_id).is_none() {
+                    return self.fail_session(SessionExecutionError::MissingPage {
+                        page_id: page_id.clone(),
+                    });
+                }
+                if let Err(error) = self.enter_viewer_target(&target) {
+                    return self.fail_session(error);
+                }
+                self.active_session_page = Some(page_id.clone());
+                let snapshot = self.session_snapshot_json(page_id);
+                self.open_session_page_overlay(page_id, snapshot, window, cx);
+                let mut reply = self.session_page_json(page_id);
+                reply["correlationId"] = json!(correlation_id);
+                self.answer(Ok(reply));
+                cx.notify();
+                return;
+            }
+            TorchoViewerTarget::SessionExecutionFocus {
+                session_id,
+                root_node_uuid,
+                worktree_scope,
+                focus_node_uuid,
+            } => {
+                let (page_id, raw_json) = match self.load_session_focus_page(
+                    session_id.clone(),
+                    root_node_uuid.clone(),
+                    worktree_scope.clone(),
+                    focus_node_uuid.clone(),
+                ) {
+                    Ok(page) => page,
+                    Err(error) => return self.fail_session(error),
+                };
+                if let Err(error) = self.enter_viewer_target(&target) {
+                    return self.fail_session(error);
+                }
+                self.active_session_page = Some(page_id.clone());
+                self.open_session_page_overlay(&page_id, raw_json, window, cx);
+                let mut reply = self.session_page_json(&page_id);
+                reply["correlationId"] = json!(correlation_id);
+                self.answer(Ok(reply));
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+    }
+
+    fn switch_session_root_command(
+        &mut self,
+        args: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page_id = match Self::session_arg(args, "pageId") {
+            Ok(value) => value,
+            Err(error) => return self.fail_session(error),
+        };
+        let session_root = match Self::session_arg(args, "sessionRootNodeUuid") {
+            Ok(value) => value,
+            Err(error) => return self.fail_session(error),
+        };
+        let view_root = match Self::session_arg(args, "viewRootNodeUuid") {
+            Ok(value) => value,
+            Err(error) => return self.fail_session(error),
+        };
+        let worktree_scope = match Self::session_arg(args, "worktreeScope") {
+            Ok(value) => value,
+            Err(error) => return self.fail_session(error),
+        };
+        let focus = Self::owned(args, "focusNodeUuid").filter(|value| !value.trim().is_empty());
+        let (request, expectation, generation) = {
+            let Some(page) = self.session_pages.page_mut(&page_id) else {
+                return self.fail_session(SessionExecutionError::MissingPage {
+                    page_id: page_id.clone(),
+                });
+            };
+            if page.fsm.identity().root_node_uuid != session_root
+                || page.fsm.identity().worktree_scope != worktree_scope
+            {
+                return self.fail_session(SessionExecutionError::InvalidNavigationRequest {
+                    field: "sessionRootNodeUuid",
+                });
+            }
+            let expected_focus = (view_root != session_root).then_some(view_root.as_str());
+            if focus
+                .as_deref()
+                .is_some_and(|focus| Some(focus) != expected_focus)
+            {
+                return self.fail_session(SessionExecutionError::InvalidNavigationRequest {
+                    field: "focusNodeUuid",
+                });
+            }
+            if let Err(error) = page.switch_view_root(&view_root) {
+                return self.fail_session(error);
+            }
+            let view = page.view.clone();
+            let generation = page.fsm.generation();
+            let request = NodeGraphRequest {
+                node_id: view
+                    .focus_node_uuid
+                    .clone()
+                    .or_else(|| Some(view.view_root_node_uuid.clone())),
+                session_uuid: Some(view.session_id.clone()),
+                worktree_uuid: Some(view.worktree_scope.clone()),
+                ..NodeGraphRequest::default()
+            };
+            let expectation = NodeGraphExpectation {
+                root_node_uuids: vec![view.session_root_node_uuid.clone()],
+                focus_node_uuid: view.focus_node_uuid.clone(),
+                worktree_uuid: Some(view.worktree_scope.clone()),
+            };
+            (request, expectation, generation)
+        };
+
+        let snapshot = match self.fetch_node_graph_raw(&request) {
+            Ok((raw, raw_json)) => match validate_snapshot(raw, &expectation) {
+                Ok(graph) => {
+                    let Some(page) = self.session_pages.page_mut(&page_id) else {
+                        return self.fail_session(SessionExecutionError::MissingPage {
+                            page_id: page_id.clone(),
+                        });
+                    };
+                    if let Err(error) = page.apply_graph(generation, graph) {
+                        return self.fail_session(error);
+                    }
+                    raw_json
+                }
+                Err(error) => {
+                    let error = SessionExecutionError::TargetProjectionRejected {
+                        reason: error.to_string(),
+                    };
+                    let Some(page) = self.session_pages.page_mut(&page_id) else {
+                        return self.fail_session(SessionExecutionError::MissingPage {
+                            page_id: page_id.clone(),
+                        });
+                    };
+                    if let Err(failure) = page.fail_graph(generation, error) {
+                        return self.fail_session(failure);
+                    }
+                    self.session_snapshot_json(&page_id)
+                }
+            },
+            Err(error) => {
+                let Some(page) = self.session_pages.page_mut(&page_id) else {
+                    return self.fail_session(SessionExecutionError::MissingPage {
+                        page_id: page_id.clone(),
+                    });
+                };
+                if let Err(failure) = page.fail_graph(generation, error) {
+                    return self.fail_session(failure);
+                }
+                self.session_snapshot_json(&page_id)
+            }
+        };
+        self.active_session_page = Some(page_id.clone());
+        self.open_session_page_overlay(&page_id, snapshot, window, cx);
+        self.answer(Ok(self.session_page_json(&page_id)));
+        cx.notify();
+    }
+
+    fn navigate_session_page_command(
+        &mut self,
+        args: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target_worktree = match Self::session_arg(args, "targetWorktree") {
+            Ok(value) => value,
+            Err(error) => return self.fail_session(error),
+        };
+        let target_node_uuid = match Self::session_arg(args, "targetNodeUuid") {
+            Ok(value) => value,
+            Err(error) => return self.fail_session(error),
+        };
+        let correlation_id = match Self::session_arg(args, "correlationId") {
+            Ok(value) => value,
+            Err(error) => return self.fail_session(error),
+        };
+        let relation_kind = match Self::session_arg(args, "relationKind")
+            .and_then(|value| {
+                serde_json::from_value::<EdgeKind>(json!(value)).map_err(|_| {
+                    SessionExecutionError::InvalidNavigationRequest {
+                        field: "relationKind",
+                    }
+                })
+            }) {
+            Ok(kind) => kind,
+            Err(error) => return self.fail_session(error),
+        };
+        let source_page_id = Self::owned(args, "sourcePageId")
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| self.active_session_page.clone())
+            .or_else(|| {
+                (self.session_pages.page_count() == 1)
+                    .then(|| self.session_pages.page_ids().next().cloned())
+                    .flatten()
+            });
+        let Some(source_page_id) = source_page_id else {
+            return self.fail_session(SessionExecutionError::InvalidNavigationRequest {
+                field: "sourcePageId",
+            });
+        };
+        let Some(source_page) = self.session_pages.page(&source_page_id) else {
+            return self.fail_session(SessionExecutionError::MissingPage {
+                page_id: source_page_id,
+            });
+        };
+        let target_session_id = Self::owned(args, "targetSessionId")
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| source_page.fsm.identity().session_id.clone());
+        let request = CrossWorktreeNavigationRequest {
+            target_worktree,
+            target_node_uuid,
+            relation_kind,
+            correlation_id,
+        };
+        let query = match authorize_cross_worktree(
+            &source_page_id,
+            &target_session_id,
+            &request,
+            &self.session_worktree_access,
+        ) {
+            Ok(query) => query,
+            Err(error) => return self.fail_session(error),
+        };
+        let (raw, raw_json) = match self.fetch_node_graph_raw(&query.node_graph_request()) {
+            Ok(result) => result,
+            Err(error) => return self.fail_session(error),
+        };
+        let opened = match open_target_scope_page(&mut self.session_pages, &query, raw) {
+            Ok(opened) => opened,
+            Err(error) => return self.fail_session(error),
+        };
+        self.active_session_page = Some(opened.page_id.clone());
+        self.open_session_page_overlay(&opened.page_id, raw_json, window, cx);
+        let mut reply = self.session_page_json(&opened.page_id);
+        reply["sourcePageId"] = json!(opened.source_page_id);
+        reply["targetSessionId"] = json!(target_session_id);
+        reply["correlationId"] = json!(opened.correlation_id);
+        self.answer(Ok(reply));
+        cx.notify();
     }
 
     fn open_wiki_command(

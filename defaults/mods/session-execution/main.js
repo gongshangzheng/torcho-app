@@ -7,6 +7,7 @@ import { props, run, theme } from "herdr";
 import {
   applyGraphResult,
   authorizeCrossWorktreeNavigation,
+  dispatchSessionPageEvent,
   openSessionPage,
   openSessionPageFromViewer,
   researchOpenRequest,
@@ -33,6 +34,10 @@ export default class SessionExecution extends View {
       return;
     }
     this.page = opened.page;
+    if (rawProps.viewRootNodeUuid != null) {
+      this.page.view.viewRootNodeUuid = rawProps.viewRootNodeUuid;
+      this.page.view.focusNodeUuid = rawProps.viewFocusNodeUuid ?? null;
+    }
     if (rawProps.snapshot != null) {
       const applied = applyGraphResult(
         this.page,
@@ -41,6 +46,19 @@ export default class SessionExecution extends View {
       );
       if (applied.ok) this.page = applied.page;
       else this.error = applied;
+    }
+    if (rawProps.pageState === "stale") {
+      const stale = dispatchSessionPageEvent(this.page, { type: "connection_lost" });
+      if (stale.ok) this.page = stale.page;
+      if (rawProps.error != null) this.error = rawProps.error;
+    } else if (rawProps.pageState === "error" && rawProps.error != null) {
+      const failed = dispatchSessionPageEvent(this.page, {
+        type: "load_failed",
+        generation: this.page.generation,
+        error: rawProps.error,
+      });
+      if (failed.ok) this.page = failed.page;
+      else this.error = failed;
     }
     if (rawProps.researchReference != null) {
       const validated = validateResearchReference(
@@ -134,7 +152,11 @@ export default class SessionExecution extends View {
       return;
     }
     this.crossWorktree = authorized.query;
-    run("session_execution.navigate", authorized.query);
+    run("session_execution.navigate", {
+      ...authorized.query,
+      sourcePageId: this.page.identity.pageId,
+      targetSessionId: rawProps.targetSessionId ?? this.page.identity.sessionId,
+    });
   }
 
   openResearch() {
@@ -310,7 +332,7 @@ export default class SessionExecution extends View {
             .text_size(11)
             .text_color(t.foreground)
             .cursor_pointer()
-            .on_click(() => run("session_execution.navigate", this.crossWorktree))
+            .on_click(() => this.navigateCrossWorktree(this.crossWorktree))
             .child(`Open ${this.crossWorktree.targetWorktree} in a separate scope`),
         ),
       )
