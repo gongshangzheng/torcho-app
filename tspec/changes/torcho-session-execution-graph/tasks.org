@@ -87,11 +87,12 @@ Accepted by independent-verifier after independent verification.
 - 实现 ~fetch(core, request)~（复用 ~crate::hc::Core::call("node.graph", ...)~，无状态副本）与 ~validate_snapshot~：拒绝空/重复 ~node_uuid~、空/重复 ~edge_uuid~、非空节点缺 ~root_node_uuids~、缺失根/选中节点、缺失 ~parent_node_uuids~、悬空/多父/成环 ~spawned~ 边；非 ~spawned~ 越界跨边不建占位节点并计入 ~hidden_cross_edge_count~（与 Core 返回的 ~core_omitted_edge_count~ 分开保留）；保留 ~worktree_uuid: Option<String>~ 与 ~command: Option<NodeGraphCommandView>~ 原值，不臆造归属或结果字段，不翻转跨边方向。
 - 未改动 ~task_graph_host.rs~、~task_graph.rs~、~window.rs~、~commands.rs~ 或 ~defaults/AGENTS.md~。
 - 尚未完成与待验证：本阶段未运行 Cargo（编译与单测未实跑）；~node_kind~ 与 ~state~ 暂保留为 ~String~（待对照 ~core_sm::NodeKind~ 与 ~NodeState~ 完整变体）；v6 ~node.graph~ 暂无复用字段；订阅刷新、跨 worktree 预检、独立页面宿主与真实 Core/GUI/安装版验收均未实施。
-* TODO 实现 Session 独立页面宿主、导航与 stale 生命周期
+* DONE 实现 Session 独立页面宿主、导航与 stale 生命周期
 :PROPERTIES:
 :ID: 48383330-08b1-4408-ac1b-033e1e03c245
 :DEPENDS_ON: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
 :HANDLE: session-stale
+:DRIVER: orca
 :END:
 实现独立页面入口、当前 Session 根与 worktree 范围显示、面包屑根切换、折叠/缩放视图态隔离及 session-execution-page FSM 生命周期；按批准方案衔接 torcho-viewer 命令入口和旧命令隔离。
 ** Criteria
@@ -106,11 +107,31 @@ Accepted by independent-verifier after independent verification.
 :RECORDED_AT: 2026-12-30T21:53:06.044Z
 :END:
 Verified on d8cb3fc: src/extensions/session_execution.rs implements SessionPageFsm, SessionPage, SessionPageRegistry, TorchoViewerTarget, and ViewerSlot, and defaults/mods/session-execution/{mod.json,contract.js,main.js} provides the mod contract and UI. Fresh bun test scripts/session-execution.test.ts passed 10/10 (163 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): session_execution 11/11, session_graph 29/29. Kept TODO because: (1) torcho_viewer.open, torcho_viewer.return, session_execution.switch_root, and session_execution.navigate are not wired in src/commands.rs or src/window.rs (session_execution appears only in src/extensions/mod.rs and src/extensions/session_execution.rs); (2) Rust FSM tests exercise ClosePage only from Ready, leaving Loading -> Closed, Refreshing -> Closed, Stale -> Closed, and Error -> Closed untested.
-* TODO 实现跨 worktree 受权跳转与 Research 三图跨图引用
+*** [PASS] 2026-12-30T22:22:45.305Z Verified on fafd5b4: host commands wired, all ClosePage FSM transitions tested, bun 11/11, Cargo reported 212/212
+:PROPERTIES:
+:ID: c6a79f01-6742-43de-863d-73f4367764a8
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: e5ed696ade5966dd99a886276cf76678a86f12e4cce55a29f747c17bd38e97cb
+:RECORDED_AT: 2026-12-30T22:22:45.305Z
+:END:
+Verified on fafd5b4: src/commands.rs registers torcho_viewer.open, torcho_viewer.return, session_execution.switch_root, and session_execution.navigate with structured object target validation; src/window.rs wires all four handlers with AppWindow state; defaults/AGENTS.md is synced; defaults/mods/session-execution/main.js preserves host view root and stale state. close_page_from_loading_refreshing_stale_and_error_disposes_once closes the remaining ClosePage test gaps so all 18 transitions of fsms/session-execution-page.mmd are tested. Fresh bun test scripts/session-execution.test.ts passed 11/11 (167 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): session_execution 15/15, session_graph 29/29, commands 5/5, window::tests 163/163 (212/212, 0 failed/ignored). All Criteria scenarios met.
+*** [PASS] 2026-12-30T22:22:48.412Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: d646ebfc-3561-4edc-9c86-d0d56bbc4b6a
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: e5ed696ade5966dd99a886276cf76678a86f12e4cce55a29f747c17bd38e97cb
+:RECORDED_AT: 2026-12-30T22:22:48.412Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
+* DONE 实现跨 worktree 受权跳转与 Research 三图跨图引用
 :PROPERTIES:
 :ID: f1b0d661-38fe-4d45-b781-fcd40c264bfb
 :DEPENDS_ON: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
 :HANDLE: worktree-research
+:DRIVER: orca
 :END:
 实现宿主侧目标 worktree 权限预检、Core/服务端二次过滤、独立目标 scope 页面打开与 authorization_missing 提示；实现 EXP-runtime、CONC-acceptance 等显式引用与 Specviz 问题/知识/执行三图的双向跳转和失败关闭。
 ** Criteria
@@ -125,6 +146,25 @@ Verified on d8cb3fc: src/extensions/session_execution.rs implements SessionPageF
 :RECORDED_AT: 2026-12-30T21:53:06.730Z
 :END:
 Verified on d8cb3fc: authorize_cross_worktree, open_target_scope_page, ResearchReference/ResearchProjectionContext, and ViewerSlot implement preflight checks, separate target scopes, EXP-runtime/CONC-acceptance validation, and frozen Wiki protection. Fresh bun test scripts/session-execution.test.ts passed 10/10 (163 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): session_execution 11/11, session_graph 29/29. Kept TODO because: (1) cross_worktree_navigation_requires_preflight_and_never_merges_snapshots uses in-memory WorktreeAccessSet/NodeGraphResult structs instead of a dual-worktree Core RPC/socket fixture exercising both host preflight and Core server-side filtering; (2) session_execution.navigate, torcho_viewer.open, and torcho_viewer.return are not wired in src/commands.rs or src/window.rs.
+*** [PASS] 2026-12-30T22:22:49.021Z Verified on fafd5b4: dual-worktree Core fixture and host command wiring complete, bun 11/11, Cargo reported 212/212
+:PROPERTIES:
+:ID: a3d029e7-03cb-4c15-959b-0eaf382cc039
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 5d43c0658e27c652415dc2d2ee4869518d44b67e18bb71f9098f594f8df460cc
+:RECORDED_AT: 2026-12-30T22:22:49.021Z
+:END:
+Verified on fafd5b4: dual_worktree_core_fixture_enforces_host_preflight_and_server_filtering spawns a framed stdio JSON-RPC Python Core fixture via Core::connect() and verifies host preflight blocks unauthorized wt-b before issuing any RPC, authorized wt-b opens a separate target-scope page without merging into source-page, and Core server-side denial returns authorization_missing with page_count staying 1 (note: synthetic framed stdio Core fixture rather than a live torcho-core binary). Host command wiring in src/commands.rs and src/window.rs covers session_execution.navigate, torcho_viewer.open, and torcho_viewer.return. Fresh bun test scripts/session-execution.test.ts passed 11/11 (167 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): session_execution 15/15, session_graph 29/29, commands 5/5, window::tests 163/163 (212/212, 0 failed/ignored). All Criteria scenarios met.
+*** [PASS] 2026-12-30T22:22:52.403Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 6a1786be-1069-40fb-9d3a-adbdef6ddd20
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 5d43c0658e27c652415dc2d2ee4869518d44b67e18bb71f9098f594f8df460cc
+:RECORDED_AT: 2026-12-30T22:22:52.403Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 * TODO 执行隔离环境真实 GUI 与重启复原验收
 :PROPERTIES:
 :ID: 85ab94b1-229e-470c-ac93-80d8599b76d7
