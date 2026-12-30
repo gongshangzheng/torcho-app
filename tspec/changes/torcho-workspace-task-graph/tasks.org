@@ -46,6 +46,15 @@ decisions.yaml records approve for 0a3af266-9937-43af-a22f-a94a1b869d58: task gr
 :SLUG: verification-pass-on-cccb0c8-contract-9-9-block-4-4-bun-6-6-pass
 :END:
 On cccb0c8, task_graph_contract passed 9/9, task_graph_block passed 4/4, and fresh bun test scripts/task-graph.test.ts passed 6/6 covering request/response v1 states, unsupported apiVersion, decisions.yaml exclusion, dependency projection, title fallback, criteria normalization, Windows trailing space/dot rejection, and Node-only module exclusion. Scenario: Read and refresh a graph (recomputing on changed task source in a block) is not implemented yet. Kept TODO.
+*** [PASS] 2026-12-30T20:48:51.110Z Read and refresh implemented; JS 10/10, Rust/Cargo pending
+:PROPERTIES:
+:ID: c9d51c91-96f7-4fe7-a82c-d23b56e1b96b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 7698df557729893e77c91eae1005467f2c6de731cb7a0a441df6b5ff610108fe
+:RECORDED_AT: 2026-12-30T20:48:51.110Z
+:END:
+Pure computeSnapshot now parses real tasks.org text, emits ready/empty/error v1 responses, resolves dependency direction and unresolved prerequisites, preserves raw revision hashing, keeps parent ownership separate from edges, and returns the change id for multiple roots. Fresh bun test scripts/task-graph.test.ts passed 10/10, including a real temporary tasks.org followed by atomic rename and recompute. Rust contract and block-session tests were added but Cargo was not run because queenfish holds cargo-window-lock; task left TODO pending Cargo verification.
 
 * TODO 实现工作区 task-graph mod block 与单块生命周期
 :PROPERTIES:
@@ -56,6 +65,16 @@ On cccb0c8, task_graph_contract passed 9/9, task_graph_block passed 4/4, and fre
 实现 defaults/mods/task-graph/mod.json 与经 Can 批准的 Content::Mod 原生视图挂载分支，接入 pane.split/tab.new props {root,change} 和机器级 block ID 分配，按 graph-block FSM 管理打开、刷新、错误、重载握手和关闭。同步 defaults/AGENTS.md 与 src/SKILL.md。
 ** Criteria
 隔离真实 Torcho GUI 验证 Scenario: Create graph block、Scenario: Two graph blocks beside a terminal、Scenario: Switch tabs and spaces、Scenario: Close one of two graphs、Scenario: Hidden block destruction、Scenario: Delayed reply after replacement、Scenario: Page reload and ready、Scenario: Foreign block message。
+** Evidences
+*** [PARTIAL] 2026-12-30T20:49:08.132Z Lifecycle code and tests added; GUI scenarios pending
+:PROPERTIES:
+:ID: 754409c4-292a-420c-a600-99e3530a8d71
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: cad74093edb9783548c58ae232ea53383f4a9ca6f07b81fd036bcd9e41bf0ca6
+:RECORDED_AT: 2026-12-30T20:49:08.132Z
+:END:
+The task-graph mod now opens from pane.split or tab.new props {root, change}, reads the selected tasks.org through Herdr, computes the v1 snapshot, renders task states and dependency diagnostics, watches the change directory, and cancels its watch on close. The Rust block session binds the same props and bridge v1 messages to the GraphBlockFsm, rejects foreign/stale messages, requires a ready handshake, and refreshes after atomic file replacement. Fresh bun task-graph tests passed 10/10; Rust block and contract tests were added but Cargo and the isolated macOS GUI scenarios were not run in this code-only phase, so the task remains TODO.
 * TODO 实现每 worktree 隔离会话与最后一个视图回收
 :PROPERTIES:
 :ID: 561fd52d-4b18-48ef-a8ad-69936a5a74d1

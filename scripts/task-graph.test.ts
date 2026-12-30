@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import {
   BRIDGE_PROTOCOL_VERSION,
   COMPUTE_API_VERSION,
+  computeSnapshot,
+  criteriaDigestSha256,
   isV1InputFile,
   normalizeOrgTaskCriteria,
   resolveChangeTitle,
   resolveTaskGraphProps,
+  revisionSha256,
   validateComputeResponseV1,
   validateRelativePath,
 } from "../defaults/mods/task-graph/contract.js";
@@ -29,6 +34,7 @@ test("task-graph mod sources exclude Node-only modules and legacy commands", asy
     expect(source).not.toMatch(/\bBuffer\b/);
     expect(source).not.toMatch(/\btask_graph\.(open|close|status)\b/);
   }
+  expect(sources[1]).not.toMatch(/\bwriteTextFile\b/);
 });
 
 test("contract versions and v1 input boundaries", () => {
@@ -116,4 +122,143 @@ test("criteria normalization, title fallback, and Windows path policy", () => {
     code: "windows_trailing_space_or_dot",
   });
   expect(validateRelativePath("dir/a.", "linux").ok).toBe(true);
+});
+
+test("pure SHA-256 and criteria normalization match their known bytes", () => {
+  expect(revisionSha256("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  expect(revisionSha256("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  expect(criteriaDigestSha256("line one  \r\nline two\t\r\n")).toBe(
+    criteriaDigestSha256("line one\nline two"),
+  );
+});
+
+test("computeSnapshot reads a real file and refreshes the dependency after atomic replacement", async () => {
+  const root = await mkdtemp(join(tmpdir(), "torcho-task-graph-"));
+  try {
+    const changeDir = join(root, "tspec/changes/demo");
+    const tasks = join(changeDir, "tasks.org");
+    await mkdirAndWrite(
+      tasks,
+      "* TODO Task A\n:PROPERTIES:\n:ID: a\n:END:\n** Criteria\n- first\n",
+    );
+    const first = await computeSnapshot({
+      apiVersion: 1,
+      changeId: "demo",
+      orgText: await readFile(tasks, "utf8"),
+      platform: "darwin",
+    });
+    expect(first.status).toBe("ready");
+    if (first.status !== "ready") throw new Error("expected ready");
+    expect(first.snapshot.nodes).toHaveLength(1);
+    expect(first.snapshot.nodes[0]).toMatchObject({ id: "a", title: "Task A", status: "TODO" });
+    expect(first.snapshot.edges).toEqual([]);
+
+    const replacement = join(changeDir, "tasks.next.org");
+    await writeFile(
+      replacement,
+      "* TODO Task A renamed\n:PROPERTIES:\n:ID: a\n:END:\n** Criteria\n- first\n** TODO Task B\n:PROPERTIES:\n:ID: b\n:DEPENDS_ON: a\n:END:\n",
+    );
+    await rename(replacement, tasks);
+    const second = await computeSnapshot({
+      apiVersion: 1,
+      changeId: "demo",
+      orgText: await readFile(tasks, "utf8"),
+      platform: "darwin",
+    });
+    expect(second.status).toBe("ready");
+    if (second.status !== "ready") throw new Error("expected ready");
+    expect(second.snapshot.change.title).toBe("Task A renamed");
+    expect(second.snapshot.nodes.find((node) => node.id === "a")?.title).toBe("Task A renamed");
+    expect(second.snapshot.edges).toEqual([
+      { from: "a", to: "b", kind: "dependency", status: "resolved" },
+    ]);
+    expect(second.snapshot.change.revision).not.toBe(first.snapshot.change.revision);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+async function mkdirAndWrite(path: string, contents: string) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, contents);
+}
+
+test("computeSnapshot distinguishes empty, invalid, unsupported, multiple roots, and unresolved input", async () => {
+  const empty = await computeSnapshot({
+    apiVersion: 1,
+    changeId: "demo",
+    orgText: "* Notes\n** Criteria\n- none\n",
+    platform: "linux",
+  });
+  expect(empty).toEqual({
+    apiVersion: 1,
+    status: "empty",
+    reason: "no_tasks",
+    diagnostics: [],
+  });
+
+  const unsupported = await computeSnapshot({
+    apiVersion: 2,
+    changeId: "demo",
+    orgText: "* TODO A\n:PROPERTIES:\n:ID: a\n:END:\n",
+    platform: "linux",
+  });
+  expect(unsupported).toMatchObject({ status: "error", error: { code: "unsupported_api_version" } });
+
+  const invalid = await computeSnapshot({
+    apiVersion: 1,
+    changeId: "demo",
+    orgText: "* TODO A\n",
+    platform: "linux",
+  });
+  expect(invalid).toMatchObject({ status: "error", error: { code: "invalid_org" } });
+
+  const multiple = await computeSnapshot({
+    apiVersion: 1,
+    changeId: "demo",
+    orgText:
+      "* TODO Root one\n:PROPERTIES:\n:ID: a\n:END:\n* TODO Root two\n:PROPERTIES:\n:ID: b\n:END:\n",
+    platform: "linux",
+  });
+  expect(multiple.status).toBe("ready");
+  if (multiple.status !== "ready") throw new Error("expected ready");
+  expect(multiple.snapshot.change.title).toBe("demo");
+
+  const unresolved = await computeSnapshot({
+    apiVersion: 1,
+    changeId: "demo",
+    orgText:
+      "* TODO Root one\n:PROPERTIES:\n:ID: a\n:END:\n* TODO Root two\n:PROPERTIES:\n:ID: b\n:DEPENDS_ON: ghost\n:END:\n",
+    platform: "linux",
+  });
+  expect(unresolved.status).toBe("ready");
+  if (unresolved.status !== "ready") throw new Error("expected ready");
+  expect(unresolved.snapshot.edges).toEqual([]);
+  expect(unresolved.snapshot.nodes.find((node) => node.id === "b")?.data).toEqual({
+    unresolvedDependencies: ["ghost"],
+  });
+  expect(unresolved.diagnostics).toEqual([
+    {
+      code: "unresolved_dependency",
+      message: "task b depends on missing prerequisite ghost",
+      taskId: "b",
+      prerequisiteId: "ghost",
+    },
+  ]);
+});
+
+test("computeSnapshot keeps parent ownership separate from dependency edges", async () => {
+  const response = await computeSnapshot({
+    apiVersion: 1,
+    changeId: "demo",
+    orgText:
+      "* TODO Parent\n:PROPERTIES:\n:ID: parent\n:END:\n** TODO Child\n:PROPERTIES:\n:ID: child\n:END:\n",
+    platform: "linux",
+  });
+  expect(response.status).toBe("ready");
+  if (response.status !== "ready") throw new Error("expected ready");
+  expect(response.snapshot.nodes.find((node) => node.id === "child")).toMatchObject({
+    parentId: "parent",
+  });
+  expect(response.snapshot.edges).toEqual([]);
 });

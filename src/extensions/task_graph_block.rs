@@ -9,7 +9,9 @@ use crate::extensions::task_graph_contract::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 pub const BRIDGE_PROTOCOL_VERSION: u32 = 1;
 pub const TASK_GRAPH_MOD_NAME: &str = "task-graph";
@@ -48,6 +50,103 @@ impl fmt::Display for BlockPropsError {
 
 impl std::error::Error for BlockPropsError {}
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceError {
+    MissingRoot(String),
+    RootNotDirectory(PathBuf),
+    MissingTasks(PathBuf),
+    NotRegularFile(PathBuf),
+    SymlinkComponent(PathBuf),
+    ReadFailed(PathBuf, String),
+}
+
+impl fmt::Display for SourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingRoot(root) => write!(f, "task graph root is unavailable: {root}"),
+            Self::RootNotDirectory(root) => write!(f, "task graph root is not a directory: {}", root.display()),
+            Self::MissingTasks(path) => write!(f, "tasks.org is missing: {}", path.display()),
+            Self::NotRegularFile(path) => write!(f, "tasks.org is not a regular file: {}", path.display()),
+            Self::SymlinkComponent(path) => write!(f, "task graph source contains a symlink component: {}", path.display()),
+            Self::ReadFailed(path, reason) => write!(f, "cannot read {}: {reason}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for SourceError {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskGraphSource {
+    root: PathBuf,
+    change: String,
+    tasks: PathBuf,
+}
+
+impl TaskGraphSource {
+    pub fn resolve(root: &str, change: &str) -> Result<Self, SourceError> {
+        let requested = PathBuf::from(root.trim());
+        let root = fs::canonicalize(&requested)
+            .map_err(|_| SourceError::MissingRoot(requested.display().to_string()))?;
+        if !root.is_dir() {
+            return Err(SourceError::RootNotDirectory(root));
+        }
+        if !valid_change_id(change) {
+            return Err(SourceError::MissingTasks(root.join(change).join("tasks.org")));
+        }
+        let tspec = if root.join(".torcho/tspec/changes").is_dir() {
+            root.join(".torcho/tspec/changes")
+        } else {
+            root.join("tspec/changes")
+        };
+        let tasks = tspec.join(change).join("tasks.org");
+        Ok(Self {
+            root,
+            change: change.to_owned(),
+            tasks,
+        })
+    }
+
+    pub fn tasks_path(&self) -> &Path {
+        &self.tasks
+    }
+
+    pub fn change(&self) -> &str {
+        &self.change
+    }
+
+    pub fn read_org_text(&self) -> Result<String, SourceError> {
+        let relative = self
+            .tasks
+            .strip_prefix(&self.root)
+            .map_err(|_| SourceError::ReadFailed(self.tasks.clone(), "path escapes the root".to_owned()))?;
+        let mut current = self.root.clone();
+        for component in relative.components() {
+            current.push(component.as_os_str());
+            let metadata = fs::symlink_metadata(&current).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    SourceError::MissingTasks(self.tasks.clone())
+                } else {
+                    SourceError::ReadFailed(current.clone(), error.to_string())
+                }
+            })?;
+            if metadata.file_type().is_symlink() {
+                return Err(SourceError::SymlinkComponent(current));
+            }
+        }
+        let metadata = fs::metadata(&self.tasks).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                SourceError::MissingTasks(self.tasks.clone())
+            } else {
+                SourceError::ReadFailed(self.tasks.clone(), error.to_string())
+            }
+        })?;
+        if !metadata.is_file() {
+            return Err(SourceError::NotRegularFile(self.tasks.clone()));
+        }
+        fs::read_to_string(&self.tasks).map_err(|error| SourceError::ReadFailed(self.tasks.clone(), error.to_string()))
+    }
+}
+
 pub fn parse_block_props(value: &Value) -> Result<TaskGraphBlockProps, BlockPropsError> {
     let Some(map) = value.as_object() else {
         return Err(BlockPropsError::NotAnObject);
@@ -64,13 +163,21 @@ pub fn parse_block_props(value: &Value) -> Result<TaskGraphBlockProps, BlockProp
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or(BlockPropsError::MissingChange)?;
-    if change.contains('/') || change.contains('\\') || change == ".." || change == "." {
+    if !valid_change_id(change) {
         return Err(BlockPropsError::InvalidChange(change.to_owned()));
     }
     Ok(TaskGraphBlockProps {
         root: root.to_owned(),
         change: change.to_owned(),
     })
+}
+
+fn valid_change_id(change: &str) -> bool {
+    !change.is_empty()
+        && !change.contains('/')
+        && !change.contains('\\')
+        && change != "."
+        && change != ".."
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -108,6 +215,25 @@ pub enum BridgeRejectReason {
     StaleGeneration { expected: u64, actual: u64 },
     HandshakeRequired,
     InvalidState(GraphBlockState),
+}
+
+impl fmt::Display for BridgeRejectReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedVersion(version) => write!(f, "unsupported bridge version {version}"),
+            Self::ForeignBlock { expected, actual } => {
+                write!(f, "message for block {actual:?}; expected {expected:?}")
+            }
+            Self::StaleIncarnation { expected, actual } => {
+                write!(f, "stale incarnation {actual}; expected {expected}")
+            }
+            Self::StaleGeneration { expected, actual } => {
+                write!(f, "stale generation {actual}; expected {expected}")
+            }
+            Self::HandshakeRequired => write!(f, "page ready handshake is required"),
+            Self::InvalidState(state) => write!(f, "invalid graph block state {state:?}"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,6 +410,15 @@ impl GraphBlockFsm {
         }
     }
 
+    pub fn fail_load(&mut self, error: ComputeError) -> Result<(), BridgeRejectReason> {
+        if !matches!(self.state, GraphBlockState::Opening | GraphBlockState::Refreshing) {
+            return Err(BridgeRejectReason::InvalidState(self.state));
+        }
+        self.last_error = Some(error);
+        self.state = GraphBlockState::Error;
+        Ok(())
+    }
+
     pub fn page_navigated_or_reloaded(&mut self) -> Result<u64, BridgeRejectReason> {
         match self.state {
             GraphBlockState::Ready | GraphBlockState::Refreshing => {
@@ -345,6 +480,193 @@ impl GraphBlockFsm {
             });
         }
         Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageEffect {
+    Ready { compute: Option<HostMessage> },
+    Response(ComputeResponseV1),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlockSessionError {
+    Source(SourceError),
+    Bridge(BridgeRejectReason),
+    InvalidBlock(&'static str),
+    InvalidPageMessage(String),
+}
+
+impl fmt::Display for BlockSessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(error) => error.fmt(f),
+            Self::Bridge(error) => error.fmt(f),
+            Self::InvalidBlock(error) => write!(f, "invalid graph block: {error}"),
+            Self::InvalidPageMessage(error) => write!(f, "invalid page message: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for BlockSessionError {}
+
+impl From<SourceError> for BlockSessionError {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<BridgeRejectReason> for BlockSessionError {
+    fn from(error: BridgeRejectReason) -> Self {
+        Self::Bridge(error)
+    }
+}
+
+pub struct TaskGraphBlockSession {
+    source: TaskGraphSource,
+    platform: crate::extensions::task_graph_contract::Platform,
+    fsm: GraphBlockFsm,
+    pending_request: Option<ComputeRequestV1>,
+}
+
+impl TaskGraphBlockSession {
+    pub fn open(
+        props: &TaskGraphBlockProps,
+        block_id: &str,
+        incarnation: u64,
+        platform: crate::extensions::task_graph_contract::Platform,
+    ) -> Result<Self, BlockSessionError> {
+        let source = TaskGraphSource::resolve(&props.root, &props.change)?;
+        let org_text = source.read_org_text()?;
+        let fsm = GraphBlockFsm::open(BlockIdentity {
+            block_id: block_id.to_owned(),
+            incarnation,
+        })
+        .map_err(BlockSessionError::InvalidBlock)?;
+        let pending_request = Some(ComputeRequestV1 {
+            api_version: COMPUTE_API_VERSION,
+            change_id: source.change().to_owned(),
+            org_text,
+            platform,
+        });
+        Ok(Self {
+            source,
+            platform,
+            fsm,
+            pending_request,
+        })
+    }
+
+    pub fn source(&self) -> &TaskGraphSource {
+        &self.source
+    }
+
+    pub fn state(&self) -> GraphBlockState {
+        self.fsm.state()
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.fsm.generation()
+    }
+
+    pub fn last_snapshot(&self) -> Option<&ComputeResponseV1> {
+        self.fsm.last_snapshot()
+    }
+
+    pub fn pending_request(&self) -> Option<&ComputeRequestV1> {
+        self.pending_request.as_ref()
+    }
+
+    pub fn page_ready(
+        &mut self,
+        originating_block_id: &str,
+        originating_incarnation: u64,
+        version: u32,
+    ) -> Result<Option<HostMessage>, BlockSessionError> {
+        Ok(self.fsm.accept_page_ready(
+            originating_block_id,
+            originating_incarnation,
+            version,
+            self.pending_request.clone(),
+        )?)
+    }
+
+    pub fn page_response(
+        &mut self,
+        originating_block_id: &str,
+        originating_incarnation: u64,
+        message: &PageMessage,
+    ) -> Result<ComputeResponseV1, BlockSessionError> {
+        Ok(self.fsm.accept_page_response(originating_block_id, originating_incarnation, message)?)
+    }
+
+    pub fn accept_page_message(
+        &mut self,
+        originating_block_id: &str,
+        originating_incarnation: u64,
+        value: &Value,
+    ) -> Result<PageEffect, BlockSessionError> {
+        let message: PageMessage = serde_json::from_value(value.clone())
+            .map_err(|error| BlockSessionError::InvalidPageMessage(error.to_string()))?;
+        match &message {
+            PageMessage::Ready { version } => Ok(PageEffect::Ready {
+                compute: self.page_ready(originating_block_id, originating_incarnation, *version)?,
+            }),
+            PageMessage::Response { .. } => Ok(PageEffect::Response(
+                self.page_response(originating_block_id, originating_incarnation, &message)?,
+            )),
+        }
+    }
+
+    pub fn source_changed(&mut self) -> Result<Option<HostMessage>, BlockSessionError> {
+        let org_text = self.source.read_org_text()?;
+        self.fsm.input_changed()?;
+        let request = ComputeRequestV1 {
+            api_version: COMPUTE_API_VERSION,
+            change_id: self.source.change().to_owned(),
+            org_text,
+            platform: self.platform,
+        };
+        self.pending_request = Some(request.clone());
+        if self.fsm.is_ready_handshake() {
+            Ok(Some(self.fsm.build_compute_message(request)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn reload_source(&mut self) -> Result<Option<HostMessage>, BlockSessionError> {
+        let org_text = self.source.read_org_text()?;
+        self.fsm.reload_requested()?;
+        let request = ComputeRequestV1 {
+            api_version: COMPUTE_API_VERSION,
+            change_id: self.source.change().to_owned(),
+            org_text,
+            platform: self.platform,
+        };
+        self.pending_request = Some(request.clone());
+        if self.fsm.is_ready_handshake() {
+            Ok(Some(self.fsm.build_compute_message(request)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn page_navigated_or_reloaded(&mut self) -> Result<u64, BlockSessionError> {
+        Ok(self.fsm.page_navigated_or_reloaded()?)
+    }
+
+    pub fn source_error(&mut self, code: &str, message: String) -> Result<(), BlockSessionError> {
+        self.pending_request = None;
+        Ok(self.fsm.fail_load(ComputeError {
+            code: code.to_owned(),
+            message,
+        })?)
+    }
+
+    pub fn close(&mut self) -> Result<(), BlockSessionError> {
+        self.pending_request = None;
+        Ok(self.fsm.close()?)
     }
 }
 
@@ -507,6 +829,23 @@ mod tests {
     use super::*;
     use crate::extensions::task_graph_contract::Platform;
     use serde_json::json;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+    fn scratch_root(test: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "torcho-app-task-graph-{test}-{}-{}",
+            std::process::id(),
+            SCRATCH.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(root.join("tspec/changes/demo")).unwrap();
+        root
+    }
+
+    fn write_tasks(root: &Path, body: &str) {
+        fs::write(root.join("tspec/changes/demo/tasks.org"), body).unwrap();
+    }
 
     fn sample_request() -> ComputeRequestV1 {
         ComputeRequestV1 {
@@ -711,5 +1050,143 @@ mod tests {
         );
         assert!(reg.finish_release("/wt/a").is_ok());
         assert!(reg.entry("/wt/a").is_none());
+    }
+
+    #[test]
+    fn block_session_reads_a_real_file_and_refreshes_after_atomic_replacement() {
+        let root = scratch_root("refresh");
+        write_tasks(
+            &root,
+            "* TODO Task A\n:PROPERTIES:\n:ID: a\n:END:\n** Criteria\n- first\n",
+        );
+        let props = TaskGraphBlockProps {
+            root: root.display().to_string(),
+            change: "demo".to_owned(),
+        };
+        let root_text = root.display().to_string();
+        let mut session = TaskGraphBlockSession::open(&props, "p1", 1, Platform::Darwin).unwrap();
+        assert_eq!(session.state(), GraphBlockState::Opening);
+        assert_eq!(session.generation(), 1);
+        let request = session.pending_request().unwrap();
+        assert_eq!(request.change_id, "demo");
+        assert_eq!(request.platform, Platform::Darwin);
+        assert!(request.org_text.contains("Task A"));
+        assert!(!request.org_text.contains(&root_text));
+
+        let compute = session.page_ready("p1", 1, BRIDGE_PROTOCOL_VERSION).unwrap().unwrap();
+        let HostMessage::Compute {
+            generation: 1,
+            request,
+            ..
+        } = compute
+        else {
+            panic!("expected compute message");
+        };
+        assert!(request.org_text.contains("Task A"));
+
+        let first = json!({
+            "status": "ready",
+            "apiVersion": 1,
+            "snapshot": {
+                "change": { "id": "demo", "title": "Task A", "revision": "rev1" },
+                "nodes": [{ "id": "a", "title": "Task A", "status": "TODO", "data": {} }],
+                "edges": []
+            },
+            "layout": {},
+            "diagnostics": []
+        });
+        let effect = session
+            .accept_page_message(
+                "p1",
+                1,
+                &json!({
+                    "type": "response",
+                    "version": 1,
+                    "blockId": "p1",
+                    "incarnation": 1,
+                    "generation": 1,
+                    "response": first
+                }),
+            )
+            .unwrap();
+        assert!(matches!(
+            effect,
+            PageEffect::Response(ComputeResponseV1::Ready { .. })
+        ));
+        assert_eq!(session.state(), GraphBlockState::Ready);
+
+        let replacement = root.join("tspec/changes/demo/tasks.next.org");
+        fs::write(
+            &replacement,
+            "* TODO Task A renamed\n:PROPERTIES:\n:ID: a\n:END:\n** Criteria\n- first\n** TODO Task B\n:PROPERTIES:\n:ID: b\n:DEPENDS_ON: a\n:END:\n",
+        )
+        .unwrap();
+        fs::rename(&replacement, root.join("tspec/changes/demo/tasks.org")).unwrap();
+
+        let compute = session.source_changed().unwrap().unwrap();
+        let HostMessage::Compute {
+            generation: 2,
+            request,
+            ..
+        } = compute
+        else {
+            panic!("expected refreshed compute message");
+        };
+        assert!(request.org_text.contains("Task B"));
+        assert_eq!(session.state(), GraphBlockState::Refreshing);
+
+        let second = json!({
+            "status": "ready",
+            "apiVersion": 1,
+            "snapshot": {
+                "change": { "id": "demo", "title": "Task A renamed", "revision": "rev2" },
+                "nodes": [
+                    { "id": "a", "title": "Task A renamed", "status": "TODO", "data": {} },
+                    { "id": "b", "title": "Task B", "status": "TODO", "parentId": "a", "data": {} }
+                ],
+                "edges": [{ "from": "a", "to": "b", "kind": "dependency", "status": "resolved" }]
+            },
+            "layout": {},
+            "diagnostics": []
+        });
+        let effect = session
+            .accept_page_message(
+                "p1",
+                1,
+                &json!({
+                    "type": "response",
+                    "version": 1,
+                    "blockId": "p1",
+                    "incarnation": 1,
+                    "generation": 2,
+                    "response": second
+                }),
+            )
+            .unwrap();
+        assert!(matches!(
+            effect,
+            PageEffect::Response(ComputeResponseV1::Ready { .. })
+        ));
+        assert_eq!(session.state(), GraphBlockState::Ready);
+        let Some(ComputeResponseV1::Ready { snapshot, .. }) = session.last_snapshot() else {
+            panic!("expected a ready snapshot");
+        };
+        assert_eq!(snapshot.nodes.len(), 2);
+        assert_eq!(snapshot.edges[0].from, "a");
+        assert_eq!(snapshot.edges[0].to, "b");
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn block_session_reports_missing_tasks_without_a_ready_snapshot() {
+        let root = scratch_root("missing");
+        let props = TaskGraphBlockProps {
+            root: root.display().to_string(),
+            change: "demo".to_owned(),
+        };
+        let error = TaskGraphBlockSession::open(&props, "p1", 1, Platform::Linux).unwrap_err();
+        assert!(matches!(error, BlockSessionError::Source(SourceError::MissingTasks(_))));
+        fs::remove_dir_all(root).unwrap();
     }
 }
