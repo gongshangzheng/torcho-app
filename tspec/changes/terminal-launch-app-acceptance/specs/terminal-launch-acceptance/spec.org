@@ -7,7 +7,7 @@
 * ADDED Requirements
 
 ** Requirement: 落位参数明确且目标 pane 与 machine 在准备期一次固定
-App 对 ~terminal.open~ 的 ~place~ 参数 SHALL 明确处理 ~tab~（默认）、~right~、~down~；非法显式 ~place~ 的处理（报错还是兼容回退）SHALL 按 owner 裁决结果统一并有测试锁定，不得无文档静默分叉。分栏目标 pane、axis、space、tab 与 machine SHALL 在准备期固定到启动请求快照中，异步完成时 SHALL NOT 改用当时最新聚焦 pane。目标 pane 或 machine 失效后的处理遵守不杀已启动进程规则。本参数变更若超出旧行为兼容范围须先经 owner/Can 批准。
+App 对 ~terminal.open~ 的 ~place~ 参数 SHALL 明确处理 ~tab~（默认）、~right~、~down~；非法显式 ~place~ 的处理（报错还是兼容回退）在本方 ~torcho-app~ / ~torcho-core~ 内定稿并由测试锁定。分栏目标 pane、axis、space、tab 与 machine SHALL 在准备期固定到启动请求快照中，异步完成时 SHALL NOT 改用当时最新聚焦 pane。目标 pane 或 machine 失效后的处理遵守不杀已启动进程规则。
 
 *** Scenario: right 与 down 分栏落在发起时的目标 pane 而非完成时焦点
 - *GIVEN* 窗口中 pane P1 与 P2 同属一台机器，发起请求时焦点在 P1

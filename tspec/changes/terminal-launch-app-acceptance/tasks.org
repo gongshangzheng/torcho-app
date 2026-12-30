@@ -2,17 +2,34 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
-* WAITING 确认 Core 启动结果/错误细分契约与 owner/Can 落位兼容裁决
+* DONE 确认 Core 启动结果/错误细分契约与 owner/Can 落位兼容裁决
 :PROPERTIES:
 :ID: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: Core terminal-launch-timeout-placement 已完成；App place/pane 兼容、未落位呈现与 222/230 编号映射待裁决
+:DRIVER: orca
 :HANDLE: core-owner-can
 :END:
-外部裁决门：Core 侧已于 2026-12-27（~torcho-core origin/master@c435eba9~）完成 ~terminal-launch-timeout-placement~（~state: completed~，2/2 ~DONE~：~tlt00001~、~tlt00002~）。仍待 owner/Can 裁决 ~terminal.open~ 非法 ~place~ 是否报错、是否支持显式 ~pane~ 参数、已启动未落位进程的可见回退/收养呈现，以及协调者核对 Core 主索引中 222 与 230 的编号映射（App 保持本事项 222 编号并保留依赖等待，不自行改号）。
+2026-12-30 owner 裁决已记录于 ~decisions.yaml~：移除上游 Can/owner 审批阻塞，直接在本方 ~torcho-core~ / ~torcho-app~ 仓库完成定稿与验收（不提交上游 PR）；Core ~terminal-launch-timeout-placement~ 已于 ~c435eba9~ 完成。后续 App 实现、故障矩阵集成测试与最终安装版 GUI 验收任务仍保持 ~TODO~。
 ** Criteria
-记录 Core 主线 commit 与结构化字段定义、owner/Can 对 place/pane/未落位呈现的批准结论及编号对齐说明；覆盖 Scenario: 非法 place 的处理有明确契约依据。
+记录移除上游 Can/owner 审批阻塞、直接在本方 ~torcho-core~ / ~torcho-app~ 仓内定稿与验收的书面裁决及 Core ~c435eba9~ 基线；覆盖 Scenario: 非法 place 的处理有明确契约依据。
+** Evidences
+*** Decision record: finalize directly in own repos without upstream Can/owner blocker
+:PROPERTIES:
+:ID: 7b2e4d9a-1c3f-4a6b-8d5e-0f2c4e6a8b13
+:SLUG: decision-record-no-upstream-can-owner-blocker
+:END:
+decisions.yaml records approve for 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c (decided_at: 2026-12-30T13:44:37.000Z): remove the upstream Can/owner approval blocker and finalize/accept directly inside our own torcho-core and torcho-app repos. Core terminal-launch-timeout-placement completed at c435eba9. Downstream implementation, fault-matrix tests, and installed GUI acceptance remain TODO.
+*** [PASS] 2026-12-30T13:44:37.000Z Decision recorded: remove upstream Can/owner blocker, finalize in own repos
+:PROPERTIES:
+:ID: 3c4c4b5d-89c2-4cc2-acd4-f9f3d933ec8b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: c49180626e47400d2eb1199a1b4dd4d3b634e374064b8750cf35a45e6d69c4e2
+:RECORDED_AT: 2026-12-30T13:44:37.000Z
+:END:
+decisions.yaml records approve for 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c: remove upstream Can/owner approval blocker and finalize/accept directly inside our own torcho-core and torcho-app repos. Downstream tasks remain TODO.
 * TODO 在 src/hc.rs 区分 NoReply/超时类型与按 attempt 标签只读对账
 :PROPERTIES:
 :ID: 1f9e9a41-a43a-4a22-af48-3175225868a8

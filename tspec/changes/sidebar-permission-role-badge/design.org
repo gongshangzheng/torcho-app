@@ -30,8 +30,8 @@
 
 - mod 只调用注入的 ~bridge~，载荷严格为 ~{ target: { terminal: "..." } | { agent: "..." }, role_name: "..." }~；~roleSwitchRequest~ 在同时给出 terminal 与 agent、或两者都缺、或 ~role_name~ 非有效非空字符串时在边界抛错，绝不发出桥请求。
 - 载荷中禁止出现 ~coordinator.token~、~actor~、~parent_grant_id~、~scope~、grant ID 列表或任意通用 RPC method 名；mod 不读取 token 文件，不调用角色切换 CLI 子命令，也不直接连接 Core 通用控制 socket。
-- App Rust 原生桥（尚待 Can 批准）是唯一客户端到宿主专属 Core IPC 的代理。Core 在该宿主专属通道上必须通过操作系统对端凭证校验（peer PID/可执行路径/签名或 bundle 标识等内核可验证身份）确认调用者确实是受信任的 Torcho App 宿主进程，不能把“知道 method 名”当授权。普通 agent 子进程即使能连到公开 control/RPC socket，调用 ~role_switch_managed~ 也必须被拒。
-- Can 审批需覆盖 AGENTS.md 三问题（App 自身执行权限代理与授权转发；无 mod 监听时也涉及宿主身份与权限变化；mod 用现有公开 API 无法以宿主受信身份正确完成）以及 ~just api-update~（若新增 mod API 声明）；若属破坏性 API 变更还需 Can 明确批准 ~just api-bless~。
+- App Rust 原生桥（尚未实施，按 ~10fb653b~ 直接在本方 ~torcho-core~ / ~torcho-app~ 仓内定稿与验收）是唯一客户端到宿主专属 Core IPC 的代理。Core 在该宿主专属通道上必须通过操作系统对端凭证校验（peer PID/可执行路径/签名或 bundle 标识等内核可验证身份）确认调用者确实是受信任的 Torcho App 宿主进程，不能把“知道 method 名”当授权。普通 agent 子进程即使能连到公开 control/RPC socket，调用 ~role_switch_managed~ 也必须被拒。
+- 若新增 mod API 声明，在本方仓内执行 ~just api-update~ 并保持安全边界清晰。
 
 ** 结果分类与通知代理诚实呈现
 
@@ -46,11 +46,12 @@
 
 * 等待条件与未验场景
 
-** 外部等待条件（首个 ~WAITING~ 决策门全部满足前不解锁）
+** 决策状态与前置条件
 
-1. Can 书面批准 App Rust/mod API 原生桥最小接口及 api 声明变更范围。
-2. Core 实现并通过独立验收：宿主专属 IPC 上的 ~authority.role_switch_managed~（含内核级对端身份校验、多授权歧义 ~ambiguous_target_grant~ 拒绝、~role_name~ 返回字段），在写入 ~torcho.permission_role~ 后发送 ~labels~ 事件，以及明确成功/部分送达/失败/~needs_authority~ 待授权暂停（含 ~waitOwner~）的响应字段与恢复后事件契约。
-3. 可在隔离 Core socket 与隔离 ~HOME~ 中运行具备上述接口的 Core 构建；不得拿当前已安装的 0.1.23 Core 冒充支持。
+2026-12-30 owner 已关闭 ~10fb653b~ 上游 Can 宿主桥审批阻塞（见 ~decisions.yaml~）：不再等待上游批准或提交上游 PR，直接在本方 ~torcho-core~ / ~torcho-app~ 仓内完成定稿与验收。以下技术前置仍须在实施与验收时核实：
+
+1. Core 实现并通过本方独立验收：宿主专属 IPC 上的 ~authority.role_switch_managed~（含内核级对端身份校验、多授权歧义 ~ambiguous_target_grant~ 拒绝、~role_name~ 返回字段），在写入 ~torcho.permission_role~ 后发送 ~labels~ 事件，以及明确成功/部分送达/失败/~needs_authority~ 待授权暂停（含 ~waitOwner~）的响应字段与恢复后事件契约。
+2. 可在隔离 Core socket 与隔离 ~HOME~ 中运行具备上述接口的 Core 构建；不得拿当前已安装的 0.1.23 Core 冒充支持。
 
 ** 未验场景
 
@@ -58,6 +59,6 @@
 
 * Open Questions
 
-- 宿主桥在 App 侧的注册形态与命名（mod API 方法、受限 host command 还是受控响应通道）待 Can 批准 diff 时确定；模块通过注入 ~bridge~ 隔离命名变化。
+- 宿主桥在 App 侧的注册形态与命名（mod API 方法、受限 host command 还是受控响应通道）在本方 ~torcho-app~ 实施 diff 时确定；模块通过注入 ~bridge~ 隔离命名变化。
 - 旧记录缺少 ~torcho.permission_role~ 时 Core 是否回填默认值、回填什么值以及回填时是否发 ~labels~ 事件，由 Core Change 决定；App 在 Core 给出标签前一律显示 ~未设置~。
 - ~notification_delivered: false~ 后是否需要 Core 提供“重发切换通知”的幂等接口，还是用户重新选择角色即可，由 Core 权限设计决定。

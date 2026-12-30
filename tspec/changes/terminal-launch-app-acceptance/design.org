@@ -47,12 +47,9 @@
 
 ~fsms/launch-attempt.mmd~ 描述一次 App 启动尝试的观测与落位追踪生命周期（~Prepared~、~Spawning~、~Reconciling~、~ObservedPlaced~、~ObservedUnplaced~、~RequestUnknown~、~Failed~）。状态由宿主根据 Core 请求结果、标签查询结果与目标快照迁移；未列出的状态×事件组合无效果拒绝。FSM 状态名全部以 App 观测/追踪语义命名，Core 启动请求结果单独存放在不可变 ~coreRequestResult~ 字段中；~ObservedPlaced~ 与 ~RequestUnknown~ 均不覆盖 Core ~timeout~/~unknown~ 终态。Core 拥有终端进程与启动结果生命周期，App 不能反向篡改。
 
-* 未验场景、等待条件与验收方法
+* 未验场景、决策状态与验收方法
 
-外部等待条件（首个 ~WAITING~ 决策门）：
-
-1. Core Change ~terminal-launch-timeout-placement~（仓名 ~torcho-core~，未跟踪/草案状态）明确启动结果分类（launched/timeout/failed/unknown 或等价结构化结果）、cwd 失败与 program 失败/EINTR 的结构化区分、无进程保证条件与超时默认策略，并在 Core 主线实现可用。
-2. owner/Can 裁决 ~terminal.open~ 非法 ~place~ 兼容性、是否支持显式 ~pane~ 参数、以及已启动未落位进程的呈现策略（回退 tab 还是按标签收养+通知）；协调者统一 222 与 Core 索引 230 的事项编号。
+2026-12-30 owner 已关闭 ~031cf769~ 上游 Can/owner 审批阻塞（见 ~decisions.yaml~）：不再等待上游批准或提交上游 PR，直接在本方 ~torcho-core~ / ~torcho-app~ 仓内定稿与验收；Core 侧 ~terminal-launch-timeout-placement~ 已在 ~c435eba9~ 完成。
 
 未验场景全部通过真实实现测试与隔离 GUI 执行（不使用 mock 框架；RPC 层使用可编程的真实 socket/子进程夹具或集成测试 server）：
 
@@ -65,7 +62,4 @@
 
 * Open Questions
 
-- 兼容性：非法 ~place~ 是否改报错、~terminal.open~ 是否新增 ~pane~ 参数；决定者 owner/Can。
-- 已启动未落位进程的默认呈现：优先在原 space 回退新 tab，还是完全由标签收养到既有规则位置并弹可点击通知；两者都禁止 kill。
-- Core 结构化错误字段名称与 outcome 枚举最终值，以及本地/远端超时和宽限窗口秒数；在 Core 上游定稿前本设计的测试以行为契约描述，数值参数化不硬编码进跨层断言。
-- 事项编号：Core 索引中 222 与 230 的错位需协调者对齐。
+- 已裁决（见 ~decisions.yaml~ ~031cf769~）：移除上游 Can/owner 审批阻塞，非法 ~place~、显式 ~pane~ 参数、未落位呈现与 222/230 编号对齐均直接在本方 ~torcho-core~ / ~torcho-app~ 仓内定稿并验收。

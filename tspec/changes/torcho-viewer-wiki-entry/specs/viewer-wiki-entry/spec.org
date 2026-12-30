@@ -57,10 +57,11 @@ App 承载 Wiki 时 SHALL 只提供只读页面视图与返回操作；SHALL NOT
 - *THEN* App 保留冻结页面原生的 ~unavailable~ 或 ~version-mismatch~ 提示且不遮挡、不改写其原因文案
 - *AND* 正文与目录按冻结契约不显示或清除，现有任务图视图仍可返回使用
 
-** Requirement: 冻结契约修订只能走后继 Change
-任何把 ~task_graph.open~ 迁移到 ~torcho_viewer.open~、改变冻结 Wiki 所在页面宿主（例如改放 ~torcho-viewer~ 或 App 自绘）或新增一键直达 URL 契约的实现，SHALL 先有经 owner 批准的冻结上游后继 delta 并更新冻结验收任务 ~c67bc4de-ad3d-49ab-be91-32cefdf17aed~ 的前提；未获批准前不得无别名删除旧入口。
+** Requirement: 冻结验收预期对齐原生 gpui-native-diagram-panel
+按 2026-12-30 owner 裁决（~decisions.yaml~ ~4669e03d~），~torcho-app~ SHALL 采用原生 ~gpui-native-diagram-panel~ 承载面板并同步更新冻结验收预期（含 ~c67bc4de~）以匹配原生面板。Wiki 只读、无缓存与启动期 active core 固定契约保持不变，不再以保留旧 ~task_graph.open~ 别名阻塞集成。
 
-*** Scenario: 未获批删除旧命令时阻断集成验收
-- *GIVEN* ~task_graph.*~ 迁移后继 delta 尚未获 owner 批准
-- *WHEN* 集成检查发现 ~task_graph.open~ 已被无别名删除
-- *THEN* 本变更的入口集成验收判定为失败并阻止关闭产品事项
+*** Scenario: 原生面板承接 Wiki 入口并更新验收预期
+- *GIVEN* owner 已批准在 ~torcho-app~ 采用原生 ~gpui-native-diagram-panel~
+- *WHEN* 集成验收检查 Wiki 入口与宿主命令前提
+- *THEN* 验收按原生面板路径核对只读、无缓存、active core 固定与错误处理语义
+- *AND* 不再以旧 ~task_graph.open~ 兼容别名缺失阻断验收

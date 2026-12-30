@@ -1,0 +1,12 @@
+format_version: 2
+history:
+  - outcome: decided
+    node_id: 0a3af266-9937-43af-a22f-a94a1b869d58
+    title: 裁决上游计算契约、worktree 服务形态与 Can 宿主兼容审批
+    question: Owner shall settle the task graph computation lifecycle, background daemon policy, and legacy command compatibility requirement.
+    reason: Task graph implementation and lifecycle cleanup depended on settling the service lifecycle and legacy command compatibility policy.
+    resume_state: Executing
+    selected_slug: approve
+    decision_reason: "Owner approved on 2026-12-30: task graph computation is strictly on-demand with no persistent background daemon and no legacy command compatibility. Resources are opened on the first authorized view and released when the last view closes. Implementation, packaging, GUI, Windows, and installed acceptance tasks remain TODO until executed and verified."
+    decider: planner_or_coordinator
+    decided_at: 2026-12-30T13:44:37.000Z

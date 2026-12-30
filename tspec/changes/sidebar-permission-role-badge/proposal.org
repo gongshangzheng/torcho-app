@@ -14,8 +14,8 @@
 
 * Non-Goals
 
-- Can 批准宿主原生桥之前，不修改 ~src/~ App Rust 代码或 mod API 声明。按仓内 AGENTS.md 规则，宿主桥管线触及 app-core/mod API，需 Can 同意并运行 ~just api-update~。
 - 在具备受管宿主 IPC 接口的 Core 构建于隔离 Core socket 与隔离 ~HOME~ 中验证通过之前，不把新徽章或角色菜单接入线上 ~agents.js~ / ~row-menu.js~。
+- 不向外部上游提交 PR；宿主桥与 Core 契约直接在本方 ~torcho-core~ / ~torcho-app~ 仓库完成定稿与验收（按 2026-12-30 owner 裁决 ~10fb653b~ 移除上游 Can 宿主桥审批阻塞）。
 - 不读取 ~coordinator.token~、不修改真实用户配置、不针对已安装的 0.1.23 Core 做测试。
 
 * Capabilities
@@ -32,15 +32,15 @@
 
 - 拟新增 mod 模块：~defaults/mods/sheet-side-roles/permission-roles.js~（纯函数加注入的 ~run~/~bridge~/~notifyUser~ 依赖）。
 - 拟新增测试：~scripts/permission-roles.test.ts~（真实夹具子进程与真实桥函数调用，不用模块 mock）。
-- 提请 Can 审批的原生桥接口（尚未实施）：由 App 宿主拥有的 mod API 或 host command 响应通道，在宿主专属连接上转发 ~authority.role_switch_managed~（~{ target, role_name }~），并把 Core 结果或 ~{ error: { kind, message, hint } }~ 原样返回给 mod。Core 还需在该方法上强制宿主专属对端身份校验、写入 ~torcho.permission_role~ 后广播 ~labels~ 事件，并在结果中返回 ~role_name~ 与最新 ~labels~。若新增公开命令或 mod API，同步 ~defaults/AGENTS.md~ 与 ~api/~ 声明流程。
+- 宿主原生桥接口（尚未实施，按 ~10fb653b~ 直接在本方 ~torcho-core~ / ~torcho-app~ 仓内定稿验收）：由 App 宿主拥有的 mod API 或 host command 响应通道，在宿主专属连接上转发 ~authority.role_switch_managed~（~{ target, role_name }~），并把 Core 结果或 ~{ error: { kind, message, hint } }~ 原样返回给 mod。Core 还需在该方法上强制宿主专属对端身份校验、写入 ~torcho.permission_role~ 后广播 ~labels~ 事件，并在结果中返回 ~role_name~ 与最新 ~labels~。若新增公开命令或 mod API，同步 ~defaults/AGENTS.md~ 与 ~api/~ 声明流程（~just api-update~）。
 
 * Open Questions
 
-- Can 批准 app-core/原生桥 diff 后的确切宿主桥注册名称：~switchPermissionRole~ 通过注入 ~bridge~ 函数隔离命名差异，获批后只需一行适配接线。
+- 宿主桥注册名称：~switchPermissionRole~ 通过注入 ~bridge~ 函数隔离命名差异，在本方 ~torcho-app~ 实施接线时确定。
 - Core 侧交付状态待确认：带宿主专属对端认证的 ~role_switch_managed~、多授权歧义时 ~ambiguous_target_grant~ 拒绝、~roles_list~/切换结果/self 中的 ~role_name~ 字段、写 ~torcho.permission_role~ 后触发 ~labels~ 广播，以及旧记录缺少该标签时的显式迁移/重写规则。
 
-* 出处与本轮保留等待说明
+* 出处与决策状态
 
 - 本 Change 复制自 ~sidebar-subagents~ 工作树中的未跟踪草案 ~tspec/changes/sidebar-permission-role-badge/~（创建于 2026-12-23）。它不属于候选提交 ~57c019f088f909c222c1ae4d49373c21d0220eda~，代码草稿 ~defaults/mods/sheet-side-roles/permission-roles.js~ 与 ~scripts/permission-roles.test.ts~ 同样是未跟踪文件。本轮仅复用文档并补设计，不复制代码、不声称测试已通过。
-- 保留等待是硬约束：Can 尚未批准 App 原生桥 app-core/mod API 改动，Core 的宿主专属对端认证 ~authority.role_switch_managed~ 与 ~torcho.permission_role~ 标签事件广播尚未确认交付。因此本 Change 使用 ~workflow-v1~，首个任务为 ~WAITING~ 决策门，原有三个保留 UUID 的实施/测试/接线任务全部保持 ~TODO~ 并依赖该门；门未通过时 ~tspec task next~ 返回 ~decision_pending~ 阻塞。
+- 2026-12-30 owner 已裁决（见 ~decisions.yaml~ ~10fb653b-7c22-4bce-a3b0-51808f7e2533~）：移除上游 Can 宿主桥审批阻塞，直接在本方 ~torcho-core~ / ~torcho-app~ 仓内定稿并验收，不提交上游 PR。Core 对端认证与标签事件技术约束不变；三个后续实施、测试与接线任务全部保持 ~TODO~。
 - 通知代理边界：权限切换和通知目标 Agent 都只能由 Core 执行。App/mod 只发起桥请求、消费结果和渲染通知；~notification_delivered: false~ 表示权限标签已切但通知未送达，必须显示警告与 ~notification_error~，不能显示完整成功，也不能由 mod 私自补发消息伪装成功。

@@ -84,12 +84,13 @@ declare function computeSnapshot(request: ComputeRequestV1): Promise<ComputeResp
 
 * Technical Trade-offs
 
-候选 A 无回环端口和子进程，攻击面与外部运行时依赖最小，但需要页面内纯计算产物与原生 mod block 宿主支持；候选 B 与 tspec 权威计算及 ~tspec graph~ 页面更一致，却引入跨仓快照 schema、增量失效协议以及运行外部 tspec/Node 的问题。两者均需先冻结上游契约并经 Can 审批 app-core 边界。按 worktree 引用计数回收保证多 block 复用同一份底层监听而不泄漏后台进程或 watcher。
+- 已裁决（2026-12-30，~decisions.yaml~ ~0a3af266~）：任务图计算严格按需执行，不设常驻后台守护进程，且不保留旧命令兼容（放弃 ~task_graph.*~ 与旧 CLI 兼容层）。
+- 候选 A 无回环端口和子进程，攻击面与外部运行时依赖最小，但需要页面内纯计算产物与原生 mod block 宿主支持；候选 B 与 tspec 权威计算及 ~tspec graph~ 页面更一致，却引入跨仓快照 schema、增量失效协议以及运行外部 tspec/Node 的问题。按 worktree 引用计数回收保证多 block 复用同一份底层监听而不泄漏后台进程或 watcher。
 
 * Risks & Boundaries
 
-- 共享契约未冻结：torcho-spec 提交 ~173f2f4e~ 与 ~design-233-spec~ 当前草案方向不一致；用 ~WAITING~ 决策节点阻断实现与 App 集成。
-- 宿主兼容性：Core ~gpui-native-diagram-panel~ 计划无别名删除 ~task_graph.*~，与旧命令保留及 Wiki 冻结验收冲突；本 Change 不自行选择删除或保留。
+- 共享契约未冻结：torcho-spec 提交 ~173f2f4e~ 与 ~design-233-spec~ 当前草案方向不一致；实施前需锁定唯一契约。
+- 无旧命令兼容：按 owner 裁决 ~0a3af266~ 不再保留 ~task_graph.*~ 或旧 CLI 兼容层；若迁移旧文档引用，同步更新验收期望（参见 ~torcho-viewer-wiki-entry~ ~4669e03d~）。
 - 安全边界：原生桥只接受绑定 WebView 的当前 incarnation/generation 消息；任何来源校验失败只拒绝当前消息，不扩大根目录权限。
 - 原型/设计不等于交付：~82ba5309~ 文档、~00effe4~ MVP-A、~173f2f4e~ 和 GPUI 面板设计均不构成安装版验收。
 
@@ -106,8 +107,8 @@ declare function computeSnapshot(request: ComputeRequestV1): Promise<ComputeResp
 
 * Open Questions
 
-- Q1 上游契约：候选 A ~173f2f4e~ 纯函数契约 vs 候选 B tspec 侧共享快照；裁决者：owner + torcho-spec 维护者；未决前所有实现任务被首个 ~WAITING~ 决策节点阻断。
-- Q2 worktree 服务形态：无端口本地会话（候选 A）还是每 worktree 独立回环服务实例（候选 B）；若选 B，外部 tspec/Node 依赖如何与用户机器环境解耦？
-- Q3 宿主与兼容：Can 对 ~task-graph~ 原生 block 挂载的三问题结论、~task_graph.*~ 去留/别名策略、~gpui-native-diagram-panel~ 的无别名删除提案及 Wiki 任务 ~c67bc4de-...~ 的协调。
+- Q1 上游契约：候选 A ~173f2f4e~ 纯函数契约 vs 候选 B tspec 侧共享快照；实施任务 ~2f9b9f8e~ 落地前须锁定唯一实现。
+- Q2 已裁决（见 ~decisions.yaml~ ~0a3af266~）：任务图计算严格按需执行，不设常驻后台守护进程。
+- Q3 已裁决（见 ~decisions.yaml~ ~0a3af266~）：不保留旧 ~task_graph.*~ 与旧 CLI 命令兼容；原生面板迁移同步参见 ~torcho-viewer-wiki-entry~ ~4669e03d~。
 - Q4 Windows 范围：WebView2 同构实现 vs 显式不支持且保留现有安装/升级行为；未决前禁止声明 Windows 支持。
 - Q5 授权粒度：本地单用户 App 中跨 worktree“授权”来自现有 workspace/machine 可见范围还是未来 Core 权限令牌投影？裁决前按最小可见范围与拒绝未授权 root 测试设计。
