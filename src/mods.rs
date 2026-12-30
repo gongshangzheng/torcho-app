@@ -562,6 +562,8 @@ pub enum Request {
     SystemNotify(gpui::SystemNotification),
     /// Takes down the notification with this system tag (alert.rs).
     WithdrawSystemNotification(String),
+    /// Requests a Core-managed permission-role switch over the host IPC channel.
+    SwitchPermissionRole { params: Value, reply: async_channel::Sender<Value> },
     /// Every copy re-renders.
     Refresh,
     /// Copies whose reads changed re-render (`snapshot_changed`).
@@ -1438,6 +1440,26 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         .async_function("hc", |a| {
             if checking() { tracing::warn!("check: mod called hc; it runs for real"); }
             Ok(exec_future("hc".into(), strings(a.get(0)), None, None, EXEC_LIMIT))
+        })
+        .async_function("switchPermissionRole", |a| {
+            let raw = from_host(a.value(0)?);
+            let sanitized = crate::extensions::permission_role_bridge::validate_switch_params(&raw)
+                .map_err(HostError::new)?;
+            let (tx, rx) = async_channel::bounded(1);
+            request(Request::SwitchPermissionRole { params: sanitized, reply: tx });
+            Ok(async move {
+                let response = rx.recv().await.unwrap_or_else(|_| {
+                    json!({
+                        "ok": false,
+                        "error": {
+                            "kind": "bridge_unavailable",
+                            "message": "host permission-role bridge channel closed",
+                            "hint": "",
+                        }
+                    })
+                });
+                Ok(to_host(&response))
+            })
         })
         .function("checking", |_| Ok(HostValue::Bool(checking())))
         .function("home", |_| Ok(home().to_string_lossy().into_owned().into()))

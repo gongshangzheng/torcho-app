@@ -5145,6 +5145,13 @@ impl AppWindow {
             Request::SetBadge(text) => crate::badge::set(text.as_deref()),
             Request::SystemNotify(notification) => cx.show_system_notification(notification),
             Request::WithdrawSystemNotification(tag) => cx.dismiss_system_notification(&tag).detach(),
+            Request::SwitchPermissionRole { params, reply } => {
+                let core = self.core.clone();
+                cx.background_executor().spawn(async move {
+                    let response = crate::extensions::permission_role_bridge::switch_permission_role(&core, params);
+                    let _ = reply.send_blocking(response);
+                }).detach();
+            }
             Request::Refresh => self.refresh_mods(cx),
             Request::Changed => self.refresh_snapshot_mods(cx),
             Request::Control { cmd, reply } => {

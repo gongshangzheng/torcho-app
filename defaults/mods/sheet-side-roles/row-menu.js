@@ -6,11 +6,12 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { closeOverlay, hc, notify, openOverlay, props, run, setShared, terminals } from "herdr";
+import { closeOverlay, exec, hc, notify, openOverlay, props, run, setShared, switchPermissionRole as hostSwitchPermissionRole, terminals } from "herdr";
 import { AGENT_COLORS, agentColor, toggleAgentColor } from "./agent-colors.js";
 import { setLinkedParent } from "./links.js";
 import { roleChip } from "./agents.js";
 import { PARK_TIMEOUTS, park, parkTimeout, unpark } from "./park.js";
+import { createPermissionSwitchController, loadPermissionRoles, permissionRoleBadge } from "./permission-roles.js";
 import { ROLES, roleOf } from "./roles-model.js";
 import { bindKillTarget, checkGuardedKillSchema, killEligibility, verifyAndKillTarget } from "./row-kill.js";
 
@@ -28,6 +29,10 @@ export class RowMenu {
     this.killNotice = null;
     this.killGuardError = null;
     this.killTarget = this.resolveKillTarget();
+    const recordLabels = this.options.address
+      ? terminals().find(item => item.address === this.options.address)?.labels ?? {}
+      : {};
+    this.permissionBadge = permissionRoleBadge(recordLabels);
     // The row knows the role it settled on (pane name, terminal name, or being a
     // descendant), so the menu highlights that one.
     const current = options.roleLabel ? { label: options.roleLabel } : roleOf(options.name);
@@ -38,6 +43,7 @@ export class RowMenu {
     this.items = () => this.exited ? [] : [
       ...[...ROLES.map(role => ({ word: role.word, role })), { word: "", role: NONE }]
         .map(item => ({ ...item, kind: "role" })),
+      ...this.permissionRoleItem(),
       ...(this.helper ? [] : [
         { kind: "separator" },
         ...this.renameTabItem(),
@@ -62,6 +68,32 @@ export class RowMenu {
         }
       });
     }
+  }
+
+  permissionRoleItem() {
+    const address = typeof this.options.address === "string" ? this.options.address.trim() : "";
+    if (!address) return [];
+    const badge = permissionRoleBadge(terminals().find(item => item.address === address)?.labels ?? {});
+    return [{
+      kind: "permission-role",
+      id: "row-permission-role",
+      icon: "shield",
+      label: `Permission role: ${badge.text}…`,
+      action: () => {
+        closeOverlay(props().overlay);
+        openOverlay({
+          mod: "sheet-side-roles",
+          kind: "popup",
+          width: 268,
+          height: 260,
+          props: {
+            permissionRoles: true,
+            address,
+            terminalId: this.terminalId ?? address,
+          },
+        });
+      },
+    }];
   }
 
   renameTabItem() {
@@ -379,5 +411,117 @@ export class KillConfirm {
         .when(!done, el => el.child(button("kill-confirm-cancel", "Cancel", this.focusTarget === "cancel", false, false, busy, () => this.cancel())))
         .when(!done, el => el.child(button("kill-confirm-submit", busy ? "Stopping…" : "Kill", this.focusTarget === "kill", false, true, busy, cx => this.confirm(cx))))
         .when(done, el => el.child(button("kill-confirm-close", "Close", true, true, false, false, () => this.cancel()))));
+  }
+}
+
+export class PermissionRoleMenu {
+  constructor(options, cx) {
+    this.address = typeof options.address === "string" ? options.address.trim() : "";
+    this.catalogState = "loading";
+    this.roles = [];
+    this.catalogError = null;
+    const labels = this.currentLabels();
+    this.controller = createPermissionSwitchController({ initialLabels: labels });
+    this.focus = cx.focus_handle();
+    this.focus.focus();
+    if (this.address && typeof cx?.spawn === "function") {
+      cx.spawn(async cx => {
+        const result = await loadPermissionRoles({ run: (command, args, opts) => exec(command, args, opts) });
+        if (this.controller.snapshot().state === "disposed") return;
+        if (result.ok) {
+          this.roles = result.roles;
+          this.catalogState = "ready";
+          this.catalogError = null;
+        } else {
+          this.roles = [];
+          this.catalogState = "error";
+          this.catalogError = result.error;
+          notify({ ...result.notice, timeout: 8000 });
+        }
+        cx.notify();
+      });
+    }
+  }
+
+  currentLabels() {
+    if (!this.address) return {};
+    return terminals().find(item => item.address === this.address)?.labels ?? {};
+  }
+
+  close() {
+    this.controller.closeSidebar();
+    closeOverlay(props().overlay);
+  }
+
+  selectRole(roleName, cx) {
+    if (!this.address) return;
+    if (this.controller.snapshot().state !== "idle") return;
+    if (typeof cx?.spawn !== "function") return;
+    cx.spawn(async cx => {
+      await this.controller.requestSwitch({
+        bridge: request => hostSwitchPermissionRole(request),
+        target: { terminal: this.address },
+        roleName,
+        notifyUser: notice => notify({ ...notice, timeout: 8000 }),
+      });
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  render(t) {
+    this.controller.applyCoreLabels(this.currentLabels());
+    const snap = this.controller.snapshot();
+    const body = this.catalogState === "loading"
+      ? div().id("permission-role-loading").px(8).py(6).text_size(12).text_color(t.muted).child("Loading permission roles…")
+      : this.catalogState === "error"
+        ? v_flex().id("permission-role-error").px(8).py(6).gap(4)
+          .child(div().text_size(12).font_semibold().text_color(t.blocked).child(this.catalogError?.kind ?? "catalog_error"))
+          .child(div().text_size(11.5).text_color(t.muted).child(this.catalogError?.message ?? "Could not load role catalog."))
+          .when(Boolean(this.catalogError?.hint), el => el.child(div().text_size(11).text_color(t.dim).child(this.catalogError.hint)))
+        : v_flex().id("permission-role-list").gap(2)
+          .children(this.roles.map(role => {
+            const active = snap.badge.roleName === role.name;
+            const busy = snap.state === "in_flight" || snap.state === "pending_authority";
+            return h_flex().id(`permission-role-${role.name}`).h(30).px(8).rounded(6).items_center().justify_between()
+              .when(active, el => el.bg(t.selected))
+              .when(!busy, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
+              .text_color(busy ? t.dim : t.foreground)
+              .on_click((_e, cx) => {
+                if (busy) return;
+                this.selectRole(role.name, cx);
+              })
+              .child(div().truncate().child(role.name))
+              .when(active, el => el.child(div().text_size(10.5).text_color(t.accent).child("current")));
+          }));
+
+    return v_flex().id("permission-role-menu").track_focus(this.focus).w_full().min_h(0).p(8).gap(6)
+      .bg(t.popover).text_color(t.foreground).text_size(12.5)
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape") return;
+        this.close();
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(h_flex().items_center().justify_between().px(4)
+        .child(div().font_semibold().child("Permission role"))
+        .child(div().id("permission-role-badge").text_size(11)
+          .text_color(snap.badge.isSet ? t.accent : t.dim).child(snap.badge.text)))
+      .when(snap.state === "pending_authority", el => el.child(
+        div().id("permission-role-pending").px(8).py(5).rounded(6).bg(t.surface ?? t.hover)
+          .text_size(11.5).text_color(t.working ?? t.muted)
+          .child(snap.waitOwner ? `Waiting for ${snap.waitOwner} to approve.` : "Waiting for authority approval."),
+      ))
+      .when(snap.state === "delivery_warning", el => el.child(
+        div().id("permission-role-warning").px(8).py(5).rounded(6).bg(t.surface ?? t.hover)
+          .text_size(11.5).text_color(t.working ?? t.muted)
+          .child(`Notification not delivered: ${snap.deliveryError ?? "unknown error"}`),
+      ))
+      .when(snap.state === "failed" && Boolean(snap.error), el => el.child(
+        div().id("permission-role-failure").px(8).py(5).rounded(6).bg(t.surface ?? t.hover)
+          .text_size(11.5).text_color(t.blocked)
+          .child(snap.error.message ?? snap.error.kind),
+      ))
+      .child(body);
   }
 }

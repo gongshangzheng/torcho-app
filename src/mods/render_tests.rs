@@ -238,7 +238,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.async_function("nextCommand", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     module = module.async_function("nextSystemNotificationClick", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
-    for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback"] {
+    for name in ["exec", "hc", "switchPermissionRole", "readTextFile", "writeTextFile", "sendFeedback"] {
         let calls = calls.clone();
         module = module.async_function(name, move |a| {
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
@@ -259,6 +259,9 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                 }
                 "hc" if first == json!(["--json", "network", "status"]) => {
                     Some(json!({"code":0,"stdout":"{\"joined\":false,\"admin\":false}","stderr":""}))
+                }
+                "switchPermissionRole" => {
+                    Some(json!({"ok":false,"error":{"kind":"bridge_unavailable","message":"fixture core unavailable","hint":""}}))
                 }
                 "exec" if first == "hc" && a.get(1).map(from_host) == Some(json!(["--json", "network", "status"])) => {
                     Some(json!({"code":0,"stdout":"{\"joined\":false,\"admin\":false}","stderr":""}))

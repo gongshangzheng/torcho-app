@@ -16,6 +16,14 @@ export function exec(command: string, args?: string[], options?: { cwd?: string;
 /** Runs `hc` (herdr-core) with the given arguments. Add "--json" for machine output. */
 export function hc(args: string[]): Promise<ExecResult>;
 
+/** Requests a Core-managed permission-role switch through the Torcho host bridge.
+ *  Accepts only `{ target: { terminal } | { agent }, role_name }`; Core owns grants,
+ *  credentials, `torcho.permission_role` labels, and target-agent notifications. */
+export function switchPermissionRole(request: {
+  target: { terminal: string } | { agent: string };
+  role_name: string;
+}): Promise<Record<string, unknown>>;
+
 /** The user's home directory. */
 export function home(): string;
 /** The app's folder (`~/.config/torcho-app`, or `$TORCHO_APP_CONFIG_DIR`): settings.json, keys.json, layouts/. */

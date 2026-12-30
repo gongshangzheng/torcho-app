@@ -95,6 +95,7 @@ import osMod, { platform as osPlatform, arch as osArch, EOL } from "os";
 import {
   exec,
   hc,
+  switchPermissionRole,
   home,
   appHome,
   checking,
@@ -489,6 +490,7 @@ export default class KitchenSink extends View {
       await acx.sleep(1);
       await exec("echo", ["ok"], { cwd: "/fixture/project", timeout: 5000 });
       await hc(["version"]);
+      await switchPermissionRole({ target: { terminal: "t1" }, role_name: "Executor" });
       await readTextFile("/fixture/app/settings.json");
       await writeTextFile("/fixture/app/ks.txt", "ok", null);
       await knownAgents();

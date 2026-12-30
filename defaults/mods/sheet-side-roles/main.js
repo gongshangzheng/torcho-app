@@ -4,7 +4,7 @@ import { agents, checking, keys, layout, openOverlay, props, run, shared, spaces
 import { AgentList, groupedBySpace } from "./agents.js";
 import { isExited, terminalState } from "./agent-status.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
-import { KillConfirm, RowMenu } from "./row-menu.js";
+import { KillConfirm, PermissionRoleMenu, RowMenu } from "./row-menu.js";
 import { NestMenu } from "./nest-menu.js";
 import { SortMenu } from "./sort-menu.js";
 import { SpaceList } from "./spaces.js";
@@ -15,6 +15,7 @@ export default class SheetSide extends View {
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     if (options?.roles) { this.roles = new RowMenu(options, cx); return; }
+    if (options?.permissionRoles) { this.permissionRoleMenu = new PermissionRoleMenu(options, cx); return; }
     if (options?.confirmKill) { this.killConfirm = new KillConfirm(options, cx); return; }
     if (options?.sort) { this.sortMenu = new SortMenu(options, cx); return; }
     if (options?.nest) { this.nestMenu = new NestMenu(options, cx); return; }
@@ -168,6 +169,7 @@ export default class SheetSide extends View {
     const t = theme();
     if (this.menu) return this.menu.render(t);
     if (this.roles) return this.roles.render(t);
+    if (this.permissionRoleMenu) return this.permissionRoleMenu.render(t);
     if (this.killConfirm) return this.killConfirm.render(t);
     if (this.sortMenu) return this.sortMenu.render(t);
     if (this.nestMenu) return this.nestMenu.render(t);
