@@ -24,18 +24,26 @@
 - 初始图标为 ~files.svg~、tooltip 为 ~Copy terminal ID~。点击回调顺序：~cx.stop_propagation()~ -> ~cx.write_to_clipboard(this.terminalId)~ -> ~this.copied = true~ -> ~cx.notify()~。不调用关闭 overlay 的 API，因此菜单保持打开，用户可以核对反馈或继续点其它动作。
 - 复制成功后按钮图标变为 ~check.svg~（复用既有 ~icon(name)~ 帮助函数拼 ~mods/workspace-chrome/check.svg~）、文字色用 ~t.done~、tooltip 变为 ~Copied~。~copied~ 是 ~RowMenu~ 实例字段：新打开一个菜单实例必须重新为 ~false~；若未来改为复用同一个菜单实例换 props，宿主必须在 props 变更时重置 ~copied~，本设计通过“重开菜单重置状态”场景验收。
 
+* Approach
+
+** 已裁决文案与空白策略
+
+- 已裁决（见 ~decisions.yaml~ ~d08eab97-3817-40d2-ae9d-446dfa710db6~）：头部标签为 ~Torcho Terminal ID~，含首尾空白但 trim 后非空的输入按 trim 后值校验、显示、提示和复制。
+- 候选字面量 ~Herdr Core Terminal ID~ 仅作为历史出处保留。
+
+** 静态核对与验证路径
+
+代码侧静态核对显示 ~row-menu.js~、~agents.js~、~scripts/sheet-side-roles.test.ts~ 与 ~src/mods/render_tests.rs~ 已覆盖标签、trim/复制、隐藏无效 ID、重开复位与 helper/exited 只读规则。最终验收必须在目标安装版真实 GUI 执行，并读取真实 OS 剪贴板（或 GPUI 测试 App 的剪贴板后端 + 真实系统 GUI 双验证），不能只在 JS 变量里记录被调用次数。
+
+* Risks & Boundaries
+
 ** 与 210、188 和 host 的边界
 
 - 与 210 联合：210 在 helper 行左键加了 finished 直接 return、agent 行加了 ended 不 focus，并改变菜单高度表达式；213 与 210 修改同一批 ~agents.js~ 行函数和 ~row-menu.js~。合并后必须同时满足“finished 左键不发命令、右键仍出菜单且复制 ID”与“无 parent 的顶层行菜单项完整”。
 - 与 ~menu/main.js~ 通用 pane 菜单无关：本头部只在 ~RowMenu~（侧栏行菜单）内渲染；不给 pane 空白右键菜单加终端 ID 头，避免误读用户意图。如果后续用户要求 pane 菜单也加，另开 Change。
-- 剪贴板能力使用既有宿主 API ~cx.write_to_clipboard~；验收须读真实 OS 剪贴板（或 GPUI 测试 App 的剪贴板后端 + 真实系统 GUI 双验证），不能只在 JS 变量里记录被调用次数。
-- 品牌文案与空白策略：候选字面量 ~Herdr Core Terminal ID~ 仅作为历史出处保留。~decisions.yaml~（~d08eab97-3817-40d2-ae9d-446dfa710db6~）已正式记录采用 ~Torcho Terminal ID~（对齐 ~3f18a59e~ 品牌白名单）与 trim-then-check 空白处理策略（与现有 ~row-menu.js~ 及 ~scripts/sheet-side-roles.test.ts~、~src/mods/render_tests.rs~ 一致）。
+- 剪贴板能力使用既有宿主 API ~cx.write_to_clipboard~。
 
-* 未验场景与依赖
+** 未验场景与待实测项
 
-代码侧静态核对显示 ~row-menu.js~、~agents.js~、~scripts/sheet-side-roles.test.ts~ 与 ~src/mods/render_tests.rs~ 已覆盖标签、trim/复制、隐藏无效 ID、重开复位与 helper/exited 只读规则。本轮文档更新未运行 Cargo/render 测试，也未运行隔离安装版真实 GUI；小窗口边缘几何位置、高度 ~+42~ 适配与系统剪贴板逐字节读回仍属未验（见 ~ca38ef93~），最终验收必须在目标安装版真实 GUI 执行。
-
-* Open Questions
-
-- 已裁决（见 ~decisions.yaml~ ~d08eab97-3817-40d2-ae9d-446dfa710db6~）：头部标签为 ~Torcho Terminal ID~，含首尾空白但 trim 后非空的输入按 trim 后值校验、显示、提示和复制。
-- 待 GUI 实测：小窗口底部右对齐打开时的弹层几何与高度 ~+42~ 是否足够容纳标签与超长 ID 截断（归入 ~ca38ef93~）。
+- 本轮文档更新未运行 Cargo/render 测试，也未运行隔离安装版真实 GUI。
+- 待 GUI 实测：小窗口底部右对齐打开时的弹层几何与高度 ~+42~ 是否足够容纳标签与超长 ID 截断（归入 ~ca38ef93~），以及系统剪贴板逐字节读回仍属未验。

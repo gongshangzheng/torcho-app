@@ -45,17 +45,25 @@
 
 状态转换见 ~fsms/wiki-host-session.mmd~。未列出的状态×事件对无效果拒绝，迟到子进程 ready 或旧 generation 事件不影响新会话。
 
+* Approach
+
 ** 与已冻结设计和待实施边界的核对清单
 
 - 不改冻结文件；不声称任何冻结任务已完成；不用本 Change 任务替代或勾销上游 ~8a61232c-...~、~cd8b0c87-...~、~c67bc4de-...~。
 - 若上游未来批准以 ~torcho_viewer.open~ 替代 ~task_graph.open~，必须先取得 owner 对冻结 Change 后继 delta 的批准并同步更新 ~c67bc4de-...~ 的命令前提，再让 App 删除旧命令；否则本 Change 验收仍以冻结任务要求的命令路径为准。
 - 205 的最终产品关闭只能在安装脚本实际安装的 tspec 与已安装 torcho-core（含对应内嵌文档）以及目标安装版 App 共同实跑通过后执行，且与 ~task-graph-design-wiki~ 的归档验收联动。
 
-* 未验场景与等待条件
+** 已裁决路线
 
-2026-12-30 owner 已关闭决策门 ~4669e03d~（见 ~decisions.yaml~）：在 ~torcho-app~ 采用原生 ~gpui-native-diagram-panel~，并将冻结验收预期（含 ~c67bc4de~）同步更新为匹配原生面板；只读、无缓存与启动期 active core 固定语义保持不变。全部实现、原生/WKWebView GUI 与最终安装版验收场景仍未实跑，只在隔离 App home 与隔离 Core/临时 PATH 夹具中执行，不触碰生产安装或守护进程。
+2026-12-30 owner 已关闭决策门 ~4669e03d~（见 ~decisions.yaml~）：在 ~torcho-app~ 采用原生 ~gpui-native-diagram-panel~，并将冻结验收预期（含 ~c67bc4de~）同步更新为匹配原生面板；只读、无缓存与启动期 active core 固定语义保持不变。
 
-* Open Questions
+* Risks & Boundaries
+
+** 未验场景与隔离执行要求
+
+全部实现、原生/WKWebView GUI 与最终安装版验收场景仍未实跑，只在隔离 App home 与隔离 Core/临时 PATH 夹具中执行，不触碰生产安装或守护进程。
+
+** 开放问题
 
 - Q1 已裁决（见 ~decisions.yaml~ ~4669e03d~）：采用原生 ~gpui-native-diagram-panel~ 并更新冻结验收预期以匹配原生面板。
 - Q2 ~wiki-core-boundary~ 已对齐冻结 ~task-graph-design-wiki~，不再冲突。

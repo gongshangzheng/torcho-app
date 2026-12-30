@@ -56,11 +56,20 @@
 - 独立 Session 执行图（本 Change）：面向当前 Session 的 runtime 节点、Run/尝试与父子/重试/接管关系，默认限定当前已授权 worktree scope，与 Agent 组织树 ~parent_agent_uuid~ 区分。
 - Research 三图（torcho-spec ~specviz-research-graphs~）：问题图（QUESTION 关系）、知识推理图（HYP/EXP/OBS/CONC 证据推理）与 Research 执行图。Research 执行图与本页共享同一 Core ~runtime-node-graph~ 投影，本页通过显式跨图引用跳转到问题/知识图，不复制研究结论或运行状态。
 
-* 未验场景与等待条件
+* Approach
 
-全部场景未实跑。GUI 与跨 worktree 验收须在隔离 App home、隔离 Core socket/session 与合成 Node/Agent 数据上执行；最终产品事项只能在目标安装版实跑通过后关闭。v6 ~node.graph~ 是已确认的只读契约基线；跨 worktree、复用/接管扩展、Research 引用与宿主载体交付仍由下游实现与验收任务约束。
+** 契约基线与验收路径
 
-* Open Questions
+- v6 ~node.graph~ 是已确认的只读契约基线；跨 worktree、复用/接管扩展、Research 引用与宿主载体交付由下游实现与验收任务约束。
+- GUI 与跨 worktree 验收在隔离 App home、隔离 Core socket/session 与合成 Node/Agent 数据上执行。
+
+* Risks & Boundaries
+
+** 未验场景与等待条件
+
+全部场景未实跑。最终产品事项只能在目标安装版实跑通过后关闭。
+
+** 开放问题
 
 - Q1 页面载体：独立 App 页面宿主可在下游实现中复用 ~torcho-viewer~ 通道，但不得塞进任务 waves 视图；与 Core 通用 runtime Node graph 视图保持显式边界。
 - Q2 接管与复用字段：v6 基线仅消费显式 ~handed_off_to~，不推断复用；Core 后续字段交付前保持缺失语义。

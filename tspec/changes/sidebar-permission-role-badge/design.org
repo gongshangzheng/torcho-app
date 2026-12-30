@@ -15,7 +15,7 @@
 ** 徽章读取与标签事件刷新
 
 - 唯一读取键为 ~labels["torcho.permission_role"]~；非空字符串时显示该角色名并置 ~isSet: true~，缺失、空白或非字符串时显示 ~未设置~、~isSet: false~、~roleName: null~。
-- 不从 ~torcho.role~（work role）、~torcho.perm~（权限档位）、程序名或 Agent 类型推导权限角色；旧记录没有该标签时直接显示 ~未设置~，是否由 Core 做旧标签迁移由 Open Questions 跟踪，App 不做本地回填写标签。
+- 不从 ~torcho.role~（work role）、~torcho.perm~（权限档位）、程序名或 Agent 类型推导权限角色；旧记录没有该标签时直接显示 ~未设置~，是否由 Core 做旧标签迁移由 Risks & Boundaries 的开放问题跟踪，App 不做本地回填写标签。
 - 刷新跟随 Core 的 ~labels~ 事件流进入窗口后发布的终端记录标签；切换请求返回期间不做乐观徽章更新（避免 Core 拒绝或部分失败时短暂显示错误权限）。只有 Core 写入标签并广播 ~labels~ 后才改变徽章文本。
 
 ** 角色目录加载
@@ -44,7 +44,7 @@
 
 上述请求展示结果的状态转换见 ~fsms/permission-switch-outcome.mmd~（状态 ~Idle~、~InFlight~、~PendingAuthority~、~Applied~、~DeliveryWarning~、~Failed~，完整 Mermaid 图保存在本 Change 内）。该 FSM 只是 App 对单次请求展示结果的生命周期投影：权限 Node 的 ~Waiting~/恢复/终态真源在 Core，App 不保存第二份权限状态。侧栏关闭释放路径为 ~InFlight --> [*]~ 与 ~PendingAuthority --> [*]~ 的 ~sidebar_closed~（以及原有 ~Idle --> [*]~）：只释放 App 侧投影、订阅与本地提示视图，不取消 Core 原请求、不改变 Core Node ~Waiting~ 或 ~waitOwner~、不重发请求、不写标签也不发消息；用户之后重开侧栏时从 Core ~labels~ 与权威状态重新读取当前徽章，不重新发起切换。
 
-* 等待条件与未验场景
+* Approach
 
 ** 决策状态与前置条件
 
@@ -53,11 +53,13 @@
 1. Core 实现并通过本方独立验收：宿主专属 IPC 上的 ~authority.role_switch_managed~（含内核级对端身份校验、多授权歧义 ~ambiguous_target_grant~ 拒绝、~role_name~ 返回字段），在写入 ~torcho.permission_role~ 后发送 ~labels~ 事件，以及明确成功/部分送达/失败/~needs_authority~ 待授权暂停（含 ~waitOwner~）的响应字段与恢复后事件契约。
 2. 可在隔离 Core socket 与隔离 ~HOME~ 中运行具备上述接口的 Core 构建；不得拿当前已安装的 0.1.23 Core 冒充支持。
 
+* Risks & Boundaries
+
 ** 未验场景
 
 全部未验：自定义 roles.json 合并目录、目录错误信封解析、按 terminal 与按 agent 两种 target 互斥校验、普通子进程直连 RPC 伪造 ~role_switch_managed~ 被拒、多 grant 歧义拒绝、~needs_authority~ 进入 ~pending_authority~ 不判失败/成功且零重发、批准后 ~labels~ 刷新与拒绝后权威终态、~PendingAuthority~ 批准后 ~notification_delivered: false~ 进入 ~DeliveryWarning~ 与 ~switched_delivery_failed~、~InFlight~ 与 ~PendingAuthority~ 的 ~sidebar_closed~ 只释放 UI 投影且不影响 Core ~Waiting~、~labels~ 事件驱动徽章刷新与乐观更新缺失、~notification_delivered: false~ 警告而非成功、真实侧栏菜单接线和最终安装版 GUI 验收。GUI 验收仅设计，需在隔离 App home 与隔离 Core 上执行。
 
-* Open Questions
+** 开放问题
 
 - 宿主桥在 App 侧的注册形态与命名（mod API 方法、受限 host command 还是受控响应通道）在本方 ~torcho-app~ 实施 diff 时确定；模块通过注入 ~bridge~ 隔离命名变化。
 - 旧记录缺少 ~torcho.permission_role~ 时 Core 是否回填默认值、回填什么值以及回填时是否发 ~labels~ 事件，由 Core Change 决定；App 在 Core 给出标签前一律显示 ~未设置~。

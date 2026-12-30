@@ -10,7 +10,7 @@
 
 启动请求在 UI 线程调用 ~prepare_launch~ 时完成参数边界校验并生成不可变 ~TerminalLaunch~ 与独立 ~attempt_id~（全局唯一，不复用 pane ID 作为跨多次尝试的关联键，或确保同一 pane 重试时生成新 attempt ID）：
 
-- ~place~ 契约：支持字符串值 ~tab~（默认）、~right~、~down~。若传入不在支持集合内的显式非空字符串，默认设计期望返回明确参数错误并提示合法值；是否保留主线未匹配值落入 ~_ -> tab~ 的宽容行为由 Open Questions 兼容性裁决锁定。~pane.split~ 的严格 ~split_axis~ 作为参照。
+- ~place~ 契约：支持字符串值 ~tab~（默认）、~right~、~down~。若传入不在支持集合内的显式非空字符串，默认设计期望返回明确参数错误并提示合法值；是否保留主线未匹配值落入 ~_ -> tab~ 的宽容行为由已裁决的兼容性策略（见 Risks & Boundaries）锁定。~pane.split~ 的严格 ~split_axis~ 作为参照。
 - 目标 pane 与 machine 固定：若允许显式 ~pane~ 参数则使用显式 pane，否则使用发起命令时的聚焦 pane，在 ~prepare_split~ 内解析出唯一的 target pane ID、axis、space、tab、~machine~（~split_machine~ 保证分栏终端留在目标 pane 的机器上，远端机器目标不错误落到本地）。完成落位时只使用这份快照，绝不重新读取 ~focused_pane()~。
 - cwd 意图显式记录：区分 ~ExplicitFolder(path)~（调用方给了非空 ~folder~）与 ~InheritedFolder(sourceCwd)~（未给 ~folder~、由 ~follow=true~ 从目标 pane 或聚焦 pane 继承）。远端机器只继承同机器 pane 的 cwd（主线 ~prepare_space~ 已按 machine 过滤 ~cwds~，分栏 ~prepare_split~ 继承目标 pane cwd），无同机器 cwd 时用远端默认空 cwd（由 Core 解析为 home）。
 
@@ -47,11 +47,13 @@
 
 ~fsms/launch-attempt.mmd~ 描述一次 App 启动尝试的观测与落位追踪生命周期（~Prepared~、~Spawning~、~Reconciling~、~ObservedPlaced~、~ObservedUnplaced~、~RequestUnknown~、~Failed~）。状态由宿主根据 Core 请求结果、标签查询结果与目标快照迁移；未列出的状态×事件组合无效果拒绝。FSM 状态名全部以 App 观测/追踪语义命名，Core 启动请求结果单独存放在不可变 ~coreRequestResult~ 字段中；~ObservedPlaced~ 与 ~RequestUnknown~ 均不覆盖 Core ~timeout~/~unknown~ 终态。Core 拥有终端进程与启动结果生命周期，App 不能反向篡改。
 
-* 未验场景、决策状态与验收方法
+* Approach
+
+** 决策状态与验收方法
 
 2026-12-30 owner 已关闭 ~031cf769~ 上游 Can/owner 审批阻塞（见 ~decisions.yaml~）：不再等待上游批准或提交上游 PR，直接在本方 ~torcho-core~ / ~torcho-app~ 仓内定稿与验收；Core 侧 ~terminal-launch-timeout-placement~ 已在 ~c435eba9~ 完成。
 
-未验场景全部通过真实实现测试与隔离 GUI 执行（不使用 mock 框架；RPC 层使用可编程的真实 socket/子进程夹具或集成测试 server）：
+验证采用真实实现测试与隔离 GUI 执行（不使用 mock 框架；RPC 层使用可编程的真实 socket/子进程夹具或集成测试 server）：
 
 - ~place~ 为 ~right~、~down~、~tab~、显式/省略 ~pane~、非法值、跨 machine 目标 pane；启动期间用户聚焦别处、关闭目标 pane、移动 tab、断开重连 Core；目标仍有效但视图切换后不抢焦点。
 - Core 在 App 超时之后才 spawn（如延迟 12s 于旧 10s 超时）：App 不二次 ~terminal.run~，通过标签对账找到唯一终端并落位到 ~ObservedPlaced~，断言返回对象与 UI 文案同时显示 ~coreRequestResult=timeout~ 与观测落位事实，而非把 Core 结果改成成功。
@@ -60,6 +62,12 @@
 - 外盘不可用/挂载点不存在、继承 cwd vs 显式 ~folder~、EINTR 与 holder 超时：继承 cwd 的确定性 cwd 不存在错误只回退一次 home 且 UI cwd 与真实 cwd 一致；显式 ~folder~ 不回退；EINTR/超时/holder 未应答不回退不重跑；缺程序不在 home 盲目重试。
 - 最终安装版在隔离 App home 和真实安装 Core 上完成上述实跑（外盘场景使用安全的临时/虚拟卷或专用测试目录，不碰用户真实数据盘），才允许结清产品事项。
 
-* Open Questions
+* Risks & Boundaries
+
+** 未验状态与隔离边界
+
+上述验收场景目前均未构建或执行。外盘场景只能使用安全的临时/虚拟卷或专用测试目录，禁止触碰用户真实数据盘；最终结清必须在隔离 App home 与真实安装 Core 上完成。
+
+** 已裁决事项
 
 - 已裁决（见 ~decisions.yaml~ ~031cf769~）：移除上游 Can/owner 审批阻塞，非法 ~place~、显式 ~pane~ 参数、未落位呈现与 222/230 编号对齐均直接在本方 ~torcho-core~ / ~torcho-app~ 仓内定稿并验收。
