@@ -755,6 +755,35 @@ mod tests {
     }
 
     #[test]
+    fn serializes_node_graph_scope_and_authorization_fields() {
+        let request = NodeGraphRequest {
+            node_id: Some("node-1".to_owned()),
+            session_uuid: Some("session-1".to_owned()),
+            worktree_uuid: Some("worktree-1".to_owned()),
+            caller: Some("terminal-1".to_owned()),
+            run_capability: Some("run-capability".to_owned()),
+            run_generation: Some(7),
+            coordinator_token: Some("coordinator-token".to_owned()),
+        };
+        assert_eq!(
+            serde_json::to_value(request).unwrap(),
+            json!({
+                "node_id": "node-1",
+                "session_uuid": "session-1",
+                "worktree_uuid": "worktree-1",
+                "caller": "terminal-1",
+                "run_capability": "run-capability",
+                "run_generation": 7,
+                "coordinator_token": "coordinator-token"
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(NodeGraphRequest::default()).unwrap(),
+            json!({})
+        );
+    }
+
+    #[test]
     fn rejects_empty_and_duplicate_node_uuids() {
         let empty = NodeGraphResult {
             root_node_uuids: vec![],

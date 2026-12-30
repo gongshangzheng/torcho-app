@@ -350,6 +350,65 @@ printf 'dev PATH added' >> "$3"''')
                 self.assertEqual(result.returncode, 97)
                 self.assertIn("unexpected build", result.stderr)
 
+    def test_macos_dev_installer_stamps_the_cargo_version(self):
+        checkout = self.bin / "checkout"
+        for path in ("Cargo.toml", "assets/icons/torcho-app.icns"):
+            destination = checkout / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / path, destination)
+        script = (ROOT / "scripts/install-macos").read_text()
+        for absolute in (
+            "/usr/libexec/PlistBuddy",
+            "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+        ):
+            self.assertIn(absolute, script)
+        plist_buddy = self.bin / "PlistBuddy"
+        lsregister = self.bin / "lsregister"
+        self.stub(plist_buddy.name, "exit 0")
+        self.stub(lsregister.name, "exit 0")
+        script = script.replace("/usr/libexec/PlistBuddy", str(plist_buddy))
+        script = script.replace(
+            "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+            str(lsregister),
+        )
+        destination = checkout / "scripts/install-macos"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(script)
+        destination.chmod(0o755)
+        target = checkout / "target/release"
+        target.mkdir(parents=True)
+        (target / "torcho-app").write_bytes(b"test binary")
+        self.stub("cargo", '''if [ "$1" = metadata ]; then
+  printf '{"target_directory":"%s"}' "$TORCHO_TEST_TARGET"
+  exit 0
+fi
+exit 0''')
+        self.stub("jq", 'printf "%s" "$TORCHO_TEST_TARGET"')
+        self.stub("codesign", "exit 0")
+        home = self.bin / "home"
+        env = dict(
+            os.environ,
+            PATH=f"{self.bin}:{os.environ['PATH']}",
+            TEST_OS="Darwin",
+            TEST_ARCH="arm64",
+            HOME=str(home),
+            TORCHO_TEST_TARGET=str(checkout / "target"),
+        )
+        result = subprocess.run(
+            [str(destination)],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M).group(1)
+        plist = (home / "Applications/Torcho.app/Contents/Info.plist").read_text()
+        self.assertIn(f"<key>CFBundleShortVersionString</key><string>{version}</string>", plist)
+        self.assertIn(f"<key>CFBundleVersion</key><string>{version}</string>", plist)
+        self.assertNotIn("<string>0.0.1</string>", plist)
+
     def test_supported_installers_still_try_download(self):
         for os_name, arch in (("Darwin", "arm64"), ("Darwin", "x86_64"), ("Linux", "x86_64"), ("Linux", "aarch64")):
             with self.subTest(os=os_name, arch=arch):
