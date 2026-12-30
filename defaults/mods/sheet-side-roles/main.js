@@ -1,9 +1,10 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, shared, spaces, theme, updates, window } from "herdr";
+import { agents, checking, keys, layout, openOverlay, props, run, shared, spaces, terminals, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
+import { isExited, terminalState } from "./agent-status.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
-import { RowMenu } from "./row-menu.js";
+import { KillConfirm, RowMenu } from "./row-menu.js";
 import { NestMenu } from "./nest-menu.js";
 import { SortMenu } from "./sort-menu.js";
 import { SpaceList } from "./spaces.js";
@@ -14,6 +15,7 @@ export default class SheetSide extends View {
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     if (options?.roles) { this.roles = new RowMenu(options, cx); return; }
+    if (options?.confirmKill) { this.killConfirm = new KillConfirm(options, cx); return; }
     if (options?.sort) { this.sortMenu = new SortMenu(options, cx); return; }
     if (options?.nest) { this.nestMenu = new NestMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
@@ -63,7 +65,14 @@ export default class SheetSide extends View {
   // "Needs you" group says how many need you, so the heading does.
   agentsTitle(t) {
     const list = agents();
-    const needs = groupedBySpace() ? list.filter(a => a.status === "blocked").length : 0;
+    const byAddress = new Map(terminals().map(item => [item.address, item]));
+    const needs = groupedBySpace()
+      ? new Set(list.filter(a => {
+        const terminal = byAddress.get(a.address);
+        if (terminal && isExited(terminal)) return false;
+        return terminalState(terminal, a.status) === "needs_you";
+      }).map(a => a.address)).size
+      : 0;
     return h_flex().gap(6).items_center().child("Agents")
       .when(list.length > 0, el => el.child(div().text_color(t.dim).opacity(0.8).child(String(list.length))))
       .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`${needs} ${needs === 1 ? "needs" : "need"} you`)));
@@ -134,7 +143,7 @@ export default class SheetSide extends View {
         .children(spaceRows));
   }
 
-  agentList(t, narrow) {
+  agentList(t, narrow, width) {
     const sorts = {
       priority: ["clock", "Priority"],
       grouped: ["layers", "Grouped by space"],
@@ -149,7 +158,7 @@ export default class SheetSide extends View {
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
       .child(v_flex().id("sheet-agents").flex_1().min_h(0).px(narrow ? 0 : 8)
-        .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow)))
+        .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow, width)))
       .when(narrow, el => el.child(h_flex().h(28).flex_none().items_center().justify_center()
         .child(div().id("sheet-agents-expand").text_color(t.dim).hover(s => s.text_color(t.foreground)).tooltip("Expand sidebar")
           .on_click(toggleSidebar).child("»"))));
@@ -159,6 +168,7 @@ export default class SheetSide extends View {
     const t = theme();
     if (this.menu) return this.menu.render(t);
     if (this.roles) return this.roles.render(t);
+    if (this.killConfirm) return this.killConfirm.render(t);
     if (this.sortMenu) return this.sortMenu.render(t);
     if (this.nestMenu) return this.nestMenu.render(t);
     const root = layout();
@@ -169,7 +179,7 @@ export default class SheetSide extends View {
     switch (this.part) {
       case "top": return this.top(t, narrow, window()?.platform === "macos", width);
       case "foot": return this.footer(t, narrow);
-      case "agents": return this.agents ? this.agentList(t, narrow) : div().size_full();
+      case "agents": return this.agents ? this.agentList(t, narrow, width) : div().size_full();
       default: return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width) : div().size_full();
     }
   }

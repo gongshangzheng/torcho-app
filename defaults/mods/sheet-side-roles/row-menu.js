@@ -6,12 +6,13 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { closeOverlay, hc, openOverlay, props, run, setShared } from "herdr";
+import { closeOverlay, hc, notify, openOverlay, props, run, setShared, terminals } from "herdr";
 import { AGENT_COLORS, agentColor, toggleAgentColor } from "./agent-colors.js";
 import { setLinkedParent } from "./links.js";
 import { roleChip } from "./agents.js";
 import { PARK_TIMEOUTS, park, parkTimeout, unpark } from "./park.js";
 import { ROLES, roleOf } from "./roles-model.js";
+import { bindKillTarget, checkGuardedKillSchema, killEligibility, verifyAndKillTarget } from "./row-kill.js";
 
 const NONE = { word: "", label: "No role", letter: "–", color: "dim" };
 const TERMINAL_ID_LABEL = "Torcho Terminal ID";
@@ -24,6 +25,9 @@ export class RowMenu {
     this.terminalId = trimmed || null;
     this.copied = false;
     this.exited = Boolean(options.exited);
+    this.killNotice = null;
+    this.killGuardError = null;
+    this.killTarget = this.resolveKillTarget();
     // The row knows the role it settled on (pane name, terminal name, or being a
     // descendant), so the menu highlights that one.
     const current = options.roleLabel ? { label: options.roleLabel } : roleOf(options.name);
@@ -49,6 +53,15 @@ export class RowMenu {
     this.at = Math.max(0, this.items().findIndex(item => item.kind === "role" && item.role.label === current?.label));
     this.focus = cx.focus_handle();
     this.focus.focus();
+    if (!this.exited && killEligibility(this.killTarget).eligible && typeof cx?.spawn === "function") {
+      cx.spawn(async cx => {
+        const guard = await checkGuardedKillSchema(args => hc(args));
+        if (!guard.ok) {
+          this.killGuardError = guard.reason;
+          cx.notify();
+        }
+      });
+    }
   }
 
   renameTabItem() {
@@ -102,14 +115,53 @@ export class RowMenu {
     return { kind: "auto", icon: "archive", label: `Auto-park idle: ${label}`, action: () => setShared("agents.parkTimeoutMin", next.min) };
   }
 
-  // Ends this row's terminal; without an address there is nothing to kill.
+  resolveKillTarget() {
+    if (this.options.killTarget) return this.options.killTarget;
+    const address = typeof this.options.address === "string" ? this.options.address.trim() : "";
+    if (!address) return bindKillTarget(null, this.options.name ?? "");
+    const record = terminals().find(item => item.address === address) ?? null;
+    return bindKillTarget(record, this.options.name ?? "");
+  }
+
+  // Opens exact-target confirmation for eligible live local terminals; explains
+  // unavailability without sending a kill when ineligible.
   killItem() {
-    const address = typeof this.options.address === "string" && this.options.address.trim() ? this.options.address : null;
-    if (!address) return { kind: "kill", id: "row-kill", icon: "x", label: "Kill", disabled: true };
-    return { kind: "kill", id: "row-kill", icon: "x", label: "Kill", action: () => {
-      closeOverlay(props().overlay);
-      run("terminal.kill", { terminal: address });
-    } };
+    const target = this.killTarget;
+    const base = killEligibility(target);
+    const eligibility = base.eligible && this.killGuardError
+      ? { eligible: false, reason: this.killGuardError }
+      : base;
+    if (!eligibility.eligible) {
+      return {
+        kind: "kill",
+        id: "row-kill",
+        icon: "x",
+        label: target?.address ? "Kill unavailable" : "Kill…",
+        disabled: true,
+        reason: eligibility.reason,
+        action: () => {
+          this.killNotice = eligibility.reason;
+          notify({ title: "Kill unavailable", body: eligibility.reason, level: "warning", timeout: 6000 });
+        },
+      };
+    }
+    return {
+      kind: "kill",
+      id: "row-kill",
+      icon: "x",
+      label: "Kill…",
+      action: () => {
+        closeOverlay(props().overlay);
+        openOverlay({
+          mod: "sheet-side-roles",
+          kind: "dialog",
+          modal: true,
+          width: 420,
+          height: 220,
+          props: { confirmKill: true, target },
+        });
+      },
+    };
   }
 
   // Update the torcho.role label so both regular rows and pane-less helpers reflect
@@ -183,9 +235,10 @@ export class RowMenu {
   // would make this menu taller than the list it acts on.
   entry(t, item, index, width) {
     const id = item.id ?? (item.role ? `agent-role-${item.role.letter}` : `agent-row-${item.kind}`);
-    return h_flex().id(id).h(31).px(8).gap(7).rounded(7).flex_none().items_center()
+    const row = h_flex().id(id).h(31).px(8).gap(7).rounded(7).flex_none().items_center()
       .when(width !== undefined, el => el.w(width))
       .text_color(item.disabled ? t.dim : t.foreground)
+      .when(Boolean(item.reason), el => el.tooltip(item.reason))
       .when(!item.disabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
       .when(index === this.at, el => el.bg(t.selected))
       .on_click((_e, cx) => {
@@ -197,6 +250,10 @@ export class RowMenu {
       .when(item.role, el => el.child(roleChip(t, item.role, null)))
       .when(!item.role, el => el.child(icon(item.icon).text_color(t.muted)))
       .child(div().flex_1().truncate().child(item.role?.label ?? item.label));
+    if (!item.reason) return row;
+    return v_flex().flex_none().gap(1)
+      .child(row)
+      .child(div().id(`${id}-reason`).px(8).text_size(10.5).text_color(t.dim).truncate().child(item.reason));
   }
 
   roleGrid(t, roles, items) {
@@ -240,5 +297,87 @@ export class RowMenu {
       .children(rest.flatMap(item => item.kind === "separator"
         ? [div().mx(7).my(4).h(1).bg(t.border)]
         : [this.entry(t, item, items.indexOf(item))]));
+  }
+}
+
+export class KillConfirm {
+  constructor(options, cx) {
+    this.target = options.target ?? null;
+    this.phase = "confirm";
+    this.focusTarget = "cancel";
+    this.outcome = null;
+    this.focus = cx.focus_handle();
+    this.focus.focus();
+  }
+
+  cancel() {
+    if (this.phase === "checking" || this.phase === "pending") return;
+    closeOverlay(props().overlay);
+  }
+
+  confirm(cx) {
+    if (this.phase !== "confirm") return;
+    this.phase = "checking";
+    cx.notify();
+    cx.spawn(async cx => {
+      const outcome = await verifyAndKillTarget({
+        target: this.target,
+        runHc: args => hc(args),
+        getTerminals: () => terminals(),
+      });
+      this.outcome = outcome;
+      this.phase = outcome.state;
+      notify({ title: outcome.title, body: outcome.body, level: outcome.level, timeout: 8000 });
+      cx.notify();
+    });
+  }
+
+  render(t) {
+    const busy = this.phase === "checking" || this.phase === "pending";
+    const done = this.outcome !== null;
+    const address = this.target?.address ?? "";
+    const label = this.target?.label || "";
+    const button = (id, text, focused, primary, danger, disabled, onClick) =>
+      h_flex().id(id).h(30).px(12).rounded(6).flex_none().items_center().justify_center()
+        .text_size(12.5).font_medium()
+        .when(!disabled, el => el.cursor_pointer())
+        .bg(danger ? (disabled ? t.hover : t.blocked + "26") : primary ? t.selected : t.surface ?? t.hover)
+        .text_color(disabled ? t.dim : danger ? t.blocked : t.foreground)
+        .border(focused ? 1.5 : 1).border_color(focused ? t.accent : t.border)
+        .on_click((_e, cx) => {
+          if (disabled) return;
+          onClick(cx);
+          cx.notify();
+        })
+        .child(text);
+
+    return v_flex().id("kill-confirm-dialog").track_focus(this.focus).w_full().min_h(0).p(16).gap(12)
+      .bg(t.popover).text_color(t.foreground).text_size(13)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") {
+          this.cancel();
+        } else if (done && e.key === "enter") {
+          this.cancel();
+        } else if (!busy && !done && (e.key === "tab" || e.key === "left" || e.key === "right")) {
+          this.focusTarget = this.focusTarget === "cancel" ? "kill" : "cancel";
+        } else if (!busy && !done && e.key === "enter") {
+          if (this.focusTarget === "kill") this.confirm(cx);
+          else this.cancel();
+        } else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(div().font_semibold().text_size(14).child(done ? this.outcome.title : "Kill terminal?"))
+      .child(v_flex().gap(4)
+        .when(!done && Boolean(label), el => el.child(div().text_size(12.5).text_color(t.muted).truncate().child(label)))
+        .when(!done, el => el.child(div().id("kill-confirm-id").text_size(12.5).font_medium().child(`Terminal ID: ${address}`)))
+        .child(div().id("kill-confirm-body").text_size(12).text_color(done ? t.foreground : t.muted)
+          .child(done ? this.outcome.body
+            : busy ? "Verifying terminal instance with Core…"
+              : "This ends the selected terminal and its running program. Unsaved work may be lost. Only this terminal is targeted.")))
+      .child(h_flex().justify_end().gap(8)
+        .when(!done, el => el.child(button("kill-confirm-cancel", "Cancel", this.focusTarget === "cancel", false, false, busy, () => this.cancel())))
+        .when(!done, el => el.child(button("kill-confirm-submit", busy ? "Stopping…" : "Kill", this.focusTarget === "kill", false, true, busy, cx => this.confirm(cx))))
+        .when(done, el => el.child(button("kill-confirm-close", "Close", true, true, false, false, () => this.cancel()))));
   }
 }

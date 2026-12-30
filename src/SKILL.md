@@ -168,9 +168,15 @@ older than 0.1.13, Torcho also ends hidden children when closing. `terminal.kill
 always follows the sub-agent tree. Both walks stop at children with a pane or a
 `herdr.space` label. Core still applies parent-lifetime rules to every exit.
 Exited sub-agents (core `finished`) remain under their live parent in the
-default sidebar as dimmed, read-only `Exited` rows while the core retains their
-history record; `peek` auto-closes when its target exits, and `terminal.peek`
-opens only running terminals.
+default sidebar as dimmed, read-only rows with outcome marks (`Done`, `Failed`,
+`Stopped`, or `Exited`) while the core retains their history record; `peek`
+auto-closes when its target exits, and `terminal.peek` opens only running
+terminals. The default `sheet-side-roles` sidebar distinguishes `Needs you`,
+`Failed`, `Working`, `Waiting` (`herdr.bg=paused`), `Background` (other truthy
+`herdr.bg`), `Done`, `Idle`, and `Running`. Its row-menu `Kill…` confirms the
+exact terminal ID, checks the local Core guard and instance identity, sends a
+single non-forced `hc --json kill <address>`, and reports `run_bound` refusals
+without retrying or forcing.
 
 ## Customize layouts, keys, or mods
 

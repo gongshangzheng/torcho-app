@@ -3,18 +3,39 @@ import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, notify, openOverlay, run, setAgentOrder, shared, window, layoutOptions } from "herdr";
 import { resolveRole, roleOf } from "./roles-model.js";
 import { reconcileParked } from "./park.js";
-import { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency } from "./agent-status.js";
+import { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, statusTooltip, terminalState, urgency } from "./agent-status.js";
 import { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors } from "./agent-colors.js";
 import { pruneLinks, readLinks, setLinkedParent } from "./links.js";
+import { bindKillTarget } from "./row-kill.js";
 
 // "background" is not a Herdr status: it marks a branch whose live child or
-// helper still runs while the branch itself reports finished, or a program's
-// `hc label <t> herdr.bg=1` long job. The list gives it a section between
-// Working and Idle. "exited" is the synthesized state for core `finished`
-// records: the process ended, and the row stays dimmed and read-only under its
-// live parent (never in a section of its own) while the core keeps the record.
-const sections = { blocked: "Needs you", done: "Done", working: "Working", background: "Background", idle: "Idle" };
+// helper still runs while the branch itself is idle/running/done, or a program's
+// `hc label <t> herdr.bg=1` long job. "waiting" marks `herdr.bg=paused`.
+// "needs_you" marks raw `blocked`; "failed" marks raw `error` or nonzero/signaled exits.
+const sections = {
+  needs_you: "Needs you",
+  failed: "Failed",
+  working: "Working",
+  waiting: "Waiting",
+  background: "Background",
+  done: "Done",
+  idle: "Idle",
+};
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
+
+function stateColor(t, state, exited = false) {
+  if (exited) return t.dim;
+  switch (state) {
+    case "needs_you": return t.blocked;
+    case "failed": return t.ansi1 ?? t.blocked;
+    case "working": return t.working;
+    case "waiting": return t.muted;
+    case "background": return t.accent;
+    case "done": return t.done;
+    case "idle": return t.idle ?? t.dim;
+    default: return t.muted ?? t.dim;
+  }
+}
 
 // A role's letter in its colour, beside the row's title.
 export function roleChip(t, role, tip = `${role.label} (from the pane name)`) {
@@ -153,14 +174,41 @@ function appIcon(program, size, t) {
     : image(program.icon).size(size).flex_none();
 }
 
-function mark(t, status, compact = false) {
-  if (status === "blocked") return h_flex().h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)
-    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child(compact ? "!" : "Needs you");
-  const slot = h_flex().w(14).flex_none().items_center().justify_center();
-  if (activeStatus(status)) return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
-  const dot = div().size(7).rounded_full();
-  if (status === "idle") return slot.child(dot.border(1.5).border_color(t.idle ?? t.dim));
-  return status === "done" ? slot.child(dot.bg(t.done)) : slot;
+function mark(t, status, compact = false, exited = false, outcomeLabel = null) {
+  const tip = statusTooltip(status, exited, outcomeLabel);
+  const color = stateColor(t, status, exited);
+  if (!exited && status === "needs_you") {
+    if (!compact) {
+      return h_flex().h(18).px(6).gap(3).flex_none().items_center().justify_center().rounded(5)
+        .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().tooltip(tip).child("Needs you");
+    }
+    return h_flex().w(14).h(14).flex_none().items_center().justify_center().rounded(4)
+      .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_bold().tooltip(tip).child("!");
+  }
+  const slot = h_flex().w(14).h(14).flex_none().items_center().justify_center().tooltip(tip);
+  if (exited && status === EXIT_STATE) {
+    return slot.child(svg("mods/workspace-chrome/square.svg").size(10).text_color(t.dim));
+  }
+  if (!exited && activeStatus(status)) {
+    return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(color).spin(900));
+  }
+  if (status === "failed") {
+    return slot.child(svg("mods/workspace-chrome/x.svg").size(12).text_color(color));
+  }
+  if (status === "waiting") {
+    return slot.child(svg("mods/workspace-chrome/clock.svg").size(12).text_color(color));
+  }
+  if (status === "background") {
+    return slot.child(svg("mods/workspace-chrome/layers.svg").size(12).text_color(color));
+  }
+  if (status === "done") {
+    return slot.child(svg("mods/workspace-chrome/check.svg").size(12).text_color(color));
+  }
+  if (status === "idle") {
+    return slot.child(div().size(7).rounded_full().border(1.5).border_color(color));
+  }
+  return slot.child(div().size(7).rounded_full().border(1.5).border_color(color)
+    .flex().items_center().justify_center().child(div().size(2.5).rounded_full().bg(color)));
 }
 
 // Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
@@ -289,7 +337,8 @@ export class AgentList {
   trackIdle(list, active, now) {
     let dirty = false;
     for (const a of list) {
-      if (a.status === "idle" && !active(a)) {
+      const own = this.ownStateOf ? this.ownStateOf(a) : terminalState(null, a.status);
+      if (own === "idle" && !active(a)) {
         // The clock restarts when the person looks at it.
         if (a.focused || !(a.address in this.idleSince)) {
           if (this.idleSince[a.address] !== now) {
@@ -314,7 +363,7 @@ export class AgentList {
     if (dirty && this.persist) localStorage.setItem("idleSince", JSON.stringify(this.idleSince));
   }
 
-  row(t, a, entry, below, now, byPriority, folded, forced, setAside, depth = 0) {
+  row(t, a, entry, below, now, byPriority, folded, forced, setAside, depth = 0, compact = false) {
     // A title missing from the table still renders: a visible placeholder, never a
     // role or host name standing in for it, warned once per address.
     const missing = !entry || entry.label === undefined || entry.label === null;
@@ -341,14 +390,17 @@ export class AgentList {
       : labelTitle || paneRole?.rest || (full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label));
     // Everything under this row: pane-less helpers and nested agents, at any depth.
     const under = below ?? { count: 0, worst: null };
-    const state = this.stateOf ? this.stateOf(a) : terminalState(null, a.status);
-    const own = this.ownStateOf ? this.ownStateOf(a) : terminalState(null, a.status);
-    const exited = state === EXIT_STATE;
+    const termRecord = this.terminalOf?.(a.address) ?? null;
+    const state = this.stateOf ? this.stateOf(a) : terminalState(termRecord, a.status);
+    const own = this.ownStateOf ? this.ownStateOf(a) : terminalState(termRecord, a.status);
+    const exited = isExited(termRecord);
+    const ownTip = statusTooltip(own, exited);
+    const killTarget = bindKillTarget(termRecord ?? { address: a.address, state: exited ? "finished" : "live" }, title);
     return h_flex().id(`agent-${a.address}`).h(30).pl(8 + depth * 14).pr(8).gap(7).rounded(7).flex_none().items_center()
       .when(a.focused, el => el.bg(t.selected))
       .when(this.dragSource && this.dragSource !== a.address && this.hovered === a.address, el => el.border(1).border_color(t.accent))
       .hover(s => s.bg(t.hover)).when(!exited, el => el.cursor_pointer())
-      .tooltip([role?.label, color && colorLabel(color), a.space_name, detail, machine, exited ? "Exited" : null].filter(Boolean).join(" · "))
+      .tooltip([role?.label, color && colorLabel(color), a.space_name, detail, machine, ownTip].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -372,13 +424,13 @@ export class AgentList {
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         const headerHeight = typeof a.address === "string" && a.address.trim() ? 42 : 0;
-        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : (parent ? 429 : 398) + headerHeight,
+        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : (parent ? 447 : 416) + headerHeight,
           props: exited
             ? { roles: true, exited: true, address: a.address, terminalId: a.address, name: a.pane_name ?? "", roleLabel: role.label }
             : { roles: true, pane: a.pane, tab: a.tab, address: a.address, terminalId: a.address, name: a.pane_name ?? "", rest: paneRole?.rest ?? "",
-              parked: Boolean(setAside), pinned: a.pinned, parent, roleLabel: role.label,
+              parked: Boolean(setAside), pinned: a.pinned, parent, roleLabel: role.label, killTarget,
               candidates: this.nestCandidates(a.address),
-              active: own === "working" || own === "blocked" } });
+              active: isBranchActive(state) } });
       })
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
         .when(under.count > 0 && !forced, icon => icon.on_click(toggle))))
@@ -389,7 +441,7 @@ export class AgentList {
         .when(full && Boolean(detail), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${detail}`))))
       .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
       .when(under.count > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
-        .text_size(11.5).text_color(folded ? t[under.worst] ?? t.dim : t.dim)
+        .text_size(11.5).text_color(folded ? stateColor(t, under.worst) : t.dim)
         .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(toggle).tooltip(folded ? "Show what's under this" : "Hide what's under this"))
@@ -406,8 +458,8 @@ export class AgentList {
           .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
       .when(exited || this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
       // The mark is this agent's own report: a parent whose child works sits in
-      // Working without spinning, and the child below it spins.
-      .child(exited ? div().flex_none().text_size(11.5).text_color(t.dim).child("Exited") : mark(t, own, byPriority && !a.pinned));
+      // Background without spinning, and the child below it spins.
+      .child(mark(t, own, compact, exited));
   }
 
   // An exception inside a click handler leaves no trace; a toast at least says the
@@ -428,7 +480,7 @@ export class AgentList {
     });
   }
 
-  subRow(t, parent, { terminal: k, state, lines }, shown, listed, byPriority, depth = 0) {
+  subRow(t, parent, { terminal: k, state, exited: exitedFlag, label: outcomeLabel, lines }, shown, listed, byPriority, depth = 0, compact = false) {
     const pic = appIcon(k.program, 14, t);
     // Precedence: labels["torcho.role"] -> terminal name prefix -> Executor.
     const role = resolveRole({
@@ -436,10 +488,13 @@ export class AgentList {
       terminalName: k.name,
     });
     const color = this.colorOf(k.address);
-    const exited = state === EXIT_STATE;
+    const exited = exitedFlag ?? isExited(k);
+    const tip = statusTooltip(state, exited, outcomeLabel);
+    const helperTitle = (k.labels ?? this.labelsOf?.(k.address))?.["torcho.title"] || k.name || k.template || k.program?.name || k.address;
+    const killTarget = bindKillTarget(k, helperTitle);
     return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28 + depth * 14).pr(8).rounded(7).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).when(!exited, el => el.cursor_pointer())
-      .when(exited, el => el.tooltip(`${role.label} · Exited`))
+      .tooltip(`${role.label} · ${tip}`)
       .on_click(() => {
         if (exited) return;
         run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address });
@@ -447,8 +502,8 @@ export class AgentList {
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         const headerHeight = typeof k.address === "string" && k.address.trim() ? 42 : 0;
-        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : 264 + headerHeight,
-          props: { roles: true, helper: true, exited, address: k.address, terminalId: k.address, name: k.name ?? "", roleLabel: role.label } });
+        this.openMenu({ kind: "popup", width: 268, height: exited ? 40 : 282 + headerHeight,
+          props: { roles: true, helper: true, exited, address: k.address, terminalId: k.address, name: k.name ?? "", roleLabel: role.label, killTarget } });
       })
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
@@ -457,11 +512,11 @@ export class AgentList {
       .child(roleChip(t, role, `${role.label} (a helper)`))
       .child(div().flex_1().min_w(0).truncate()
         .text_color(exited ? t.dim : color ? t[color] ?? t.foreground : k.address === shown ? t.foreground : t.muted)
-        .child((k.labels ?? this.labelsOf?.(k.address))?.["torcho.title"] || k.name || k.template || k.program?.name || k.address))
-      .child(exited ? div().flex_none().text_size(11.5).text_color(t.dim).child("Exited") : mark(t, state, byPriority));
+        .child(helperTitle))
+      .child(mark(t, state, compact, exited, outcomeLabel));
   }
 
-  rows(t, rail) {
+  rows(t, rail, width = 268) {
     const all = terminals();
     if (this.persist) this.restorePins(all);
     const list = agents().map(agent => {
@@ -491,6 +546,8 @@ export class AgentList {
       return null;
     };
     const listed = new Map(list.map(a => [a.address, a.status]));
+    const terminalByAddress = new Map(all.map(t => [t.address, t]));
+    this.terminalOf = address => terminalByAddress.get(address) ?? null;
     // `hc run --name executor-…` is a name too: it carries a role word even when
     // the pane has no name of its own. `labels["torcho.role"]` still wins over both.
     const terminalName = new Map(all.map(t => [t.address, typeof t.name === "string" ? t.name : null]));
@@ -498,9 +555,9 @@ export class AgentList {
     const terminalLabels = new Map(all.map(t => [t.address, t.labels ?? null]));
     this.labelsOf = address => terminalLabels.get(address) ?? null;
     this.parentOfAgent = parentOf;
-    const { helpers, childOf, nestedAgents, nested, hiddenUnderExited, ownState, stateOf, belowOf, sectionOf, parkState, isExited } =
+    const { helpers, childOf, nestedAgents, nested, hiddenUnderExited, ownState, stateOf, belowOf, sectionOf, parkState, isExited: isExitedAgent } =
       buildAgentModel(list, all, parentOf);
-    const liveList = list.filter(a => !isExited(a));
+    const liveList = list.filter(a => !isExitedAgent(a));
     this.stateOf = stateOf;
     this.ownStateOf = ownState;
     this.nestCandidates = address => {
@@ -520,16 +577,14 @@ export class AgentList {
     };
     const now = Date.now();
     this.track(liveList, now);
-    const active = a => {
-      const current = stateOf(a);
-      return current === "working" || current === "blocked";
-    };
+    const active = a => isBranchActive(stateOf(a));
     this.trackIdle(liveList, active, now);
     const parked = reconcileParked(liveList, parkState, now, this.idleSince);
     const top = liveList.filter(a => !hiddenUnderExited.has(a.address) && (rail || a.pinned || (!nested.has(a.address) && !nestedAgents.has(a.address))))
       .map(a => ({ agent: a, state: sectionOf(a) }));
     const mode = shared("agents.sort") === "color" ? "color" : groupedBySpace() ? "space" : "priority";
     const byPriority = mode === "priority";
+    const compact = rail || width <= 160;
     if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at
       || b.agent.seq - a.agent.seq);
@@ -545,15 +600,16 @@ export class AgentList {
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
     if (rail) return ordered.map(({ agent: a }, i) => {
-      const exited = isExited(a);
+      const exited = isExitedAgent(a);
+      const own = ownState(a);
       return h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
         .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .tooltip([this.roleForAgent(a).label, a.space_name, a.tab_name, exited ? "Exited" : null].filter(Boolean).join(" · "))
+        .tooltip([this.roleForAgent(a).label, a.space_name, a.tab_name, statusTooltip(own, exited)].filter(Boolean).join(" · "))
         .on_click(() => {
           if (!exited) run("pane.focus", { pane: a.pane });
         })
         .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
-        .child(mark(t, sectionOf(a), true)));
+        .child(mark(t, own, true, exited)));
     });
 
     // Titles cover everything that can be drawn, not just `ordered`: a pinned item's
@@ -592,8 +648,7 @@ export class AgentList {
       const open = setAsideGroup ? this.parkedOpen : idle ? this.idleOpen : !this.folded.has(id);
       const top = members.reduce((top, { state: shown }) => urgency(shown) > urgency(top) ? shown : top, null);
       const header = h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size(11.5)
-        .text_color(color ? t[color] ?? t.muted : idle || setAsideGroup ? t.muted
-          : state === "background" ? t.accent : t[state] ?? t.dim)
+        .text_color(color ? t[color] ?? t.muted : idle || setAsideGroup ? t.muted : stateColor(t, state))
         .child(div().font_medium().truncate().child(label))
         .when(byPriority || !open, el => el.child(div().text_color(t.dim).child(String(members.length))))
         .rounded(7).hover(s => s.bg(t.hover)).cursor_pointer()
@@ -617,12 +672,13 @@ export class AgentList {
         requireTitle(titles, agent.address);
         const kids = helpers.get(agent.address) ?? [];
         const under = belowOf(agent);
-        const forced = under.worst === "blocked";
+        const forced = under.worst === "needs_you";
         // Until the person chooses, the layout's option decides; anything that needs you always shows.
         const folded = (choices[agent.address] ?? layoutOptions().helpers === "folded") && !forced;
-        return [this.row(t, agent, titles.get(agent.address), under, now, byPriority, folded, forced, setAsideGroup, depth),
+        const rowCompact = compact || (byPriority && !agent.pinned && width < 220);
+        return [this.row(t, agent, titles.get(agent.address), under, now, byPriority, folded, forced, setAsideGroup, depth, rowCompact),
           ...(folded ? [] : [
-            ...kids.map(k => this.subRow(t, agent.address, k, shown, listed, byPriority, depth)),
+            ...kids.map(k => this.subRow(t, agent.address, k, shown, listed, byPriority, depth, compact)),
             ...(childOf.get(agent.address) ?? []).filter(child => !pinnedSet.has(child.address))
               .flatMap(child => memberRows(child, depth + 1)),
           ])];

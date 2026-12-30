@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const readRawMod = (path: string) =>
   readFile(new URL(`../defaults/mods/${path}`, import.meta.url), "utf8");
@@ -14,6 +16,8 @@ const rawRowMenuSource = await readRawMod("sheet-side-roles/row-menu.js");
 const rawAgentsSource = await readRawMod("sheet-side-roles/agents.js");
 
 const agentStatusSource = stripModule(await readRawMod("sheet-side-roles/agent-status.js"));
+const rowKillSource = stripModule(await readRawMod("sheet-side-roles/row-kill.js"));
+const mainSource = stripModule(await readRawMod("sheet-side-roles/main.js"));
 const agentsSource = stripModule(rawAgentsSource);
 const rowMenuSource = stripModule(rawRowMenuSource);
 const rolesModelSource = stripModule(await readRawMod("sheet-side-roles/roles-model.js"));
@@ -27,7 +31,42 @@ const nonDefaultAgentsSource = stripModule(await readRawMod("agents/main.js"));
 const nonDefaultSheetSideSource = stripModule(await readRawMod("sheet-side/agents.js"));
 
 const model = () =>
-  new Function("terminals", `${agentStatusSource}; return { buildAgentModel, urgency, terminalState, isExited, isLiveTerminal, EXIT_STATE };`)(() => []);
+  new Function("terminals", `${agentStatusSource}; return { buildAgentModel, urgency, terminalState, backgroundKind, finishedOutcome, statusLabel, statusTooltip, activeStatus, isBranchActive, isExited, isLiveTerminal, EXIT_STATE };`)(() => []);
+
+const rowKillModule = () =>
+  new Function(`${rowKillSource}; return { isRemoteAddress, bindKillTarget, killEligibility, hasGuardedKillSchema, sameLiveInstance, classifyKillResult, checkGuardedKillSchema, verifyAndKillTarget };`)();
+
+async function withFakeHc<T>(
+  scriptBody: string,
+  fn: (ctx: { root: string; logFile: string; runHc: (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }> }) => Promise<T>,
+): Promise<T> {
+  const root = await mkdtemp(join(tmpdir(), "torcho-row-kill-"));
+  const binDir = join(root, "bin");
+  const logFile = join(root, "calls.log");
+  await mkdir(binDir, { recursive: true });
+  await writeFile(logFile, "");
+  const hcPath = join(binDir, "hc");
+  await writeFile(hcPath, `#!/bin/sh\n${scriptBody}\n`);
+  await chmod(hcPath, 0o755);
+  const runHc = async (args: string[]) => {
+    const proc = Bun.spawn([hcPath, ...args], {
+      env: { ...process.env, HC_LOG: logFile, HC_ROOT: root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { code, stdout, stderr };
+  };
+  try {
+    return await fn({ root, logFile, runHc });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
 
 type Node = {
   id: string;
@@ -130,14 +169,28 @@ const ROLES = [
 
 function createRowMenu(
   options: Record<string, unknown>,
-  state: { clipboard?: string; calls?: string[]; closed?: string[]; runs?: unknown[][]; notified?: number } = {},
+  state: {
+    clipboard?: string;
+    calls?: string[];
+    closed?: string[];
+    runs?: unknown[][];
+    overlays?: any[];
+    notices?: any[];
+    notified?: number;
+    terminals?: any[];
+    hc?: (args: string[]) => Promise<{ code: number; stdout: string; stderr?: string }>;
+  } = {},
 ) {
   const calls = state.calls ?? [];
   const closed = state.closed ?? [];
   const runs = state.runs ?? [];
+  const overlays = state.overlays ?? [];
+  const notices = state.notices ?? [];
   state.calls = calls;
   state.closed = closed;
   state.runs = runs;
+  state.overlays = overlays;
+  state.notices = notices;
   state.notified = state.notified ?? 0;
 
   const cx = {
@@ -162,11 +215,13 @@ function createRowMenu(
       calls.push(`closeOverlay:${id}`);
       closed.push(id);
     },
-    hc: async () => ({ code: 0, stdout: "" }),
-    openOverlay: () => {},
+    hc: state.hc ?? (async () => ({ code: 0, stdout: "", stderr: "" })),
+    notify: (n: any) => notices.push(n),
+    openOverlay: (spec: any) => overlays.push(spec),
     props: () => ({ overlay: "row-menu-overlay", ...options }),
     run: (...args: unknown[]) => runs.push(args),
     setShared: () => {},
+    terminals: () => state.terminals ?? [],
     AGENT_COLORS: [["accent", "Blue"], ["done", "Green"]],
     agentColor: () => null,
     toggleAgentColor: () => {},
@@ -180,13 +235,71 @@ function createRowMenu(
     roleOf: () => null,
   };
 
-  const RowMenu = new Function(
+  const { RowMenu, KillConfirm } = new Function(
     ...Object.keys(deps),
-    `${rowMenuSource}; return RowMenu;`,
+    `${rowKillSource}; ${rowMenuSource}; return { RowMenu, KillConfirm };`,
   )(...Object.values(deps));
 
   const menu = new RowMenu(options, cx);
-  return { menu, cx, state, render: () => menu.render(theme).node as Node };
+  return { menu, KillConfirm, cx, state, render: () => menu.render(theme).node as Node };
+}
+
+function createKillConfirm(
+  options: Record<string, unknown>,
+  env: {
+    terminals?: () => any[];
+    hc: (args: string[]) => Promise<{ code: number; stdout: string; stderr?: string }>;
+  },
+) {
+  const closed: string[] = [];
+  const notices: any[] = [];
+  const pending: Promise<void>[] = [];
+  const cx = {
+    focus_handle: () => ({ focus() {} }),
+    stop_propagation: () => {},
+    notify: () => {},
+    spawn: (fn: (innerCx: any) => Promise<void>) => {
+      pending.push(fn(cx));
+    },
+  };
+  const deps = {
+    div: () => makeNode("div"),
+    svg: (src: string) => makeNode("svg", src),
+    h_flex: () => makeNode("h_flex"),
+    v_flex: () => makeNode("v_flex"),
+    closeOverlay: (id: string) => closed.push(id),
+    hc: env.hc,
+    notify: (n: any) => notices.push(n),
+    openOverlay: () => {},
+    props: () => ({ overlay: "kill-confirm-overlay", ...options }),
+    run: () => {},
+    setShared: () => {},
+    terminals: env.terminals ?? (() => []),
+    AGENT_COLORS: [],
+    agentColor: () => null,
+    toggleAgentColor: () => {},
+    setLinkedParent: () => {},
+    roleChip: () => makeNode("div"),
+    PARK_TIMEOUTS: [],
+    park: () => {},
+    parkTimeout: () => 30,
+    unpark: () => {},
+    ROLES,
+    roleOf: () => null,
+  };
+  const { KillConfirm } = new Function(
+    ...Object.keys(deps),
+    `${rowKillSource}; ${rowMenuSource}; return { KillConfirm };`,
+  )(...Object.values(deps));
+  const dialog = new KillConfirm(options, cx);
+  return {
+    dialog,
+    cx,
+    closed,
+    notices,
+    flush: async () => { while (pending.length) await pending.shift(); },
+    render: () => dialog.render(theme).node as Node,
+  };
 }
 
 function createAgentList(focusedTerminal: string | null = null) {
@@ -233,7 +346,8 @@ function createAgentList(focusedTerminal: string | null = null) {
      const { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors } = (() => { ${colorsSource}; return { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors }; })();
      const { pruneLinks, readLinks, setLinkedParent } = (() => { ${linksSource}; return { pruneLinks, readLinks, setLinkedParent }; })();
      const { reconcileParked } = (() => { ${parkSource}; return { reconcileParked }; })();
-     const { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency } = (() => { ${agentStatusSource}; return { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency }; })();
+     const { bindKillTarget } = (() => { ${rowKillSource}; return { bindKillTarget }; })();
+     const { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, statusTooltip, terminalState, urgency } = (() => { ${agentStatusSource}; return { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, statusTooltip, terminalState, urgency }; })();
      ${agentsSource}
      return { AgentList };`,
   );
@@ -262,10 +376,19 @@ const liveAgent = (address: string, overrides: Record<string, unknown> = {}) => 
   ...overrides,
 });
 
-function buildRows(list: any[], all: any[], focusedAddress: string | null = null, sort = "priority", rail = false) {
+function buildRows(
+  list: any[],
+  all: any[],
+  focusedAddress: string | null = null,
+  sort = "priority",
+  rail = false,
+  width = 268,
+  sharedOverrides: Record<string, unknown> = {},
+) {
   const writes: unknown[] = [];
   const overlays: any[] = [];
   const orders: string[][] = [];
+  const sharedState: Record<string, unknown> = { "agents.sort": sort, ...sharedOverrides };
   const storageData = new Map<string, string>();
   const storage = {
     getItem: (k: string) => storageData.get(k) ?? null,
@@ -288,8 +411,8 @@ function buildRows(list: any[], all: any[], focusedAddress: string | null = null
     openOverlay: (spec: any) => overlays.push(spec),
     run: (...args: unknown[]) => writes.push(args),
     setAgentOrder: (order: string[]) => orders.push(order),
-    shared: (key: string) => key === "agents.sort" ? sort : undefined,
-    setShared: () => {},
+    shared: (key: string) => sharedState[key],
+    setShared: (key: string, value: unknown) => { sharedState[key] = value; },
     checking: () => false,
     window: () => ({ visible: true }),
     layoutOptions: () => ({}),
@@ -300,16 +423,17 @@ function buildRows(list: any[], all: any[], focusedAddress: string | null = null
      const { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors } = (() => { ${colorsSource}; return { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors }; })();
      const { pruneLinks, readLinks, setLinkedParent } = (() => { ${linksSource}; return { pruneLinks, readLinks, setLinkedParent }; })();
      const { reconcileParked } = (() => { ${parkSource}; return { reconcileParked }; })();
-     const { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency } = (() => { ${agentStatusSource}; return { EXIT_STATE, activeStatus, buildAgentModel, terminalState, urgency }; })();
+     const { bindKillTarget } = (() => { ${rowKillSource}; return { bindKillTarget }; })();
+     const { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, statusTooltip, terminalState, urgency } = (() => { ${agentStatusSource}; return { EXIT_STATE, activeStatus, buildAgentModel, isBranchActive, isExited, statusTooltip, terminalState, urgency }; })();
      ${agentsSource}
      return { AgentList };`,
   );
   const { AgentList } = factory(...Object.values(globals));
   const view = new AgentList({ timer: { every() {}, after() {} }, spawn() {} }, false);
-  const tree = view.rows(theme, rail);
+  const tree = view.rows(theme, rail, width);
   const nodes = new Map<string, Node>();
   tree.forEach((item: any) => walk(item.node, node => { if (node.id) nodes.set(node.id, node); }));
-  return { view, tree: tree.map((item: any) => item.node as Node), nodes, writes, overlays, order: orders.at(-1) ?? [] };
+  return { view, tree: tree.map((item: any) => item.node as Node), nodes, writes, overlays, sharedState, order: orders.at(-1) ?? [] };
 }
 
 // --- Wave 20: Torcho Terminal ID menu header & brand tests ---
@@ -468,7 +592,7 @@ test("agent and helper row right-click bind their own terminalId and height with
     mod: "sheet-side-roles",
     kind: "popup",
     width: 268,
-    height: 440,
+    height: 458,
     props: { roles: true, address: "remote/t7", terminalId: "remote/t7", parent: null },
   });
 
@@ -485,7 +609,7 @@ test("agent and helper row right-click bind their own terminalId and height with
   ).node as Node;
   nestedRow.mouseDown!.right(null, cx);
   expect(overlays.at(-1)).toMatchObject({
-    height: 471,
+    height: 489,
     props: { roles: true, address: "t1", terminalId: "t1", parent: "t0" },
   });
 
@@ -502,14 +626,14 @@ test("agent and helper row right-click bind their own terminalId and height with
   ).node as Node;
   blankRow.mouseDown!.right(null, cx);
   expect(overlays.at(-1)).toMatchObject({
-    height: 398,
+    height: 416,
     props: { roles: true, address: "   ", terminalId: "   " },
   });
 
   const exitedHelperRow = list.subRow(
     theme,
     "t1",
-    { terminal: { address: "remote/t3", state: "finished", name: "helper", labels: {} }, state: "exited", lines: ["└"] },
+    { terminal: { address: "remote/t3", state: "finished", name: "helper", labels: {} }, state: "exited", exited: true, label: "Exited", lines: ["└"] },
     "t2",
     new Map(),
     true,
@@ -523,28 +647,28 @@ test("agent and helper row right-click bind their own terminalId and height with
   const liveHelperRow = list.subRow(
     theme,
     "t1",
-    { terminal: { address: "remote/t3", state: "live", name: "live-helper", labels: {} }, state: "idle", lines: ["└"] },
+    { terminal: { address: "remote/t3", state: "live", name: "live-helper", labels: {} }, state: "idle", exited: false, label: "Idle", lines: ["└"] },
     "t2",
     new Map(),
     true,
   ).node as Node;
   liveHelperRow.mouseDown!.right(null, cx);
   expect(overlays.at(-1)).toMatchObject({
-    height: 306,
+    height: 324,
     props: { roles: true, helper: true, exited: false, address: "remote/t3", terminalId: "remote/t3" },
   });
 
   const blankHelperRow = list.subRow(
     theme,
     "t1",
-    { terminal: { address: " \t ", state: "live", name: "blank", labels: {} }, state: "idle", lines: ["└"] },
+    { terminal: { address: " \t ", state: "live", name: "blank", labels: {} }, state: "idle", exited: false, label: "Idle", lines: ["└"] },
     "t2",
     new Map(),
     true,
   ).node as Node;
   blankHelperRow.mouseDown!.right(null, cx);
   expect(overlays.at(-1)).toMatchObject({
-    height: 264,
+    height: 282,
     props: { roles: true, helper: true, exited: false, address: " \t ", terminalId: " \t " },
   });
 
@@ -552,47 +676,82 @@ test("agent and helper row right-click bind their own terminalId and height with
   expect(runs).toEqual([]);
 });
 
-test("live row Kill closes the menu and kills that row's terminal", () => {
+test("live eligible local row Kill… opens exact-target confirmation instead of running terminal.kill", () => {
   const { menu, render, cx, state } = createRowMenu({
     roles: true,
     pane: "p1",
     tab: "tab-1",
-    address: "remote/t7",
-    terminalId: "remote/t7",
+    address: "t7",
+    terminalId: "t7",
+    killTarget: { address: "t7", label: "Worker 7", isRemote: false, isLive: true, createdMs: 100, programStartedMs: 200 },
   });
   const items = menu.items();
   expect(items.at(-2)).toEqual({ kind: "separator" });
-  expect(items.at(-1)).toMatchObject({ kind: "kill", id: "row-kill", label: "Kill" });
+  expect(items.at(-1)).toMatchObject({ kind: "kill", id: "row-kill", label: "Kill…" });
 
   const tree = render();
   const kill = findById(tree, "row-kill")!;
   expect(kill).not.toBeNull();
-  expect(textOf(kill)).toBe("Kill");
+  expect(textOf(kill)).toBe("Kill…");
   expect((kill.children[0] as Node).src).toBe("mods/workspace-chrome/x.svg");
   expect(kill.textColor).toBe(theme.foreground);
   kill.click!(null, cx);
   expect(state.closed).toEqual(["row-menu-overlay"]);
-  expect(state.runs).toEqual([["terminal.kill", { terminal: "remote/t7" }]]);
+  expect(state.runs).toEqual([]);
+  expect(state.overlays).toEqual([{
+    mod: "sheet-side-roles",
+    kind: "dialog",
+    modal: true,
+    width: 420,
+    height: 220,
+    props: {
+      confirmKill: true,
+      target: { address: "t7", label: "Worker 7", isRemote: false, isLive: true, createdMs: 100, programStartedMs: 200 },
+    },
+  }]);
 });
 
-test("live helper row Kill targets the helper's own terminal and leaves parent actions out", () => {
+test("live eligible local helper row Kill… targets only the helper and leaves parent actions out", () => {
   const { render, cx, state } = createRowMenu({
     roles: true,
     helper: true,
     exited: false,
-    address: "remote/t3",
-    terminalId: "remote/t3",
+    address: "t3",
+    terminalId: "t3",
+    killTarget: { address: "t3", label: "Helper 3", isRemote: false, isLive: true, createdMs: 10, programStartedMs: 20 },
   });
   const tree = render();
   const kill = findById(tree, "row-kill")!;
   expect(kill).not.toBeNull();
-  expect(textOf(kill)).toBe("Kill");
+  expect(textOf(kill)).toBe("Kill…");
   for (const id of ["row-rename-tab", "row-nest", "row-independent", "row-park"]) {
     expect(findById(tree, id)).toBeNull();
   }
   kill.click!(null, cx);
   expect(state.closed).toEqual(["row-menu-overlay"]);
-  expect(state.runs).toEqual([["terminal.kill", { terminal: "remote/t3" }]]);
+  expect(state.runs).toEqual([]);
+  expect(state.overlays[0].props.target.address).toBe("t3");
+});
+
+test("remote row Kill is unavailable with reason while clipboard ID copy stays active", () => {
+  const { menu, render, cx, state } = createRowMenu({
+    roles: true,
+    helper: true,
+    address: "remote/t7",
+    terminalId: "remote/t7",
+    killTarget: { address: "remote/t7", label: "Remote", isRemote: true, isLive: true, createdMs: 10, programStartedMs: 20 },
+  });
+  const tree = render();
+  const kill = findById(tree, "row-kill")!;
+  expect(textOf(kill)).toBe("Kill unavailable");
+  expect(kill.textColor).toBe(theme.dim);
+  expect(textOf(findById(tree, "row-kill-reason")!)).toContain("remote");
+  kill.click!(null, cx);
+  expect(state.overlays).toEqual([]);
+  expect(state.runs).toEqual([]);
+  findById(tree, "agent-terminal-copy")!.click!(null, cx);
+  expect(state.clipboard).toBe("remote/t7");
+  expect(menu.items().at(-1).disabled).toBe(true);
 });
 
 test("row Kill is disabled without an address and keyboard navigation skips it", () => {
@@ -624,10 +783,13 @@ test("terminalState synthesizes one lifecycle state and ignores stale status on 
   const { terminalState, EXIT_STATE } = model();
   expect(terminalState({ state: "live", status: "working" })).toBe("working");
   expect(terminalState({ state: "live", status: "idle" })).toBe("idle");
-  expect(terminalState({ state: "live", status: "blocked" })).toBe("blocked");
-  expect(terminalState({ state: "live", status: "error" })).toBe("blocked");
+  expect(terminalState({ state: "live", status: "blocked" })).toBe("needs_you");
+  expect(terminalState({ state: "live", status: "error" })).toBe("failed");
+  expect(terminalState({ state: "live", status: "blocked", report: { state: "error" } }, "blocked")).toBe("failed");
+  expect(terminalState({ state: "live", status: "blocked", report: { state: "blocked" } }, "blocked")).toBe("needs_you");
   expect(terminalState({ state: "live", status: "done" })).toBe("done");
   expect(terminalState({ state: "live", status: null })).toBe("running");
+  expect(terminalState({ state: "live", status: "custom-unknown" })).toBe("running");
   for (const stale of ["working", "blocked", "error", "done", "running", "idle", null, undefined]) {
     expect(terminalState({ state: "finished", status: stale }, stale)).toBe(EXIT_STATE);
   }
@@ -737,8 +899,11 @@ test("default sidebar renders exited helper dimmed with read-only right-click me
   const { nodes, writes, overlays } = buildRows([liveAgent("t1")], all, "t1", "priority");
   const exitedRow = nodes.get("helper-t1-t3")!;
   expect(exitedRow).toBeDefined();
-  expect(textOf(exitedRow)).toContain("Exited");
+  expect(exitedRow.tooltip).toContain("Exited (finished)");
   expect(textOf(exitedRow)).toContain("done-worker");
+  const svgs: string[] = [];
+  walk(exitedRow, node => { if (node.src) svgs.push(node.src); });
+  expect(svgs).toContain("mods/workspace-chrome/square.svg");
   exitedRow.click!();
   expect(writes).toEqual([]);
   exitedRow.mouseDown!.right({}, { stop_propagation() {} });
@@ -935,4 +1100,353 @@ test("non-default agents and sheet-side layouts keep hiding exited helpers", () 
   const ids = view.rows(theme, false).flatMap((item: any) => collectIds(item.node as Node));
   expect(ids).toContain("helper-t1-t2");
   expect(ids).not.toContain("helper-t1-t3");
+});
+
+// --- Sidebar agent states & guarded row Kill coverage ---
+
+test("Antigravity herdr.bg=paused yields Waiting over working, and clearing restores Working", () => {
+  const { terminalState, backgroundKind } = model();
+  const paused = { state: "live", status: "working", report: { state: "working" }, labels: { "herdr.bg": "paused" } };
+  expect(backgroundKind(paused)).toBe("waiting");
+  expect(terminalState(paused, "working")).toBe("waiting");
+
+  const resumed = { state: "live", status: "working", report: { state: "working" }, labels: { "herdr.bg": "" } };
+  expect(backgroundKind(resumed)).toBeNull();
+  expect(terminalState(resumed, "working")).toBe("working");
+
+  for (const off of ["", "0", "false", "no", "off", "OFF", "   "]) {
+    expect(backgroundKind({ labels: { "herdr.bg": off } })).toBeNull();
+  }
+  expect(backgroundKind({ labels: { "herdr.bg": "1" } })).toBe("background");
+});
+
+test("Background, Waiting, Needs you, Failed, Idle, and Running stay distinct", () => {
+  const { terminalState } = model();
+  expect(terminalState({ state: "live", status: "idle", labels: { "herdr.bg": "1" } }, "idle")).toBe("background");
+  expect(terminalState({ state: "live", status: "done", labels: { "herdr.bg": "1" } }, "done")).toBe("background");
+  expect(terminalState({ state: "live", status: "idle", labels: { "herdr.bg": "paused" } }, "idle")).toBe("waiting");
+  expect(terminalState({ state: "live", status: "blocked", report: { state: "blocked" }, labels: { "herdr.bg": "paused" } }, "blocked")).toBe("needs_you");
+  expect(terminalState({ state: "live", status: "blocked", report: { state: "error" }, labels: { "herdr.bg": "1" } }, "blocked")).toBe("failed");
+  expect(terminalState({ state: "live", status: "idle", labels: {} }, "idle")).toBe("idle");
+  expect(terminalState({ state: "live", status: null, labels: {} }, null)).toBe("running");
+  expect(terminalState({ state: "live", status: "done", report: { state: "done" } }, "idle")).toBe("idle");
+  expect(terminalState({ state: "live", status: "done", report: { state: "done" } }, "done")).toBe("done");
+});
+
+test("finished records override stale reports with outcome-specific marks and exclude live urgency", () => {
+  const { buildAgentModel } = model();
+  const parent = { address: "p1", status: "idle" };
+  const all = [
+    { address: "p1", state: "live", status: "idle", parent: null },
+    { address: "h-zero", state: "finished", status: "working", report: { state: "working" }, reason: "exited", exit_code: 0, signal: null, parent: "p1" },
+    { address: "h-nonzero", state: "finished", status: "blocked", report: { state: "blocked" }, reason: "exited", exit_code: 2, signal: null, parent: "p1" },
+    { address: "h-sig", state: "finished", status: "working", report: { state: "working" }, reason: "exited", exit_code: null, signal: "SIGTERM", parent: "p1" },
+    { address: "h-killed", state: "finished", status: "blocked", report: { state: "blocked" }, reason: "killed", exit_code: 137, signal: "SIGKILL", parent: "p1" },
+    { address: "h-unknown", state: "finished", status: "working", report: { state: "working" }, reason: "exited", parent: "p1" },
+  ];
+  const built = buildAgentModel([parent], all, new Map(all.map(t => [t.address, t.parent])));
+  const kids = new Map(built.helpers.get("p1").map((k: any) => [k.terminal.address, k]));
+  expect(kids.get("h-zero")).toMatchObject({ state: "done", exited: true, label: "Done" });
+  expect(kids.get("h-nonzero")).toMatchObject({ state: "failed", exited: true, label: "Failed" });
+  expect(kids.get("h-sig")).toMatchObject({ state: "failed", exited: true, label: "Failed" });
+  expect(kids.get("h-killed")).toMatchObject({ state: "exited", exited: true, label: "Stopped" });
+  expect(kids.get("h-unknown")).toMatchObject({ state: "exited", exited: true, label: "Exited" });
+  expect(built.belowOf(parent)).toEqual({
+    count: 5,
+    states: ["exited", "exited", "exited", "exited", "exited"],
+    background: false,
+    worst: null,
+  });
+  expect(built.stateOf(parent)).toBe("idle");
+  expect(built.sectionOf(parent)).toBe("idle");
+  expect(built.parkState(parent)).toBe("idle");
+
+  const rendered = buildRows([liveAgent("p1", { status: "idle" })], all, "p1", "priority", false, 268, { "idle.open": undefined });
+  expect(rendered.nodes.has("agent-section-status-idle")).toBe(true);
+  expect(rendered.nodes.has("agent-section-status-background")).toBe(false);
+  expect(rendered.nodes.has("agent-section-status-needs_you")).toBe(false);
+  expect(rendered.nodes.has("agent-section-status-failed")).toBe(false);
+
+  rendered.nodes.get("agent-section-status-idle")!.click!(null, { notify() {} });
+  const expanded = rendered.view.rows(theme, false, 268).map((i: any) => i.node as Node);
+  const byId = new Map<string, Node>();
+  expanded.forEach(item => walk(item, node => { if (node.id) byId.set(node.id, node); }));
+  expect(byId.get("helper-p1-h-zero")!.tooltip).toContain("Done (finished)");
+  expect(byId.get("helper-p1-h-nonzero")!.tooltip).toContain("Failed (finished)");
+  expect(byId.get("helper-p1-h-sig")!.tooltip).toContain("Failed (finished)");
+  expect(byId.get("helper-p1-h-killed")!.tooltip).toContain("Stopped (finished)");
+  expect(byId.get("helper-p1-h-unknown")!.tooltip).toContain("Exited (finished)");
+  expect(rendered.view.rows(theme, false, 268).length).toBeGreaterThan(0);
+
+  const afterRemove = buildRows([liveAgent("p1", { status: "idle" })], all.filter(t => t.address !== "h-killed"), "p1", "priority", false);
+  afterRemove.nodes.get("agent-section-status-idle")!.click!(null, { notify() {} });
+  const idsAfter: string[] = [];
+  afterRemove.view.rows(theme, false, 268).forEach((i: any) => walk(i.node, n => { if (n.id) idsAfter.push(n.id); }));
+  expect(idsAfter).not.toContain("helper-p1-h-killed");
+});
+
+test("branch summary keeps parent own mark separate from live descendant urgency and fold forcing", () => {
+  const { buildAgentModel } = model();
+  const parent = { address: "p1", status: "idle" };
+  const workingChild = { address: "h1", state: "live", status: "working", report: { state: "working" }, parent: "p1" };
+  const all1 = [{ address: "p1", state: "live", status: "idle", parent: null }, workingChild];
+  const m1 = buildAgentModel([parent], all1, new Map(all1.map(t => [t.address, t.parent])));
+  expect(m1.ownState(parent)).toBe("idle");
+  expect(m1.stateOf(parent)).toBe("background");
+  expect(m1.sectionOf(parent)).toBe("background");
+
+  const pausedParent = { address: "p1", status: "working" };
+  const blockedChild = { address: "h1", state: "live", status: "blocked", report: { state: "blocked" }, parent: "p1" };
+  const all2 = [
+    { address: "p1", state: "live", status: "working", report: { state: "working" }, labels: { "herdr.bg": "paused" }, parent: null },
+    blockedChild,
+  ];
+  const m2 = buildAgentModel([pausedParent], all2, new Map(all2.map(t => [t.address, t.parent])));
+  expect(m2.ownState(pausedParent)).toBe("waiting");
+  expect(m2.stateOf(pausedParent)).toBe("needs_you");
+  expect(m2.belowOf(pausedParent).worst).toBe("needs_you");
+
+  const rendered = buildRows([liveAgent("p1", { status: "working" })], all2, "p1", "priority", false);
+  expect(rendered.nodes.has("agent-section-status-needs_you")).toBe(true);
+  expect(rendered.nodes.has("helper-p1-h1")).toBe(true);
+  expect(rendered.nodes.get("agent-p1")!.tooltip).toContain("Waiting (paused for background work)");
+});
+
+test("priority order matches Needs you > Failed > Working > Waiting > Background > Done > Idle == Running", () => {
+  const { urgency } = model();
+  expect(urgency("needs_you")).toBeGreaterThan(urgency("failed"));
+  expect(urgency("failed")).toBeGreaterThan(urgency("working"));
+  expect(urgency("working")).toBeGreaterThan(urgency("waiting"));
+  expect(urgency("waiting")).toBeGreaterThan(urgency("background"));
+  expect(urgency("background")).toBeGreaterThan(urgency("done"));
+  expect(urgency("done")).toBeGreaterThan(urgency("idle"));
+  expect(urgency("running")).toBe(urgency("idle"));
+  expect(urgency("idle")).toBeGreaterThan(urgency("exited"));
+});
+
+test("auto-park and unpark respect Waiting, Background, Needs you, Failed, Done, and retained exits", () => {
+  const makePark = new Function(
+    "checking", "shared", "setShared",
+    `${parkSource}; return { reconcileParked };`,
+  );
+  const store: Record<string, any> = {
+    "agents.parkTimeoutMin": 30,
+    "agents.parked": {
+      "a-work": { at: 0, reason: "auto" },
+      "a-need": { at: 0, reason: "auto" },
+      "a-wait": { at: 0, reason: "auto" },
+      "a-bg": { at: 0, reason: "auto" },
+      "a-ret": { at: 0, reason: "auto" },
+    },
+    "agents.unparkedAt": {},
+  };
+  const states: Record<string, string> = {
+    "a-work": "working",
+    "a-need": "needs_you",
+    "a-wait": "waiting",
+    "a-bg": "background",
+    "a-fail": "failed",
+    "a-done": "done",
+    "a-idle": "idle",
+    "a-ret": "idle",
+  };
+  const list = Object.keys(states).map(address => ({ address, pinned: false, focused: false }));
+  const now = 60 * 60 * 1000;
+  const idleSince = { "a-fail": 0, "a-done": 0, "a-idle": 0, "a-ret": 0 };
+  const { reconcileParked } = makePark(
+    () => false,
+    (k: string) => store[k],
+    (k: string, v: any) => { store[k] = v; },
+  );
+  const parked = reconcileParked(list, (a: any) => states[a.address], now, idleSince);
+  expect(parked["a-work"]).toBeUndefined();
+  expect(parked["a-need"]).toBeUndefined();
+  expect(parked["a-wait"]).toBeUndefined();
+  expect(parked["a-bg"]).toBeUndefined();
+  expect(parked["a-fail"]).toBeUndefined();
+  expect(parked["a-done"]).toBeUndefined();
+  expect(parked["a-idle"]).toBeDefined();
+  expect(parked["a-ret"]).toBeDefined();
+});
+
+test("narrow 160px, default 268px, and rail render distinct glyphs with spinner only on Working and no hover Kill", () => {
+  const agentsData = [
+    liveAgent("a-need", { status: "blocked", title: "Very long role-tagged title needing attention" }),
+    liveAgent("a-fail", { status: "blocked", title: "Failed turn" }),
+    liveAgent("a-work", { status: "working", title: "Working task" }),
+    liveAgent("a-wait", { status: "working", title: "Waiting task" }),
+    liveAgent("a-bg", { status: "idle", title: "Background task" }),
+    liveAgent("a-done", { status: "done", title: "Done task" }),
+  ];
+  const all = [
+    { address: "a-need", state: "live", status: "blocked", report: { state: "blocked" }, parent: null, labels: {} },
+    { address: "a-fail", state: "live", status: "error", report: { state: "error" }, parent: null, labels: {} },
+    { address: "a-work", state: "live", status: "working", report: { state: "working" }, parent: null, labels: {} },
+    { address: "a-wait", state: "live", status: "working", report: { state: "working" }, parent: null, labels: { "herdr.bg": "paused" } },
+    { address: "a-bg", state: "live", status: "idle", report: { state: "idle" }, parent: null, labels: { "herdr.bg": "1" } },
+    { address: "a-done", state: "live", status: "done", report: { state: "done" }, parent: null, labels: {} },
+  ];
+
+  const wide = buildRows(agentsData, all, null, "priority", false, 268);
+  expect(textOf(wide.nodes.get("agent-a-need")!)).toContain("Needs you");
+  const narrow = buildRows(agentsData, all, null, "priority", false, 160);
+  expect(textOf(narrow.nodes.get("agent-a-need")!)).not.toContain("Needs you");
+  expect(textOf(narrow.nodes.get("agent-a-need")!)).toContain("!");
+
+  const collectSvgs = (node: Node) => {
+    const out: string[] = [];
+    walk(node, n => { if (n.src) out.push(n.src); });
+    return out;
+  };
+  expect(collectSvgs(narrow.nodes.get("agent-a-fail")!)).toContain("mods/workspace-chrome/x.svg");
+  expect(collectSvgs(narrow.nodes.get("agent-a-work")!)).toContain("mods/workspace-chrome/spinner.svg");
+  expect(collectSvgs(narrow.nodes.get("agent-a-wait")!)).toContain("mods/workspace-chrome/clock.svg");
+  expect(collectSvgs(narrow.nodes.get("agent-a-bg")!)).toContain("mods/workspace-chrome/layers.svg");
+  expect(collectSvgs(narrow.nodes.get("agent-a-done")!)).toContain("mods/workspace-chrome/check.svg");
+  for (const id of ["agent-a-need", "agent-a-fail", "agent-a-wait", "agent-a-bg", "agent-a-done"]) {
+    expect(collectSvgs(narrow.nodes.get(id)!)).not.toContain("mods/workspace-chrome/spinner.svg");
+  }
+  const rail = buildRows(agentsData, all, null, "priority", true, 44);
+  expect(rail.nodes.get("agent-a-wait")!.tooltip).toContain("Waiting (paused for background work)");
+  expect(rail.nodes.get("agent-a-fail")!.tooltip).toContain("Failed (turn error)");
+  expect(rail.nodes.get("agent-a-done")!.tooltip).toContain("Done (turn finished)");
+  for (const id of narrow.nodes.keys()) {
+    expect(id).not.toContain("kill");
+  }
+});
+
+test("agentsTitle counts distinct live needs_you addresses and excludes error turns", () => {
+  const globals = {
+    View: class {}, div: () => element(), image: (s: string) => element(s), svg: (s: string) => element(s), h_flex: () => element(), v_flex: () => element(), ScrollHandle: { new: () => ({}) },
+    agents: () => [
+      { address: "t1", status: "blocked" },
+      { address: "t1", status: "blocked" },
+      { address: "t2", status: "blocked" },
+      { address: "t3", status: "working" },
+    ],
+    terminals: () => [
+      { address: "t1", state: "live", status: "blocked", report: { state: "blocked" } },
+      { address: "t2", state: "live", status: "error", report: { state: "error" } },
+      { address: "t3", state: "live", status: "working", report: { state: "working" } },
+    ],
+    checking: () => true, keys: () => [], layout: () => null, openOverlay: () => {}, props: () => ({}),
+    run: () => {}, shared: () => "grouped", spaces: () => [], theme: () => theme, updates: () => ({ app: {} }), window: () => ({}),
+    AgentList: class {}, groupedBySpace: () => true,
+    SidebarMenu: class {}, formatShortcut: () => "", icon: () => element(),
+    RowMenu: class {}, KillConfirm: class {}, NestMenu: class {}, SortMenu: class {}, SpaceList: class {},
+    SIDEBAR: { id: "sidebar" }, DEFAULT_SIDEBAR_WIDTH: 268, expanded: () => true, findNode: () => null,
+    sidebarMode: () => "fold", rememberWidth: () => {}, toggleSidebar: () => {},
+  };
+  const SheetSide = new Function(
+    ...Object.keys(globals),
+    `${agentStatusSource}; ${mainSource}; return SheetSide;`,
+  )(...Object.values(globals));
+  const title = textOf(new SheetSide().agentsTitle(theme).node as Node);
+  expect(title).toContain("1 needs you");
+});
+
+test("guarded row Kill uses real hc executable, checks schema and instance, and sends one non-forced kill", async () => {
+  const { bindKillTarget, hasGuardedKillSchema } = rowKillModule();
+  expect(hasGuardedKillSchema({ methods: { "terminal.kill": { params: { properties: { terminal: {}, force: { type: "boolean" } } } } } })).toBe(true);
+  expect(hasGuardedKillSchema({ methods: { "terminal.kill": { params: { properties: { terminal: {} } } } } })).toBe(false);
+
+  const schemaJson = JSON.stringify({ methods: { "terminal.kill": { params: { properties: { terminal: { type: "string" }, force: { type: "boolean" } } } } } });
+  const getJson = JSON.stringify({ address: "t3", state: "live", created_ms: 1000, program_started_ms: 2000 });
+  const killJson = JSON.stringify({ address: "t3", state: "finished", reason: "killed" });
+  const script = `
+printf '%s\\n' "$*" >> "$HC_LOG"
+case "$2" in
+  schema) printf '%s' '${schemaJson}' ;;
+  get) printf '%s' '${getJson}' ;;
+  kill) printf '%s' '${killJson}' ;;
+  *) exit 1 ;;
+esac`;
+
+  await withFakeHc(script, async ({ logFile, runHc }) => {
+    const target = bindKillTarget({ address: "t3", state: "live", created_ms: 1000, program_started_ms: 2000 }, "Helper A");
+    const appTerminals = [{ address: "t3", state: "live", created_ms: 1000, program_started_ms: 2000 }];
+    const dlg = createKillConfirm({ confirmKill: true, target }, { terminals: () => appTerminals, hc: runHc });
+    const tree = dlg.render();
+    expect(textOf(findById(tree, "kill-confirm-id")!)).toBe("Terminal ID: t3");
+    expect(dlg.dialog.focusTarget).toBe("cancel");
+    dlg.dialog.confirm(dlg.cx);
+    dlg.dialog.confirm(dlg.cx);
+    await dlg.flush();
+
+    expect(dlg.dialog.outcome).toMatchObject({ state: "stopped", title: "Terminal stopped" });
+    const calls = (await readFile(logFile, "utf8")).trim().split("\n");
+    expect(calls).toEqual(["--json schema", "--json get t3", "--json kill t3"]);
+  });
+});
+
+test("guarded row Kill refuses unguarded schema, stale instance, Cancel/Escape, and run_bound without retry or force", async () => {
+  const { bindKillTarget, verifyAndKillTarget, classifyKillResult } = rowKillModule();
+  const target = bindKillTarget({ address: "t5", state: "live", created_ms: 10, program_started_ms: 20 }, "Worker");
+
+  const unguardedScript = `
+printf '%s\\n' "$*" >> "$HC_LOG"
+if [ "$2" = "schema" ]; then
+  printf '{"methods":{"terminal.kill":{"params":{"properties":{"terminal":{"type":"string"}}}}}}'
+else
+  exit 1
+fi`;
+  await withFakeHc(unguardedScript, async ({ logFile, runHc }) => {
+    const res = await verifyAndKillTarget({
+      target,
+      runHc,
+      getTerminals: () => [{ address: "t5", state: "live", created_ms: 10, program_started_ms: 20 }],
+    });
+    expect(res.state).toBe("failed_verify");
+    expect(res.body).toContain("force parameter");
+    expect((await readFile(logFile, "utf8")).trim().split("\n")).toEqual(["--json schema"]);
+  });
+
+  const staleScript = `
+printf '%s\\n' "$*" >> "$HC_LOG"
+case "$2" in
+  schema) printf '{"methods":{"terminal.kill":{"params":{"properties":{"terminal":{},"force":{}}}}}}' ;;
+  get) printf '{"address":"t5","state":"live","created_ms":10,"program_started_ms":99}' ;;
+  *) exit 1 ;;
+esac`;
+  await withFakeHc(staleScript, async ({ logFile, runHc }) => {
+    const dlg = createKillConfirm({ confirmKill: true, target }, {
+      terminals: () => [{ address: "t5", state: "live", created_ms: 10, program_started_ms: 20 }],
+      hc: runHc,
+    });
+    dlg.dialog.confirm(dlg.cx);
+    await dlg.flush();
+    expect(dlg.dialog.outcome.state).toBe("failed_verify");
+    expect((await readFile(logFile, "utf8")).trim().split("\n")).toEqual(["--json schema", "--json get t5"]);
+  });
+
+  const runBoundScript = `
+printf '%s\\n' "$*" >> "$HC_LOG"
+case "$2" in
+  schema) printf '{"methods":{"terminal.kill":{"params":{"properties":{"terminal":{},"force":{}}}}}}' ;;
+  get) printf '{"address":"t5","state":"live","created_ms":10,"program_started_ms":20}' ;;
+  kill) printf '{"error":{"kind":"run_bound","run_id":"run-42","attempt":3,"message":"active run","hint":"retry with --force"}}' >&2; exit 1 ;;
+esac`;
+  await withFakeHc(runBoundScript, async ({ logFile, runHc }) => {
+    const dlg = createKillConfirm({ confirmKill: true, target }, {
+      terminals: () => [{ address: "t5", state: "live", created_ms: 10, program_started_ms: 20 }],
+      hc: runHc,
+    });
+    dlg.dialog.confirm(dlg.cx);
+    await dlg.flush();
+    expect(dlg.dialog.outcome).toMatchObject({ state: "refused", kind: "run_bound", runId: "run-42", attempt: 3 });
+    expect(dlg.dialog.outcome.body).toContain("torcho run cancel run-42 --attempt 3");
+    expect(dlg.dialog.outcome.body).not.toContain("--force");
+    expect((await readFile(logFile, "utf8")).trim().split("\n")).toEqual(["--json schema", "--json get t5", "--json kill t5"]);
+  });
+
+  const cancelDlg = createKillConfirm({ confirmKill: true, target }, {
+    terminals: () => [],
+    hc: async () => { throw new Error("should not run"); },
+  });
+  cancelDlg.render().keyDown!({ key: "escape" }, cancelDlg.cx);
+  expect(cancelDlg.closed).toEqual(["kill-confirm-overlay"]);
+
+  expect(classifyKillResult({ code: 0, stdout: JSON.stringify({ address: "t5", state: "live" }), stderr: "" }, target).state).toBe("unconfirmed");
+  expect(classifyKillResult({ code: 0, stdout: "not-json", stderr: "" }, target).state).toBe("unconfirmed");
+  expect(classifyKillResult({ code: 0, stdout: JSON.stringify({ address: "t9", state: "finished" }), stderr: "" }, target).state).toBe("unconfirmed");
 });
