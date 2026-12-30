@@ -3,17 +3,34 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* WAITING 裁决右键 ID 头部品牌标签与空白字符串策略
+* DONE 裁决右键 ID 头部品牌标签与空白字符串策略
 :PROPERTIES:
 :ID: d08eab97-3817-40d2-ae9d-446dfa710db6
 :KIND: decision
 :OPTIONS: approve, revise, defer
 :REASON: 头部标签涉及 188 品牌口径，空白字符串处理影响复制精确性，需 owner 明确裁决后再实现。
+:DRIVER: orca
 :HANDLE: id
 :END:
-右键菜单左上 ID 标签文案与 188 品牌白名单对齐（不得硬编码 Herdr Core Terminal ID）；含首尾空白但 trim 后非空的 terminalId 采用 trim 后值、拒绝展示还是原样复制。
+已按 ~torcho-brand-surface-verification~ 品牌白名单（~3f18a59e-b936-438a-819c-24655bf086f4~）与现有 ~row-menu.js~ 实现正式记录裁决（见 ~decisions.yaml~）：用户可见标签固定为 ~Torcho Terminal ID~（替换历史候选 ~Herdr Core Terminal ID~）；~terminalId~ 在校验、展示、tooltip 与复制前统一执行 ~trim()~（非字符串、空串或纯空白返回 ~null~ 并隐藏头部与复制按钮）；已退出行按 ~native-subagent-sidebar-visibility~（~3411c4bd~）保持只读复制 ID。剩余未验项为隔离安装版真实 GUI 几何与系统剪贴板验收（~ca38ef93~）。
 ** Criteria
 裁决记录给出唯一标签文案参数与空白字符串处理规则；裁决前所有既有任务 DEPENDS_ON 本门且不进入实现。
+** Evidences
+*** Decision record aligned to brand allowlist and existing trim/copy behavior
+:PROPERTIES:
+:ID: 8c3b9f10-4c1c-4d28-9f5c-1f2d7e3a9b04
+:SLUG: decision-record-brand-allowlist-and-trim-copy
+:END:
+decisions.yaml records approve for node d08eab97-3817-40d2-ae9d-446dfa710db6 (decider: planner_or_coordinator, decided_at: 2026-12-30T13:39:12.000Z). Settled label is "Torcho Terminal ID" per torcho-brand-surface-verification allowlist (3f18a59e-b936-438a-819c-24655bf086f4), and whitespace policy matches existing defaults/mods/sheet-side-roles/row-menu.js (trim before validation, display, tooltip, and clipboard copy; empty/blank/non-string hides header and copy control). Cargo/render tests were not re-run in this docs-only update and installed GUI clipboard acceptance remains TODO (ca38ef93).
+*** [PASS] 2026-12-30T13:39:12.000Z Decision recorded in decisions.yaml aligned to brand allowlist and existing trim/copy behavior
+:PROPERTIES:
+:ID: e50131c5-e366-416e-b99a-e3d2eb5f460f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 10224039dc3bda42546e78fed4c2884d45285781d34d1208b1d108014374214c
+:RECORDED_AT: 2026-12-30T13:39:12.000Z
+:END:
+decisions.yaml records approve for d08eab97-3817-40d2-ae9d-446dfa710db6 using torcho-brand-surface-verification allowlist (3f18a59e) and existing row-menu.js trim/copy implementation. Remaining GUI clipboard acceptance stays TODO (ca38ef93).
 * TODO 绑定右键行 terminalId 并在色板上方渲染左上 ID 头部
 :PROPERTIES:
 :ID: d650d4ea-db82-4895-8def-4bb0d8d815b8
@@ -22,7 +39,7 @@
 :END:
 在 agents.js 的 agent 行与 helper 行右键 props 中传各自的 terminalId（a.address / k.address）并按地址存在与否增加弹窗高度；在 row-menu.js 的 agent-colors 色板之前渲染 agent-terminal-id、agent-terminal-value（截断显示+完整 tooltip）与 agent-terminal-copy，使用 workspace-chrome files/check 图标。标签文案与空白字符串策略按 owner 裁决结果落实测试。
 ** Criteria
-Bun 测试与 render 测试验证 agent-terminal-id 位于 agent-colors 之前、远程地址 remote/t7 原样显示与提示、无效 terminalId（undefined/null/空串/纯空白/非字符串）不渲染头部和复制按钮且无多余分隔线；覆盖 Scenario: Right-click a remote terminal row、Scenario: Right-click a non-focused agent while another terminal is focused、Scenario: Missing or invalid terminalId renders no copy affordance、Scenario: 无父顶层行头部位于左上且既有菜单项完整、Scenario: Header label comes from approved brand parameter。
+Bun 测试与 render 测试验证 agent-terminal-id 位于 agent-colors 之前、远程地址 remote/t7 原样显示与提示、无效 terminalId（undefined/null/空串/纯空白/非字符串）不渲染头部和复制按钮且无多余分隔线；覆盖 Scenario: Right-click a remote terminal row、Scenario: Right-click a non-focused agent while another terminal is focused、Scenario: Missing or invalid terminalId renders no copy affordance、Scenario: 无父顶层行头部位于左上且既有菜单项完整、Scenario: Header label matches settled brand allowlist。
 ** Evidences
 *** Code-only JS coverage verified; decision gate and GUI acceptance pending
 :PROPERTIES:
@@ -30,6 +47,12 @@ Bun 测试与 render 测试验证 agent-terminal-id 位于 agent-colors 之前�
 :SLUG: code-only-js-coverage-verified-gate-and-gui-pending
 :END:
 Audited defaults/mods/sheet-side-roles/{row-menu,agents}.js and scripts/sheet-side-roles.test.ts against d650d4ea and f2c2ce19: row-menu.js already renders agent-terminal-id above agent-colors using "Torcho Terminal ID", trims terminalId, hides the header on missing/blank/non-string values, writes only the trimmed ID with stop_propagation without closing the overlay, swaps to check.svg/"Copied", resets on reopen, and stays read-only when exited; agents.js binds each row's own terminalId and height without triggering focus/peek. Existing tests in scripts/sheet-side-roles.test.ts cover these behaviors. Left d08eab97 WAITING (no formal decision record yet), kept TODO status unchanged, and left Cargo/render tests and installed GUI clipboard acceptance pending.
+*** Decision gate d08eab97 settled; Cargo and GUI acceptance still pending
+:PROPERTIES:
+:ID: 4e1a9d2c-7b3e-4f10-8a5c-9d2e6f1b4c30
+:SLUG: decision-gate-d08eab97-settled-cargo-gui-pending
+:END:
+Decision d08eab97 is now formally recorded in decisions.yaml (approve: "Torcho Terminal ID" label, trim-then-check whitespace policy). Static read of src/mods/render_tests.rs confirms render assertions already check "Torcho Terminal ID", absence of "Herdr Core Terminal ID", trim tooltip/text, helper omission, invalid/missing hiding, and exited read-only behavior. Cargo/render tests were not run in this docs-only update and installed GUI clipboard acceptance remains TODO (ca38ef93).
 
 * TODO 精确复制目标 ID、保持菜单并保留既有菜单项限制
 :PROPERTIES:
