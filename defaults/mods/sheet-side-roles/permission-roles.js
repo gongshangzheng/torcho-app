@@ -1,6 +1,6 @@
 // Permission-role badges and role switching backed by core's role catalog and
 // the Torcho host's native bridge. Switching only runs through the host bridge,
-// never a CLI or coordinator.token. Core owns grants, credentials, and
+// never a CLI or credential token. Core owns grants, credentials, and
 // target-agent notifications; this module never edits labels or messages agents.
 
 export const PERMISSION_ROLE_LABEL = "torcho.permission_role";
@@ -42,13 +42,18 @@ function failureNotice(error) {
   if (error.kind === "permission_denied" || error.kind === "role_denied") {
     return { title: "Role switch not permitted", body: `${error.message}${suffix}`, level: "error" };
   }
-  if (error.kind === "needs_authority") {
-    return { title: "Role switch needs approval", body: `${error.message}${suffix}`, level: "warning" };
-  }
   if (error.kind === "ambiguous_target_grant") {
     return { title: "Role switch refused: ambiguous grants", body: `${error.message}${suffix}`, level: "error" };
   }
   return { title: "Role operation failed", body: `${error.message}${suffix}`, level: "error" };
+}
+
+function pendingNotice(error, waitOwner) {
+  const suffix = error.hint ? `\n${error.hint}` : "";
+  const waiting = waitOwner
+    ? `Waiting for ${waitOwner} to approve.`
+    : "Waiting for authority approval.";
+  return { title: "Role switch needs approval", body: `${error.message}${suffix}\n${waiting}`, level: "warning" };
 }
 
 function spawnFailure(error) {
@@ -103,14 +108,21 @@ export function classifyRoleSwitchResponse(response) {
     const error = { kind: "unconfirmed_output", code: null, message: "host bridge returned no verifiable role switch result", hint: "" };
     return { status: "failed", error, notice: failureNotice(error) };
   }
-  if (response.ok === false || (response.ok !== true && isPlainObject(response.error))) {
-    const source = isPlainObject(response.error) ? response.error : response;
+  const errorSource = isPlainObject(response.error) ? response.error : null;
+  if (response.ok === false || (response.ok !== true && errorSource)
+    || (response.ok !== true && response.kind === "needs_authority")) {
+    const source = errorSource ?? response;
     const error = {
       kind: typeof source.kind === "string" && source.kind ? source.kind : "unknown",
       code: typeof source.code === "number" ? source.code : null,
       message: typeof source.message === "string" && source.message ? source.message : "role switch failed",
       hint: typeof source.hint === "string" ? source.hint : "",
     };
+    if (error.kind === "needs_authority") {
+      const waitOwner = [source.wait_owner, source.waitOwner, response.wait_owner, response.waitOwner]
+        .find(value => typeof value === "string" && value.trim()) ?? null;
+      return { status: "pending_authority", error, waitOwner, notice: pendingNotice(error, waitOwner) };
+    }
     return { status: "failed", error, notice: failureNotice(error) };
   }
   const valid = typeof response.role_name === "string" && Boolean(response.role_name.trim())
@@ -124,7 +136,6 @@ export function classifyRoleSwitchResponse(response) {
   const shared = {
     roleName,
     workRole: typeof response.work_role === "string" ? response.work_role : null,
-    newGrantId: typeof response.new_grant_id === "string" ? response.new_grant_id : null,
     labels: response.labels,
     message: typeof response.message === "string" ? response.message : "",
   };

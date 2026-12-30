@@ -91,6 +91,14 @@ test("badge reads only torcho.permission_role and never infers from work_role or
   }
 });
 
+test("module source handles no coordinator credentials, grant ids, or role-switch CLI", () => {
+  for (const forbidden of ["coordinator.token", "parent_grant_id", "new_grant_id", "actor", "scope"]) {
+    expect(moduleSource).not.toContain(forbidden);
+  }
+  expect(moduleSource).not.toMatch(/["']role["']\s*,\s*["']switch/);
+  expect(moduleSource).not.toContain("authority.role_switch_managed");
+});
+
 test("role catalog runs real torcho role catalog --json with core catalog names", async () => {
   await withTorchoFixture(async ({ root, argvFile, setResponse }) => {
     const env = await setResponse({
@@ -196,6 +204,7 @@ test("switchPermissionRole sends no credentials or grant ids and separates switc
   expect(ok.status).toBe("switched");
   expect(ok.roleName).toBe("DocReviewer");
   expect(ok.labels["torcho.permission_role"]).toBe("DocReviewer");
+  expect((ok as { newGrantId?: unknown }).newGrantId).toBeUndefined();
   expect(notices[0].level).toBe("success");
   expect(calls[0]).toEqual({ target: { terminal: "t7" }, role_name: "DocReviewer" });
 
@@ -227,6 +236,36 @@ test("switchPermissionRole sends no credentials or grant ids and separates switc
     expect((failed as { labels?: unknown }).labels).toBeUndefined();
     expect(notices.at(-1)).toMatchObject({ title, level: "error" });
   }
+});
+
+test("needs_authority pauses as pending_authority without retry or optimistic labels", async () => {
+  const calls: unknown[] = [];
+  const bridge = async (payload: unknown) => {
+    calls.push(payload);
+    return {
+      ok: false,
+      error: { kind: "needs_authority", message: "owner approval required", hint: "", wait_owner: "planner" },
+    };
+  };
+  const outcome = await switchPermissionRole({
+    bridge, target: { agent: "run-7" }, roleName: "DocReviewer", notifyUser: () => {},
+  });
+  expect(outcome.status).toBe("pending_authority");
+  expect(outcome.waitOwner).toBe("planner");
+  expect((outcome as { labels?: unknown }).labels).toBeUndefined();
+  expect((outcome as { roleName?: unknown }).roleName).toBeUndefined();
+  expect(outcome.notice.level).toBe("warning");
+  expect(outcome.notice.title).toBe("Role switch needs approval");
+  expect(outcome.notice.body).toContain("owner approval required");
+  expect(outcome.notice.body).toContain("Waiting for planner to approve.");
+  expect(calls).toEqual([{ target: { agent: "run-7" }, role_name: "DocReviewer" }]);
+
+  expect(classifyRoleSwitchResponse({
+    kind: "needs_authority", message: "approve this switch", waitOwner: "owner-2",
+  })).toMatchObject({ status: "pending_authority", waitOwner: "owner-2" });
+  expect(
+    classifyRoleSwitchResponse({ error: { kind: "needs_authority", message: "approve", hint: "" } }).notice.body,
+  ).toContain("Waiting for authority approval.");
 });
 
 test("bridge rejections and malformed responses never report fake success", async () => {

@@ -31,11 +31,12 @@ decisions.yaml records approve for node d08eab97-3817-40d2-ae9d-446dfa710db6 (de
 :RECORDED_AT: 2026-12-30T13:39:12.000Z
 :END:
 decisions.yaml records approve for d08eab97-3817-40d2-ae9d-446dfa710db6 using torcho-brand-surface-verification allowlist (3f18a59e) and existing row-menu.js trim/copy implementation. Remaining GUI clipboard acceptance stays TODO (ca38ef93).
-* TODO 绑定右键行 terminalId 并在色板上方渲染左上 ID 头部
+* VERIFY 绑定右键行 terminalId 并在色板上方渲染左上 ID 头部
 :PROPERTIES:
 :ID: d650d4ea-db82-4895-8def-4bb0d8d815b8
 :DEPENDS_ON: d08eab97-3817-40d2-ae9d-446dfa710db6
 :HANDLE: terminal-id-id
+:DRIVER: orca
 :END:
 在 agents.js 的 agent 行与 helper 行右键 props 中传各自的 terminalId（a.address / k.address）并按地址存在与否增加弹窗高度；在 row-menu.js 的 agent-colors 色板之前渲染 agent-terminal-id、agent-terminal-value（截断显示+完整 tooltip）与 agent-terminal-copy，使用 workspace-chrome files/check 图标。标签文案与空白字符串策略按 owner 裁决结果落实测试。
 ** Criteria

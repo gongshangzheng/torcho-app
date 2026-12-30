@@ -31,7 +31,11 @@
 - 剪贴板能力使用既有宿主 API ~cx.write_to_clipboard~；验收须读真实 OS 剪贴板（或 GPUI 测试 App 的剪贴板后端 + 真实系统 GUI 双验证），不能只在 JS 变量里记录被调用次数。
 - 品牌文案与空白策略：候选字面量 ~Herdr Core Terminal ID~ 仅作为历史出处保留。~decisions.yaml~（~d08eab97-3817-40d2-ae9d-446dfa710db6~）已正式记录采用 ~Torcho Terminal ID~（对齐 ~3f18a59e~ 品牌白名单）与 trim-then-check 空白处理策略（与现有 ~row-menu.js~ 及 ~scripts/sheet-side-roles.test.ts~、~src/mods/render_tests.rs~ 一致）。
 
-* 未验场景与依赖
+* Approach
+
+从右键入口把终端地址绑定到菜单 props：~agents.js~ 为 agent 行和 helper 行分别传 ~terminalId: a.address~ 与 ~terminalId: k.address~，并按 address trim 后是否非空增加弹窗高度。~row-menu.js~ 在构造函数统一 trim 并归一为空值，在 ~render~ 中把 ID 头部和分隔线放在色板之前，仅在有效 ID 时渲染；复制回调只写该实例的 ~terminalId~ 并保留 overlay。测试分两层：Bun 测试验证 props 绑定、头部顺序、trim/复制/重开复位与无效值隐藏；Rust render 测试在 GPUI 描述树中核对同样的渲染契约。
+
+* Risks & Boundaries
 
 代码侧静态核对显示 ~row-menu.js~、~agents.js~、~scripts/sheet-side-roles.test.ts~ 与 ~src/mods/render_tests.rs~ 已覆盖标签、trim/复制、隐藏无效 ID、重开复位与 helper/exited 只读规则。本轮文档更新未运行 Cargo/render 测试，也未运行隔离安装版真实 GUI；小窗口边缘几何位置、高度 ~+42~ 适配与系统剪贴板逐字节读回仍属未验（见 ~ca38ef93~），最终验收必须在目标安装版真实 GUI 执行。
 
