@@ -321,7 +321,7 @@ fn quick_core_candidates(
     usual: &[PathBuf],
     startup_cwd: &Path,
 ) -> Vec<PathBuf> {
-    path.map(|path| dirs_on(path).collect()).unwrap_or_default()
+    path.map(|path| dirs_on(path).collect::<Vec<PathBuf>>()).unwrap_or_default()
         .into_iter()
         .chain(usual.iter().cloned())
         .map(|dir| resolve_dir(&dir, startup_cwd))
