@@ -1,0 +1,30 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+* TODO Project sidebar states and render compact badges
+:PROPERTIES:
+:ID: 866e6314-e1de-4795-96d7-927ea6f1528b
+:HANDLE: classify-and-render
+:END:
+Implement the supported snapshot rules and shared sidebar summary. Update relevant shipped agent guidance.
+** Criteria
+Run the sidebar integration harness with live, retained, and legacy input sequences. Record classifications and rendered status labels for Antigravity yields to background work, Background work and input requests stay separate, Legacy or unreported activity, Finished records override stale status, A live turn ends without terminating the terminal, Parent delegates while the child progresses, Parked and folded groups follow live facts, and Narrow rows and compact rail.
+* TODO Confirm and submit a guarded row Kill
+:PROPERTIES:
+:ID: fb38dd14-3643-42fb-aa6b-0308f85a12d0
+:HANDLE: guard-row-kill
+:DEPENDS_ON: 866e6314-e1de-4795-96d7-927ea6f1528b
+:END:
+After Can approves the behavior change, wire the row menu to the selected Core and update the shipped agent guide with eligibility and refusal behavior.
+** Criteria
+On a disposable Core, record the target and count of kill requests plus process and run state for Confirm a non-focused helper, Cancel or lose the selected terminal, Unsupported Core or destination, Active run refuses terminal Kill, and Pending or uncertain response. Compare daemon discovery before and after the guarded contract using actual Core releases or commits.
+* TODO Independently verify the isolated sidebar
+:PROPERTIES:
+:ID: 7a3e72ad-6dfb-4f09-bc0e-ec56789334f0
+:HANDLE: verify-isolated-sidebar
+:DEPENDS_ON: fb38dd14-3643-42fb-aa6b-0308f85a12d0
+:END:
+Use a scratch app home and Core session. Exercise the shipped layout and the documented keyboard and pointer paths without touching real sessions.
+** Criteria
+Capture the normal-width, 160 px, and rail states with tooltips and both light and dark themes. Record exact terminal IDs, count requests, and compare live processes and run records before and after success, refusal, cancellation, stale identity, and an interrupted reply. Recheck the retained row copy-ID path. Attach screenshots and logs by matching Spec scenario; keep untested platforms explicit.

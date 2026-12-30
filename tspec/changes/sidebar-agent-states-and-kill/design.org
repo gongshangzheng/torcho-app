@@ -1,0 +1,64 @@
+#+TITLE: Design for sidebar agent states and guarded Kill
+
+* Context
+
+App baseline: ~origin/master~ at ~8838a87~. ~defaults/mods/sheet-side-roles/agent-status.js~ builds the existing tree, treats ~herdr.bg~ as a truthy marker, collapses ~error~ into ~blocked~, and maps a finished terminal to ~exited~. ~defaults/mods/sheet-side-roles/agents.js~ paints a row's own mark and groups by branch summary. ~src/window.rs~, in ~terminals_listed~, publishes normalized records, raw reports, and flattened status while keeping a live-only map. ~agents()~ exposes seen/unseen turn status for placed agents; ~terminals()~ includes retained records and exit facts.
+
+The Antigravity (~agy~) reference is the installed ~agy-herdr-background.mjs~ hook, byte-identical to the MyConf file ~agents/agents/scripts/agy-herdr-background.mjs~ at ~4806a01~. On a foreground ~Stop~ with ~fullyIdle: false~, it sets ~herdr.bg=paused~ while OSC 7501 can still say ~working~. It clears the marker on foreground resume or a fully idle stop and ignores subagent hook events. The label supports classifying the owning row as Waiting for background work or notification. It supplies neither per-subagent rows nor a human-approval signal.
+
+The current ~defaults/mods/sheet-side-roles/row-menu.js~ immediately invokes ~run("terminal.kill", {terminal: address})~. The app command calls ~kill_tree~ in ~src/window.rs~, walks through live Core children without panes or ~herdr.space~ placement, and does not surface individual RPC refusals to the operator. The Core method with the same name acts on one terminal. In Core ~9bae9b61~, ~crates/herdr-core/src/cli/orch/child.rs~ resolves each ~torcho child kill~ argument by address, name, or label and calls ~terminal.kill~ with ~force: false~. ~crates/herdr-core/src/api/terminal_machine.rs~ refuses an active run with ~run_bound~ before killing. Core ~v0.1.23~ uses ~TerminalParams~ for this method and lacks that guard.
+
+* Architecture & Module Breakdown
+
+- ~defaults/mods/sheet-side-roles/agent-status.js~ projects each snapshot and computes a separate branch summary. Match records by exact address; keep physical liveness separate from the row label. The classifier has no persisted lifecycle of its own.
+- ~defaults/mods/sheet-side-roles/agents.js~ renders the common mark for agent, helper, pinned, and rail rows, handles priority headings, and supplies the exact target to the row menu. ~defaults/mods/sheet-side-roles/main.js~ consumes the same summary for grouped attention counts. ~defaults/mods/sheet-side-roles/park.js~ consumes park eligibility.
+- ~defaults/mods/sheet-side-roles/row-menu.js~ owns the destructive entry and confirmation dialog, wired through ~main.js~. Use the existing overlay, ~hc()~, and notification APIs. ~fsms/sidebar-row-kill.mmd~ describes the confirmation, validation, and request result.
+- Update ~defaults/AGENTS.md~ and the relevant sidebar guidance in ~src/SKILL.md~ during implementation. Extend ~scripts/sheet-side-roles.test.ts~ for classifier and render cases supported by the harness; the final task exercises the integrated app and Core.
+
+* Approach
+
+** Row classification
+
+Use the first applicable rule. For a live row, consult raw terminal status for ~blocked~ and ~error~ before normalized status, which conflates those words. Use normalized ~agents().status~ for placed agents' ordinary turn display so looking at an unseen Done remains an acknowledgement. Helpers use their terminal report. Do not derive status from screen text, names, roles, or process ages.
+
+| Evidence | Row state |
+|----------+-----------|
+| Finished record with reason ~killed~ | Neutral ~exited~, label “Stopped” |
+| Other finished record with nonzero ~exit_code~, a signal, or reason ~signaled~ | ~failed~ |
+| Other finished record with exit code zero and no signal | ~done~ |
+| Finished record with no outcome evidence | Neutral ~exited~ |
+| Raw live ~blocked~ (or compatibility ~blocked~ when raw report is absent) | ~needs_you~ |
+| Raw live ~error~ | ~failed~ for the reported turn; row stays live |
+| Live ~herdr.bg=paused~ | ~waiting~ even if OSC still says ~working~ |
+| Live ~working~ | ~working~ |
+| Live with another truthy ~herdr.bg~ value and no higher-priority evidence | ~background~ |
+| Live normalized or helper ~done~ | ~done~ for the turn; row stays live |
+| Live ~idle~ | Neutral ~idle~ |
+| No recognized live word | Neutral ~running~ |
+
+A compatibility agent row may precede its terminal record and display its legacy status. Kill requires a concrete live terminal. Keep the existing false-like ~herdr.bg~ values unset: empty, ~0~, ~false~, ~no~, and ~off~ (case-insensitive). Existing alerts outside the sidebar remain unchanged. Within the sidebar count distinct live Needs you addresses; a branch indication does not count again.
+
+** Branch summary and visual hierarchy
+
+Keep each row's own mark separate from its branch. A live Needs you descendant raises the branch and opens the helper fold. Otherwise, if the parent is Idle, Running, or Done for its turn, live descendants make the branch Background. Other parents keep their own classification. Retained rows stay dim, read-only, and nested as at baseline; their refined outcomes replace the generic finished mark, while their tooltips still identify them as finished records. Preserve tie-breaking, pinning, color and space grouping, and the folded Idle section. Priority order is Needs you, Failed, Working, Waiting, Background, Done, Idle; Running shares Idle priority. Working, Waiting, Needs you, and Background prevent auto-park and bring a previously parked branch back into the list. Failed and Done stay out of auto-park until Idle. Retained exits do not prevent an otherwise idle branch from parking.
+
+Use a fixed 14–16 px slot: exclamation for Needs you (warm attention color), cross for Failed (danger foreground), spinner for Working (active accent), clock for Waiting (muted cool foreground), layers for Background (muted accent), check for Done (success), and neutral ring for Idle/Running. Use dim variants for retained Done and Failed and a neutral stop square for Exited/Stopped. Tooltips supply the full status and turn/exit context, including on the rail. Live Needs you may include its text at the default 268 px width when the row has space. At the 160 px expanded threshold use glyphs alone; truncate titles and preserve the role chip and existing controls. No hover Kill button is added. Reuse row-menu keyboard navigation; in the separate dialog, focus Cancel first and require deliberate activation of Kill.
+
+** Core request and compatibility
+
+Use the selected Core executable via ~hc(["--json", "kill", address])~. In Core ~9bae9b61~, ~crates/herdr-core/src/cli.rs~ passes an explicit address unchanged to ~terminal.kill~ and defaults force to false. This is the single-target Core operation used by ~torcho child kill <handle>~, without requiring a separate executable or the child command's name/label lookup. Do not invoke the app terminal-tree command, pass force, or expand children. In the expanded sidebar menu, separate ~Kill…~ from ordinary actions. The dialog warns that the selected terminal and its running program will end and unsaved work may be lost. Display the human label as context and the exact terminal ID as the target.
+
+Revalidate the latest local row by canonical address and instance facts (Core ~created_ms~ and ~program_started_ms~). Inspect the session daemon with ~hc(["--json", "schema"])~; the ~force~ parameter on ~terminal.kill~ marks the guarded contract on the supported Core line. Core ~v0.1.23~ and ~9bae9b61~ share a version string, so checking that string or only the method name is insufficient. Confirm the CLI sees the same live instance with ~hc(["--json", "get", address])~ and recheck the current app snapshot after the asynchronous reads. If identity, required facts, or guard support is unavailable, send no kill. Keep remote addresses qualified for display and copying; local discovery supplies no guard evidence for a remote destination.
+
+Read structured CLI errors. For ~run_bound~, show the Core's run ID and attempt and direct the operator to the authorized ~torcho run cancel <run-id> --attempt <attempt>~ path. Omit the optional force suggestion in the Core hint; send no follow-up command. An exit-zero CLI response can still describe a live terminal after the Core stop deadline. Report a stop only from matching finished facts; report an unconfirmed result on a live response, transport loss, or ambiguous output. The row stays driven by the Core terminal feed. Do not mark the row Failed or Done, remove it optimistically, or replay the request.
+
+** Verification order
+
+The tasks are serial: classification establishes badge and target inputs; Kill follows those bindings; an independent verifier then exercises the integrated mod in an isolated app and Core session. Record actual screenshots, request addresses and results, and process observations.
+
+* Risks & Boundaries
+
+- Can reviews the proposed local-only rollout because the prior row action followed descendants and accepted remote addresses. Preserve the existing app command and release API. A change to the app host or Core requires separate approval.
+- Core owns liveness and run protection at execution. The mod checks the latest available record and the CLI view. The normal read-to-dispatch interval remains; this design adds no conditional-kill protocol or process-level fallback.
+- Older or partial records may lack exit or wakeup facts; keep a neutral label for unknown outcomes. Core-owned helpers and Antigravity's internal subagents can have different visibility.
+- Runtime checks are for a later approved implementation using an isolated app home and Core session. This Change leaves the installed app and running sessions unchanged.

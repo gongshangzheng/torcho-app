@@ -1,0 +1,50 @@
+#+TITLE: Sidebar agent states and guarded Kill
+
+* Why
+
+The default Torcho sidebar can show an Antigravity agent as Working while its foreground turn is paused for background work. It also compresses live errors into Needs you and renders every retained exit as Exited. The row menu already offers Kill, but activation immediately invokes the app's terminal-tree command. The sidebar needs to distinguish an automatic wakeup from a request for human or authority input and give the operator a single-terminal termination action.
+
+* What Changes
+
+- Classify rows as Working, Waiting, Background, Needs you, Done, or Failed when supported by the available evidence. Preserve neutral labels where no more specific classification applies.
+- Use one compact status mark per row, with distinct shapes and colors. Keep automatic waits and ordinary background work visually quieter than human attention or failure.
+- Replace immediate row-menu Kill with ~Kill…~ and confirmation of the exact terminal ID. Submit one non-forced Core terminal kill. Surface Core refusals and preserve current rows until a terminal update arrives.
+
+* Intent
+
+The operator can identify what needs attention, see what finished, and choose which terminal to stop without affecting a sibling or following a descendant tree.
+
+* Scope
+
+The default ~sheet-side-roles~ sidebar, including agent rows and native helper rows. The first guarded Kill path is proposed for local targets whose connected Core supports the run-bound guard. Remote rows retain status and terminal ID controls; their Kill remains unavailable until equivalent enforcement can be verified at the destination.
+
+* Permissions Requested
+
+The current work authorizes documentation and validation only. Before implementation, Can reviews the replacement of existing row-menu behavior, including the local-only guard boundary.
+
+* Acceptance
+
+Review the classifier against live, retained, and legacy records. In a disposable app and Core session, verify compact badges, successful single-target termination, and refusal to terminate an active run. The delta defines the cases; ~tasks.org~ orders verification.
+
+* Non-Goals
+
+- Core state-machine, mod API, protocol, or agent-hook changes; importing Antigravity transcripts or creating rows for internal tasks.
+- Run cancellation, retirement, force, process signals from the mod, or changes to the app's existing terminal-tree command or other layouts.
+- New settings, persisted permission state, or changes to Core history retention.
+
+* Capabilities
+** New Capabilities
+
+- ~sidebar/agent-states-and-kill~
+
+** Modified Capabilities
+
+None in the published spec baseline. This delta preserves existing history visibility and ID-copy behavior. It refines the generic finished-row label from ~native-subagent-sidebar-visibility~ into outcome-specific marks.
+
+* Impact
+
+The sidebar mod owns classification, badges, and confirmation. Its existing Core CLI bridge supplies the request and response. Implementation also updates the shipped agent guide and sidebar acceptance tests.
+
+* Open Questions
+
+Can's compatibility review covers withholding row Kill on remote rows and older Cores. A shared wakeup signal for additional integrations is deferred.
