@@ -61,11 +61,12 @@ Verified on cccb0c8: bun test scripts/permission-roles.test.ts passed 9/9 using 
 :RECORDER: independent-verifier
 :END:
 Accepted by independent-verifier after independent verification.
-* TODO 用真实子进程与桥夹具验证目录错误、拒绝与通知结果矩阵
+* DONE 用真实子进程与桥夹具验证目录错误、拒绝与通知结果矩阵
 :PROPERTIES:
 :ID: 977c0cd6-34c7-4a90-9009-1647673a6f45
 :DEPENDS_ON: 10fb653b-7c22-4bce-a3b0-51808f7e2533, 39c6c843-a988-48a8-b67b-c304e31cc701
 :HANDLE: 977c0cd6-34c7-4a90-9009-1647673a6f45
+:DRIVER: orca
 :END:
 在 scripts/permission-roles.test.ts 覆盖真实子进程 torcho catalog 输出（Core 错误信封、usage 错误、畸形 JSON、缺失二进制、重名/空角色）以及桥返回的 delivered、undelivered+notification_error、permission_denied/role_denied/ambiguous_target_grant、needs_authority（验证走 pending_authority 且暂停期零重发、随后按 Core labels 或权威拒绝刷新，并覆盖批准后恢复但 notification_delivered false 进入 switched_delivery_failed/DeliveryWarning 的分支，以及 InFlight/PendingAuthority 下 sidebar_closed 只释放 UI 投影不影响 Core Waiting）、reject、畸形 envelope；覆盖 fsms/permission-switch-outcome.mmd 全部迁移。
 ** Criteria
@@ -77,6 +78,25 @@ Accepted by independent-verifier after independent verification.
 :SLUG: verification-pass-on-cccb0c8-9-9-bun-tests-pass-post-pause-and-s
 :END:
 Fresh bun test scripts/permission-roles.test.ts passed 9/9 covering catalog errors, switch target validation, ambiguous_target_grant refusal, delivered vs undelivered notification, and InFlight -> PendingAuthority without retry. Missing automated tests for PendingAuthority -> Applied (Core labels event), PendingAuthority -> DeliveryWarning (approval with notification_delivered false), PendingAuthority -> Failed (authority denial), and sidebar_closed from InFlight/PendingAuthority. Kept TODO.
+*** [PASS] 2026-12-30T21:20:58.362Z Verified on 0fe19f5: bun permission-roles 11/11 and sheet-side-roles 34/34 (45/45) pass
+:PROPERTIES:
+:ID: 67ee8df0-cd46-4af8-b1be-67243d48c660
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: b1f7bc08be6d705d0d00a15c05bc841728bbded7a572f55168c120e86370d3ca
+:RECORDED_AT: 2026-12-30T21:20:58.362Z
+:END:
+Fresh verification on 0fe19f5: bun test scripts/permission-roles.test.ts scripts/sheet-side-roles.test.ts passed 45/45 (493 expect() calls); standalone scripts/permission-roles.test.ts passed 11/11 (151 expect() calls) using real Bun.spawn subprocess fixtures with zero mocks. All 9 Criteria scenarios are covered, including PendingAuthority -> Applied (Core labels event), PendingAuthority -> DeliveryWarning (notification_delivered false), PendingAuthority -> Failed (authority denial), Applied/DeliveryWarning/Failed -> Idle (dismissNotice), and sidebar_closed from Idle, InFlight, and PendingAuthority releasing only UI projection. Minor note: InFlight -> DeliveryWarning and InFlight -> Failed are implemented in createPermissionSwitchController and exercised through switchPermissionRole/classifyRoleSwitchResponse rather than directly through the controller test.
+*** [PASS] 2026-12-30T21:21:22.265Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 46bd480b-3f32-4a26-9fae-49aed8c61480
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: b1f7bc08be6d705d0d00a15c05bc841728bbded7a572f55168c120e86370d3ca
+:RECORDED_AT: 2026-12-30T21:21:22.265Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 * TODO 实现宿主原生桥并接线到侧栏权限角色与菜单
 :PROPERTIES:
