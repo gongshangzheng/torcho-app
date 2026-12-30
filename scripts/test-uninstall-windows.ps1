@@ -15,12 +15,21 @@ try {
         $menu = if ($kind -eq 'ExpandString') { Join-Path $tmp 'Torcho.lnk' }
         $kept = '%USERPROFILE%\bin;;C:\other;'
         $envKey.SetValue('Path', "$kept;$destination\;C:\other\torcho-app;$destination", $kind)
-        foreach ($suffix in '', '.old', '.old-backup', '.new', '.install-stage', '-other') {
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        $stagingId = [guid]::NewGuid().ToString('N')
+        $owned = "$destination.replaced-$stagingId"
+        New-Item -ItemType Directory -Path $owned -Force | Out-Null
+        $installRoot = [IO.Path]::GetFullPath($destination).TrimEnd('\')
+        Set-Content -LiteralPath (Join-Path $owned '.torcho-owned-staging') -Value "product=torcho-app`ninstall_root=$installRoot`nstaging_id=$stagingId" -NoNewline -Encoding ASCII
+        $decoys = @('.old', '.old-backup', '.new', '.install-stage', '-other')
+        foreach ($suffix in $decoys) {
             New-Item -ItemType Directory -Path "$destination$suffix" -Force | Out-Null
         }
         if ($menu) { New-Item -ItemType File -Path $menu -Force | Out-Null }
         New-Item -ItemType File -Path "$destination.new.json" -Force | Out-Null
         New-Item -ItemType File -Path "$destination.download" -Force | Out-Null
+        $unowned = "$destination.replaced-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $unowned -Force | Out-Null
         Register-TorchoUninstall $destination '1.2.3' "$registry\Uninstall"
         $entry = Get-ItemProperty "HKCU:\$registry\Uninstall"
         Assert ($entry.DisplayName -eq 'Torcho') 'Display name missing'
@@ -37,8 +46,14 @@ try {
         Assert ($envKey.GetValueKind('Path') -eq $kind) 'PATH registry type changed'
         Assert (-not (Test-Path "HKCU:\$registry\Uninstall")) 'Installed Apps entry remains'
         if ($menu) { Assert (-not (Test-Path $menu)) 'Start menu shortcut remains' }
-        $left = @(Get-ChildItem (Split-Path $destination) -Name)
-        Assert ($left.Count -eq 1 -and $left[0] -eq 'torcho-app-other') 'Cleanup removed a neighbor or left an install artifact'
+        Assert (-not (Test-Path -LiteralPath $owned)) 'Current owned staging remains'
+        Assert (Test-Path -LiteralPath $unowned) 'Unowned replaced directory was removed'
+        foreach ($suffix in $decoys) {
+            Assert (Test-Path -LiteralPath "$destination$suffix") "Legacy or neighbor directory was removed: $suffix"
+        }
+        Assert (Test-Path -LiteralPath "$destination.new.json") 'Legacy .new file was removed'
+        Assert (Test-Path -LiteralPath "$destination.download") 'Legacy .download file was removed'
+        Assert (-not (Test-Path -LiteralPath $destination)) 'Install root remains'
     }
     Remove-Item -LiteralPath (Split-Path $destination) -Recurse -Force
     $envKey.SetValue('Path', "$kept;$destination", 'ExpandString')

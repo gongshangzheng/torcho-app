@@ -74,6 +74,41 @@ exit 97''')
         self.assertIn('Remove-Item Env:TORCHO_RELEASES_URL', powershell)
         self.assertNotIn("/core/install.ps1", powershell)
 
+    def test_windows_installer_and_uninstaller_use_no_rollback_or_legacy_staging(self):
+        powershell = (ROOT / "distribution/install.ps1").read_text()
+        uninstaller = (ROOT / "distribution/uninstall.ps1").read_text()
+
+        self.assertIn("$tar -tzf", powershell)
+        self.assertIn("unsafe archive path", powershell)
+        self.assertLess(powershell.index("$tar -tzf"), powershell.index("$tar -xzf"))
+        self.assertIn("cannot unpack the download", powershell)
+        self.assertIn('Test-Path "$staged\\uninstall.ps1"', powershell)
+        self.assertIn("Windows PowerShell is unavailable", powershell)
+        self.assertLess(
+            powershell.index("Windows PowerShell is unavailable"),
+            powershell.index("Rename-Item -LiteralPath $dir"),
+        )
+        self.assertIn(".torcho-owned-staging", powershell)
+        self.assertIn("$dir.replaced-", powershell)
+        self.assertIn("cannot replace installation", powershell)
+        self.assertIn("previous files remain at $replaced", powershell)
+        self.assertIn("could not register the installation", powershell)
+        self.assertIn("-File $uninstaller -Quiet", powershell)
+        self.assertIn("Remove-Item -LiteralPath $dir", powershell)
+        self.assertNotIn("$dir.old", powershell)
+        self.assertNotIn("RollingBack", powershell)
+        self.assertNotIn("restore the previous", powershell.lower())
+
+        self.assertIn("function Test-TorchoOwnedStaging", uninstaller)
+        self.assertIn(".torcho-owned-staging", uninstaller)
+        self.assertIn("torcho-app.replaced-", uninstaller)
+        self.assertNotIn("$name.old", uninstaller)
+        self.assertNotIn("$name.new", uninstaller)
+        self.assertNotIn("$name.install-", uninstaller)
+        self.assertNotIn("$name.download", uninstaller)
+        self.assertNotIn(".old*", uninstaller)
+        self.assertNotIn(".new*", uninstaller)
+
     def test_unknown_os_installer_names_it(self):
         result = self.run_script("distribution/install.sh", "FreeBSD", "x86_64")
         self.assertEqual(result.returncode, 1)

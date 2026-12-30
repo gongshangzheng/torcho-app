@@ -24,12 +24,33 @@ function Register-TorchoUninstall($Destination, $Version, $RegistryPath = $herdr
 function Get-TorchoInstallArtifacts($Destination) {
     $parent = Split-Path $Destination
     if (-not (Test-Path -LiteralPath $parent)) { return }
-    $name = Split-Path $Destination -Leaf
-    Get-ChildItem -LiteralPath $parent -Force | Where-Object {
-        $_.Name -eq $name -or $_.Name -like "$name.old*" -or
-        $_.Name -like "$name.new*" -or $_.Name -like "$name.install-*" -or
-        $_.Name -eq "$name.download"
+    $destinationPath = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
+    $artifacts = @()
+    if (Test-Path -LiteralPath $Destination) { $artifacts += Get-Item -LiteralPath $Destination }
+    $artifacts += Get-ChildItem -LiteralPath $parent -Force -Directory | Where-Object {
+        Test-TorchoOwnedStaging $_ $destinationPath
     }
+    $artifacts
+}
+
+function Test-TorchoOwnedStaging($Directory, $DestinationPath) {
+    $directoryPath = [IO.Path]::GetFullPath($Directory.FullName).TrimEnd('\')
+    if ($directoryPath -eq $DestinationPath) { return $false }
+    if ((Split-Path $directoryPath) -ne (Split-Path $DestinationPath)) { return $false }
+    if ($Directory.Name -notmatch '^torcho-app\.replaced-[0-9a-f]{32}$') { return $false }
+
+    $marker = Join-Path $Directory.FullName '.torcho-owned-staging'
+    if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { return $false }
+    $values = @{}
+    foreach ($line in Get-Content -LiteralPath $marker) {
+        $separator = $line.IndexOf('=')
+        if ($separator -lt 1) { return $false }
+        $values[$line.Substring(0, $separator)] = $line.Substring($separator + 1)
+    }
+    if ($values['product'] -ne 'torcho-app' -or -not $values['install_root'] -or -not $values['staging_id']) { return $false }
+    $values['install_root'].TrimEnd('\') -eq $DestinationPath -and
+        $values['staging_id'] -match '^[0-9a-f]{32}$' -and
+        $Directory.Name -eq "torcho-app.replaced-$($values['staging_id'])"
 }
 
 function Remove-TorchoUserPath($Destination, $RegistryPath) {

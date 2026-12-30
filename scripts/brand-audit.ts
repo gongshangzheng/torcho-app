@@ -80,6 +80,19 @@ function classify(source: SourceFile, text: string, offset: number, match: strin
     return false;
   };
   const location = position(text, offset);
+  const approvedRules: Array<[string, RegExp]> = [
+    ["upstream Apache attribution", /\bherdrdev\/herdr-app\b(?=[\s\S]{0,320}?\bApache-2\.0\b)/],
+  ];
+  for (const [rule, pattern] of approvedRules) {
+    if (covers(pattern)) return { path: source.path, ...location, match, category: "legacy", rule };
+  }
+  const forbiddenRules: Array<[string, RegExp]> = [
+    ["obsolete Core bundle path", /\.local\/share\/herdr-core(?:\/|$)/],
+    ["obsolete Core bundle name", /\bHerdr Core\.app\b/],
+  ];
+  for (const [rule, pattern] of forbiddenRules) {
+    if (covers(pattern)) return { path: source.path, ...location, match, category: "brand", rule };
+  }
   for (const [rule, pattern] of technicalRules) {
     if (covers(pattern)) return { path: source.path, ...location, match, category: "technical", rule };
   }

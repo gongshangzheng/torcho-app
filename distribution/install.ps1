@@ -28,7 +28,7 @@ if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue) -or -not (Test-Pat
     Fail "needs curl.exe and tar.exe (Windows 10 1803 or newer)"
 }
 
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "herdr-install-$PID"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "torcho-install-$PID"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
     curl.exe -fsSL "$releases/app/latest.json" -o "$tmp\latest.json"
@@ -52,34 +52,71 @@ try {
     $stream = [IO.File]::OpenRead("$tmp\app.tar.gz")
     try { $got = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($stream) | ForEach-Object { $_.ToString("x2") }) } finally { $stream.Close() }
     if ($got -ne $t.sha256) { Fail "the download is damaged (checksum mismatch); try again" }
-    & $tar -xzf "$tmp\app.tar.gz" -C $tmp
-    if ($LASTEXITCODE -or -not (Test-Path "$tmp\torcho-app\torcho-app.exe")) { Fail "the download holds no complete app" }
-
-    # A running app's folder can be renamed, not deleted: the old one goes
-    # now if it can, else on the next install.
-    New-Item -ItemType Directory -Force (Split-Path $dir) | Out-Null
-    Remove-Item -Recurse -Force "$dir.old" -ErrorAction SilentlyContinue
-    if (Test-Path $dir) { Rename-Item $dir "$dir.old" }
-    Move-Item "$tmp\torcho-app" $dir
-    Remove-Item -Recurse -Force "$dir.old" -ErrorAction SilentlyContinue
-
-    $exe = Join-Path $dir "torcho-app.exe"
-    $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Torcho.lnk"
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
-    $link.TargetPath = $exe
-    $link.WorkingDirectory = $env:USERPROFILE
-    $link.Description = "Terminals and coding agents that keep running"
-    $link.Save()
-
-    # Older archives from release mirrors may not include an uninstaller.
-    $uninstaller = Join-Path $dir "uninstall.ps1"
-    if (Test-Path -LiteralPath $uninstaller) {
-        $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-        & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -RegisterVersion $m.version
-        if ($LASTEXITCODE) {
-            Write-Warning "Torcho was installed, but its Installed Apps entry could not be registered (exit $LASTEXITCODE)."
+    $entries = @(& $tar -tzf "$tmp\app.tar.gz")
+    if ($LASTEXITCODE) { Fail "cannot inspect the download" }
+    foreach ($entry in $entries) {
+        $relative = $entry -replace '\\', '/'
+        if ($relative -match '^(?:/|[A-Za-z]:/)' -or
+            ($relative -split '/' | Where-Object { $_ -eq '..' }) -or
+            -not ($relative -eq "torcho-app" -or $relative.StartsWith("torcho-app/")) {
+            Fail "the download contains an unsafe archive path"
         }
     }
+    & $tar -xzf "$tmp\app.tar.gz" -C $tmp
+    if ($LASTEXITCODE) { Fail "cannot unpack the download" }
+    $staged = "$tmp\torcho-app"
+    if (-not (Test-Path "$staged\torcho-app.exe") -or -not (Test-Path "$staged\uninstall.ps1")) {
+        Fail "the download holds no complete app"
+    }
+
+    # Registration tools and the replacement name are prepared before the
+    # current install can change. There is no rollback after promotion.
+    $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    if (-not (Test-Path $powershell)) { Fail "Windows PowerShell is unavailable" }
+    $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Torcho.lnk"
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
+    $installId = [Guid]::NewGuid().ToString("N")
+    $replaced = "$dir.replaced-$installId"
+    $installRoot = [IO.Path]::GetFullPath($dir)
+    $hadPrior = Test-Path -LiteralPath $dir
+    if ($hadPrior) {
+        $marker = Join-Path $dir ".torcho-owned-staging"
+        "product=torcho-app`ninstall_root=$installRoot`nstaging_id=$installId" |
+            Set-Content -LiteralPath $marker -NoNewline -Encoding ASCII
+        Rename-Item -LiteralPath $dir -NewName (Split-Path $replaced -Leaf)
+    }
+    try {
+        Move-Item -LiteralPath $staged -Destination $dir
+    } catch {
+        if ($hadPrior) { Fail "cannot replace installation; previous files remain at $replaced: $_" }
+        Fail "cannot replace installation: $_"
+    }
+    $uninstaller = Join-Path $dir "uninstall.ps1"
+    & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -RegisterVersion $m.version
+    if ($LASTEXITCODE) {
+        # A failed first install returns to Absent. An existing install keeps
+        # its retry entry: there is no rollback and no backup.
+        if (-not $hadPrior -and (Test-Path -LiteralPath $dir)) {
+            if (Test-Path -LiteralPath $uninstaller) {
+                & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -Quiet
+            }
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($hadPrior) { Fail "could not register the installation (exit $LASTEXITCODE); previous files remain at $replaced" }
+        Fail "could not register the installation (exit $LASTEXITCODE)"
+    }
+    if ($hadPrior) {
+        # A still-running app keeps this renamed folder alive. It is not a
+        # rollback source; uninstall cleanup is the only owner of the marker.
+        Write-Warning "Previous install files remain at $replaced until the old app quits or uninstall removes them."
+    }
+
+    $exe = Join-Path $dir "torcho-app.exe"
+
+    $shortcut.TargetPath = $exe
+    $shortcut.WorkingDirectory = $env:USERPROFILE
+    $shortcut.Description = "Terminals and coding agents that keep running"
+    $shortcut.Save()
 
     # The raw user PATH, so %VARIABLES% in it stay unexpanded and keep their type.
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)

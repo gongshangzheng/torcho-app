@@ -44,15 +44,27 @@ Accepted by independent-verifier after independent verification.
 :END:
 decisions.yaml records approve for node 3f18a59e. The exact-context allowlist is limited to minimal migration copy and upstream Apache-2.0 attribution; all other user-visible surfaces use Torcho, and ~/.local/share/torcho-core/current is the sole Core bundle path baseline.
 
-* TODO 实现双仓上下文白名单静态品牌审计与技术标识不变量测试
+* DONE 实现双仓上下文白名单静态品牌审计与技术标识不变量测试
 :PROPERTIES:
 :ID: 77d7b289-f2cc-40aa-ad78-fce5bccb30d3
 :DEPENDS_ON: 3f18a59e-b936-438a-819c-24655bf086f4
 :HANDLE: 77d7b289-f2cc-40aa-ad78-fce5bccb30d3
+:DRIVER: orca
 :END:
 实现只读静态审计规则与自检夹具，把每个 herdr/Herdr 命中分为必须 Torcho、获准迁移/上游归属豁免与精确技术豁免；锁定 App 布局 ID、标签键 herdr.*、HERDR_*/HC_* 环境变量、mod herdr 导入、d.ts 文件名、bundle id、crate 与协议名不变量；按裁决落地 App 侧显示文案收口。
 ** Criteria
 正例/反例夹具自检有效；Scenario: 技术标签不误报而品牌标题不放过、Scenario: 获准迁移文案不扩大为品牌豁免、Scenario: 标签键与 mod API 保持不变量测试通过 全部通过。
+** Evidences
+*** [PASS] 2026-12-30T08:07:19.385Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 22ab2a08-7e6b-4302-ae83-5d83a0e50f04
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 9e7ee591cc580ecdf4496329552d7b6f083fc69d74981db7bf06a809c213eb49
+:RECORDED_AT: 2026-12-30T08:07:19.385Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 * TODO 核验 App 与 Core 安装包元数据、脚本前缀与同步文档
 :PROPERTIES:
 :ID: ecf2e340-cc79-438e-a2ce-e4955cce7533

@@ -27,6 +27,35 @@ test("an unapproved decision blocks legacy layout names", () => {
   expect(auditBrandSurfaces([source]).violations.map((finding) => finding.match)).toEqual(["Herdr", "Herdr"]);
 });
 
+test("migration and upstream attribution are exact allowlist exemptions", () => {
+  const report = auditBrandSurfaces([
+    { path: "welcome.js", text: 'const title = "Coming from herdr?";' },
+    { path: "README.md", text: "torcho-app is a fork of herdrdev/herdr-app, distributed under the Apache-2.0 license." },
+    { path: "settings.js", text: 'const title = "Herdr Desktop";' },
+  ]);
+  const byRule = Object.groupBy(report.findings, (finding) => finding.rule);
+  expect(byRule["migration prompt"]?.map((finding) => finding.category)).toEqual(["legacy"]);
+  expect(byRule["upstream Apache attribution"]).toHaveLength(2);
+  expect(byRule["upstream Apache attribution"]?.every((finding) => finding.category === "legacy")).toBe(true);
+  expect(report.violations.map((finding) => [finding.match, finding.category])).toEqual([["Herdr", "brand"]]);
+});
+
+test("the macOS Core bundle path baseline rejects herdr-core and accepts torcho-core", () => {
+  const rejected = auditBrandSurfaces([
+    { path: "core.js", text: 'const path = "$HOME/.local/share/herdr-core/current/Contents/MacOS";' },
+    { path: "core.js", text: 'const name = "Herdr Core.app";' },
+  ]);
+  expect(rejected.violations.map((finding) => finding.rule)).toEqual([
+    "obsolete Core bundle path",
+    "obsolete Core bundle name",
+  ]);
+
+  const allowed = auditBrandSurfaces([
+    { path: "core.js", text: 'const path = "$HOME/.local/share/torcho-core/current/Contents/MacOS/herdr-core";' },
+  ]);
+  expect(allowed.violations).toEqual([]);
+});
+
 test("approved surfaces pass while layout IDs remain exact", async () => {
   const report = auditBrandSurfaces(collectBrandSurfaces());
   expect(report.violations).toEqual([]);
@@ -66,6 +95,7 @@ test("brand cleanup preserves app and core contracts", async () => {
   expect(installShell).toContain('if [ ! -e "$bin/herdr-core" ]');
   expect(installShell).toContain("$HOME/.local/share/torcho-core/current/Contents/MacOS/herdr-core");
   expect(installShell).toContain('fail() { say "torcho: $*" >&2; exit 1; }');
+  expect(installShell).not.toContain(".local/share/herdr-core");
   expect(installPowerShell).toContain('function Fail($why) { throw "torcho: $why" }');
   expect(installPowerShell).toContain('"Torcho.lnk"');
   expect(uninstallPowerShell).toContain("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Torcho");
@@ -75,4 +105,10 @@ test("brand cleanup preserves app and core contracts", async () => {
   const mods = await readFile(new URL("../src/mods.rs", import.meta.url), "utf8");
   expect(mods).toContain('config_dir(std::env::var_os("TORCHO_APP_CONFIG_DIR")');
   expect(mods).not.toMatch(/var(?:_os)?\("HERDR_APP_CONFIG_DIR"\)/);
+
+  const testStart = core.indexOf("#[cfg(test)]");
+  expect(testStart).toBeGreaterThan(0);
+  const productionCore = core.slice(0, testStart);
+  expect(productionCore).toContain(".local/share/torcho-core/current");
+  expect(productionCore).not.toContain(".local/share/herdr-core");
 });

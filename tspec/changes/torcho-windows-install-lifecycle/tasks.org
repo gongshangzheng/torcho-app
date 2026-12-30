@@ -48,6 +48,13 @@ decisions.yaml records approve for node 8f1a6ad5. The lifecycle policy is zero r
 :SLUG: code-only-audit-blocked-on-gate-and-windows
 :END:
 Audited distribution/install.ps1, distribution/uninstall.ps1, scripts/install-windows.ps1, scripts/test-install-windows.ps1, scripts/test-uninstall-windows.ps1, scripts/test_distribution.py, and README.md. No JS/TS tests exist for this change and no unambiguous standalone JS/TS fixes apply without resolving decision gate 8f1a6ad5. Remaining gaps await owner decisions and Windows PowerShell 5.1/7 execution: distribution/install.ps1 lines 61-64 lack atomic rollback and lines 75-78 skip missing uninstall.ps1, distribution/uninstall.ps1 lines 29-30 still use $name.old*/$name.new* wildcards, and README.md line 106 still describes hourly automatic updates while HERDR_APP_RELEASE routing is undecided. Status remains TODO.
+*** Static no-rollback installer checks and uninstaller policy tests; Windows runtime pending
+:PROPERTIES:
+:ID: a5786d41-8729-4537-a4f0-1371ed78d3dd
+:SLUG: static-no-rollback-installer-checks-and-uninstaller-policy-tests
+:END:
+Updated distribution/install.ps1 to list and validate tar entries before extraction, require torcho-app/torcho-app.exe and uninstall.ps1, preflight Windows PowerShell before promotion, rename the old root to a one-time torcho-app.replaced-<32hex> staging directory carrying product/install_root/staging_id, and hard-fail registration without rollback or backup; a failed first install invokes the promoted uninstaller with -Quiet and removes the new root. Updated distribution/uninstall.ps1 to remove .old/.new/install-/download wildcard recognition and only clean exact torcho-app.replaced-<32hex> directories whose .torcho-owned-staging marker matches product=torcho-app, the normalized install root, and its staging_id. Extended scripts/test_distribution.py and scripts/test-uninstall-windows.ps1; uv run --no-project python -m unittest discover -s scripts -p test_distribution.py passed 16/16. PowerShell 5.1/7 execution and the isolated Windows VM matrix have not been run; task remains TODO.
+
 * TODO 移除旧目录兼容并收紧当前暂存归属
 :PROPERTIES:
 :ID: 9f437837-55dd-4a61-87bd-f5b60f17f6e5
