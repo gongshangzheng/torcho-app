@@ -39,6 +39,14 @@ decisions.yaml records approve for 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c: remove 
 实现类型化无回复/超时错误（不用消息子串比较），把 Core 启动请求结果 coreRequestResult（含 timeout/unknown）作为不可变字段保存，后续对账只写 appObservation，绝不把 timeout 重算为 launched；支持带超时的 terminal.run 与按唯一 herdr.launch attempt 标签只读查询 terminal.list（同时识别 live 与刚 finished 记录），设计宽限窗口内的事件+查询对账，绝不重新发送 terminal.run。
 ** Criteria
 真实 socket/RPC 夹具覆盖迟到回复、查询早于迟到 spawn、启动后立即退出、多匹配异常，并断言宽限内找到终端后 coreRequestResult 仍为 timeout/unknown 而 appObservation 独立更新；覆盖 Scenario: Core 在 App 超时后迟到启动但 App 只运行一次、Scenario: 对账宽限耗尽仍未知时不伪装确定失败也不重跑、Scenario: 启动后迅速退出的进程不被误报为从未启动。
+** Evidences
+*** Verification pass on cccb0c8: terminal_launch 2/2 pass; hc/window launch tests and real Core socket matrix pending
+:PROPERTIES:
+:ID: 4a8d6f17-3ac5-4022-92c8-76b9dddce281
+:SLUG: verification-pass-on-cccb0c8-terminal-launch-2-2-pass-hc-window
+:END:
+On cccb0c8, terminal_launch passed 2/2 (matching terminal_launch_completes_without_holding_up_the_window and delayed_terminal_launch). src/hc.rs tests call_timeout_distinguishes_timeout_and_disconnected_and_ignores_late_reply, find_launch_reads_live_finished_and_duplicates_without_rerunning, and launch_error_classification_uses_structured_fields_not_substrings were not in the 6 Cargo test groups run, and no real Core socket delayed-spawn fixture exists yet. Kept TODO.
+
 * TODO 重构 start_launch/commit_launch 为单次 complete_launch 并保护未落位进程
 :PROPERTIES:
 :ID: 08119d05-9aa6-49d3-9cc4-84f47c2c264d
@@ -48,6 +56,14 @@ decisions.yaml records approve for 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c: remove 
 实现准备期目标 pane/machine/space/cwd 意图固定、显式 pane/place 参数按裁决处理、唯一 complete_launch 路径，统一 same_view 不抢焦点、连接代际变化/draining 处理以及已启动未落位进程绝不 kill；按 launch-attempt FSM 使用 ObservedPlaced/ObservedUnplaced/RequestUnknown 观测状态并在 UI/返回值同时呈现原 Core 请求终态（timeout 不改写）与后续观测事实；删除与注释矛盾的 kill 分支，重写 run_following_folder 的严格目录回退条件。
 ** Criteria
 集成测试与隔离 Core 断言在目标关闭、视图切换、代际变化、外盘回退/EINTR/超时/缺程序下无 terminal.kill 误杀和零盲重跑；覆盖 launch-attempt FSM 全部迁移、Scenario: Core 连接代际变化或导航切换不丢进程也不抢焦点、Scenario: 元数据或文档暂缺时已启动终端保留、Scenario: 远端不可达与请求状态不明分开诊断 以及前四个 Requirement 的其余场景。
+** Evidences
+*** Verification pass on cccb0c8: launch_attempt_fsm and reconnect tests not in batch; real Core matrix pending
+:PROPERTIES:
+:ID: 1ce288e8-25dc-4f7f-b0fa-f1a24f2a2193
+:SLUG: verification-pass-on-cccb0c8-launch-attempt-fsm-and-reconnect-te
+:END:
+On cccb0c8, src/window.rs contains complete_launch and launch_attempt_fsm_preserves_core_result_across_all_transitions plus launch_reconnect, but those tests were not in the 6 Cargo test groups run and isolated Core integration tests for all required scenarios remain pending. Kept TODO.
+
 * TODO 运行隔离真实 Core 的启动故障矩阵集成测试
 :PROPERTIES:
 :ID: a0d335ec-6545-40a1-80eb-6f15cd7a6283

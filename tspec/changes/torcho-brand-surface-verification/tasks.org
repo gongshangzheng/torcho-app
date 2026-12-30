@@ -93,6 +93,12 @@ Verified App packaging and installer metadata at bea6ff4. scripts/package builds
 :SLUG: core-stale-herdr-app-references-at-b37aade9
 :END:
 Read-only inspection of torcho-core origin/master b37aade9 (2026-12-30T18:14:09+08:00) confirms README.md line 7 still names herdr-app --skill and skills/herdr-core/SKILL.md lines 14-15 still name herdr-app --skill. The rebrand commit a3a06584 (docs: rebrand external docs and skills to torcho) replaces those with torcho-app and skills/torcho-core, but it is not an ancestor of b37aade9, so Core README/SKILL cleanup remains in a parallel line. No torcho-core files were edited. This evidence records only the App-side audit; installed GUI/CLI verification remains TODO.
+*** Verification pass on cccb0c8: App-side brand-audit 6/6 and test_distribution.py 17/17 pass; Core parity pending
+:PROPERTIES:
+:ID: 05ce04c1-88cb-42d1-82d0-0a69c96c24df
+:SLUG: verification-pass-on-cccb0c8-app-side-brand-audit-6-6-and-test-d
+:END:
+On cccb0c8, brand-audit passed 6/6 (fresh bun test and bun scripts/brand-audit.ts exit 0) and test_distribution.py passed 17/17. torcho-core stale herdr-app references reported at b37aade9 and Windows/installed metadata runtime checks remain pending. Kept TODO.
 
 * TODO 在双仓最终安装产物上执行 GUI、CLI 与系统项品牌实走查
 :PROPERTIES:

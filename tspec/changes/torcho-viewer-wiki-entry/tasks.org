@@ -30,11 +30,12 @@ decisions.yaml records approve for 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a (decided
 :RECORDED_AT: 2026-12-30T13:44:37.000Z
 :END:
 decisions.yaml records approve for 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a: proceed with native gpui-native-diagram-panel in torcho-app and update frozen acceptance expectations to match the native panel. Downstream tasks remain TODO.
-* TODO 让 App 会话启动链统一消费冻结的启动期 active core 结果
+* DONE 让 App 会话启动链统一消费冻结的启动期 active core 结果
 :PROPERTIES:
 :ID: fce621cc-4e40-46fd-bdac-49868e9f1557
 :DEPENDS_ON: 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a
 :HANDLE: app-active-core
+:DRIVER: orca
 :END:
 核对并衔接冻结任务 8a61232c 在 src/core_bin.rs、src/main.rs、src/extensions/task_graph_host.rs 的产物，保证所有 App 托管 ~tspec graph~ 会话（含多视图或 React Flow 入口复用的会话）走同一成功/失败互斥参数分支，重开会话不重新发现 core。
 ** Criteria
@@ -46,6 +47,25 @@ decisions.yaml records approve for 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a: proceed
 :SLUG: app-active-core-pinning-implemented-cargo-tests-pending
 :END:
 Implemented the App side of frozen task 8a61232c in src/core_bin.rs, src/main.rs, and src/extensions/task_graph_host.rs: the startup cwd resolves configured or discovered candidates once, path and Git-worktree checks run before hc --version, failures stay structured and never fall back, and ~tspec graph~ receives either --torcho-core with TORCHO_TASK_GRAPH_CORE_MODE=app or only TORCHO_TASK_GRAPH_CORE_MODE=app plus one reason code. Added real-filesystem, real-Git, and subprocess-argument tests. Cargo tests have not been run in this code-only phase; task status remains TODO.
+*** [PASS] 2026-12-30T17:04:48.329Z Verified fce621cc on cccb0c8: task_graph_host 6/6 and core_bin 32/32 pass
+:PROPERTIES:
+:ID: 23f126a1-6bcd-4654-bdcf-793cec8df093
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: a82959b1f718aecbf2798beba8059083a561b41b8a1eff5b87254909e756f398
+:RECORDED_AT: 2026-12-30T17:04:48.329Z
+:END:
+Verified on cccb0c8: src/main.rs pins active core once at startup via core_bin::pin_task_graph_core; src/extensions/task_graph_host.rs is the sole ~tspec graph~ spawner and passes through apply_task_graph_core_args. Cargo tests passed: task_graph_host 6/6 (including isolated child-process reopen tests for both Ready and NotExecutable failure modes proving PATH core_b is never executed) and core_bin 32/32. Covers mutually exclusive --torcho-core vs TORCHO_TASK_GRAPH_CORE_STATUS across all five failure codes and reopen without rediscovery.
+*** [PASS] 2026-12-30T17:04:51.096Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 1e20fc31-62c2-4853-93df-cccecf81d3ba
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: a82959b1f718aecbf2798beba8059083a561b41b8a1eff5b87254909e756f398
+:RECORDED_AT: 2026-12-30T17:04:51.096Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 * TODO 实现多视图与 React Flow/菜单入口到冻结 Wiki 承载页的可达路由
 :PROPERTIES:

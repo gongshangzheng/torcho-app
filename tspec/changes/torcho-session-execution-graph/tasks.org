@@ -54,6 +54,12 @@ git diff b9d45e1 HEAD -- src/extensions/session_graph.rs is empty, so the merged
 :SLUG: session-scope-validation-and-unified-core-probing-cargo-pending
 :END:
 Implemented Session boundary validation in src/extensions/session_graph.rs: NodeGraphExpectation now checks expected root UUIDs, selected focus, explicit worktree mismatches, parent_node_uuids against spawned edges, root list consistency, and focus reachability to an expected Session root. Nodes whose Core projection omits node-level worktree_uuid remain accepted because Core derives that field only where a run or agent supplies it; the App does not infer their scope. Non-spawned cross-edge hiding and the Core/consumer omission split remain unchanged. Added unit tests for trimmed session roots, focus/root mismatches, valid multi-root projections, explicit worktree rejection, optional node-level worktree, and parent-list disagreement. In src/core_bin.rs, both the normal connection and the Wiki task-graph pin now share candidate enumeration, canonical real-path checks, executable checks, version probing, WSL rejection, and legacy herdr-core bundle rejection; normal connection keeps its fallback after an unusable configured path, while the Wiki pin keeps first-candidate failure. src/main.rs reuses a Ready pinned Core instead of probing a second selector. Cargo has not been run while the cargo-window-lock is held; task remains TODO.
+*** Verification pass on cccb0c8: session_graph 22/22 pass; event refresh and real Core fixture pending
+:PROPERTIES:
+:ID: e2ccfcf0-4d0c-43d1-8a67-40a1996fdd24
+:SLUG: verification-pass-on-cccb0c8-session-graph-22-22-pass-event-refr
+:END:
+On cccb0c8, Cargo test group session_graph passed 22/22 covering typed NodeKind/NodeState/EdgeKind/EdgeDirection enums, deny_unknown_fields RuntimeEdge, root/focus/worktree/parent-list validation, cross-edge hiding vs Core omission split, retry/handoff history, non-command result rejection, and same-display-name distinctness. Event subscription/refresh client and real Core fixture service are not implemented yet. Kept TODO.
 
 ** Code-only progress (2026-12-29)
 已在 ~src/extensions/session_graph.rs~（并在 ~src/extensions/mod.rs~ 注册 ~pub(crate) mod session_graph~）实现 ~torcho-core~ v6 ~node.graph~ RPC 的最小只读消费适配层，保持本任务为 ~TODO~（未运行 Cargo，禁止标为 ~DONE~）：

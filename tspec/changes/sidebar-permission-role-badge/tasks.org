@@ -31,7 +31,7 @@ decisions.yaml records approve for 10fb653b-7c22-4bce-a3b0-51808f7e2533 (decided
 :RECORDED_AT: 2026-12-30T13:44:37.000Z
 :END:
 decisions.yaml records approve for 10fb653b-7c22-4bce-a3b0-51808f7e2533: remove upstream Can host-bridge approval blocker and finalize/accept directly inside our own torcho-core and torcho-app repos. Downstream tasks remain TODO.
-* VERIFY 实现权限角色徽章读取、目录加载与结果分类模块
+* DONE 实现权限角色徽章读取、目录加载与结果分类模块
 :PROPERTIES:
 :ID: 39c6c843-a988-48a8-b67b-c304e31cc701
 :DEPENDS_ON: 10fb653b-7c22-4bce-a3b0-51808f7e2533
@@ -41,6 +41,26 @@ decisions.yaml records approve for 10fb653b-7c22-4bce-a3b0-51808f7e2533: remove 
 在门通过后实现 defaults/mods/sheet-side-roles/permission-roles.js：permissionRoleBadge 只读 torcho.permission_role（否则 未设置）、loadPermissionRoles（torcho role catalog --json 校验非空/非重名）、roleSwitchRequest（严格二选一 target + role_name）、classifyRoleSwitchResponse 与 switchPermissionRole（仅注入 bridge，无 token/grant/CLI/写标签）。
 ** Criteria
 bun test scripts/permission-roles.test.ts 通过（真实子进程夹具，无模块 mock）；源码静态检查无 coordinator.token、grant id 或角色切换 CLI 调用；覆盖 Scenario: Agent switched to a custom catalog role、Scenario: Legacy record without permission-role label、Scenario: Catalog contains a custom roles.json role、Scenario: CLI rejects catalog request with JSON error envelope。
+** Evidences
+*** [PASS] 2026-12-30T17:04:16.556Z Verified 39c6c843 on cccb0c8: real subprocess bun tests and static checks pass
+:PROPERTIES:
+:ID: 6c8e384e-f7dd-4d39-b244-dd0d3631cfa0
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: d4ef1f54ffd00ec2eab7d90713dadc6cbe86fbd28848b37763b7f6f308c7a188
+:RECORDED_AT: 2026-12-30T17:04:16.556Z
+:END:
+Verified on cccb0c8: bun test scripts/permission-roles.test.ts passed 9/9 using real Bun.spawn subprocess fixtures with zero module mocks. Static inspection of defaults/mods/sheet-side-roles/permission-roles.js confirms no coordinator.token, parent_grant_id, new_grant_id, actor, scope, role-switch CLI, or authority.role_switch_managed references. Covers Agent switched to a custom catalog role, Legacy record without permission-role label, Catalog contains a custom roles.json role, and CLI rejects catalog request with JSON error envelope.
+*** [PASS] 2026-12-30T17:04:18.201Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 09f5c5cf-baf3-499b-af11-1bc0aeaebced
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: d4ef1f54ffd00ec2eab7d90713dadc6cbe86fbd28848b37763b7f6f308c7a188
+:RECORDED_AT: 2026-12-30T17:04:18.201Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 * TODO 用真实子进程与桥夹具验证目录错误、拒绝与通知结果矩阵
 :PROPERTIES:
 :ID: 977c0cd6-34c7-4a90-9009-1647673a6f45
@@ -50,6 +70,14 @@ bun test scripts/permission-roles.test.ts 通过（真实子进程夹具，无�
 在 scripts/permission-roles.test.ts 覆盖真实子进程 torcho catalog 输出（Core 错误信封、usage 错误、畸形 JSON、缺失二进制、重名/空角色）以及桥返回的 delivered、undelivered+notification_error、permission_denied/role_denied/ambiguous_target_grant、needs_authority（验证走 pending_authority 且暂停期零重发、随后按 Core labels 或权威拒绝刷新，并覆盖批准后恢复但 notification_delivered false 进入 switched_delivery_failed/DeliveryWarning 的分支，以及 InFlight/PendingAuthority 下 sidebar_closed 只释放 UI 投影不影响 Core Waiting）、reject、畸形 envelope；覆盖 fsms/permission-switch-outcome.mmd 全部迁移。
 ** Criteria
 测试零失败且零假成功/假失败；覆盖 Scenario: Switch by terminal address、Scenario: Ambiguous or conflicting target input、Scenario: Ambiguous target grant refusal、Scenario: needs_authority enters pending-authority waiting without retry、Scenario: authority approval or denial updates only from Core events、Scenario: authority approval with delivery failure yields switched_delivery_failed warning、Scenario: sidebar close during inflight or pending authority only releases UI projection、Scenario: Role switched but notification delivery failed、Scenario: Role switched with delivered notification waits for core labels refresh （含通知送达但等待 labels 事件刷新徽章）。
+** Evidences
+*** Verification pass on cccb0c8: 9/9 bun tests pass; post-pause and sidebar_closed FSM transitions untested
+:PROPERTIES:
+:ID: 74aa6e38-d739-4d36-9331-42725aededc9
+:SLUG: verification-pass-on-cccb0c8-9-9-bun-tests-pass-post-pause-and-s
+:END:
+Fresh bun test scripts/permission-roles.test.ts passed 9/9 covering catalog errors, switch target validation, ambiguous_target_grant refusal, delivered vs undelivered notification, and InFlight -> PendingAuthority without retry. Missing automated tests for PendingAuthority -> Applied (Core labels event), PendingAuthority -> DeliveryWarning (approval with notification_delivered false), PendingAuthority -> Failed (authority denial), and sidebar_closed from InFlight/PendingAuthority. Kept TODO.
+
 * TODO 实现宿主原生桥并接线到侧栏权限角色与菜单
 :PROPERTIES:
 :ID: b7f67ffd-22f6-4300-b63e-6bd589def42b
