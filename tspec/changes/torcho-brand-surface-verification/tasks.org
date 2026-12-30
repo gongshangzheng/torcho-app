@@ -2,17 +2,18 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
-* WAITING 裁决双仓品牌 allowlist 与 Core 包路径/软链唯一基线
+* DONE 裁决双仓品牌 allowlist 与 Core bundle 路径唯一基线
 :PROPERTIES:
 :ID: 3f18a59e-b936-438a-819c-24655bf086f4
 :KIND: decision
 :OPTIONS: approve, revise, defer
-:REASON: App 侧品牌 allowlist 与 src/core_bin.rs:193,407 旧路径清理未裁决
+:REASON: App 侧品牌 allowlist 与 Core bundle 路径唯一基线待 owner 记录
+:DRIVER: orca
 :HANDLE: allowlist-core
 :END:
-外部裁决门：owner 裁决 App 布局显示名 Herdr/Herdr 98 与 Win98 内字样、欢迎页 Coming from herdr? 迁移文案、Herd/cloud.herdr.dev 的 allowlist。Core 侧已于 2026-12-27（~torcho-core@f4f8cbca~）收敛为 ~Torcho Core.app~（基线规格 0 处 ~Herdr Core.app~、17 处 ~Torcho Core.app~；~$HOME/.local/bin/herdr-core~ 仅缺失时创建软链），~torcho-debrand-herdr~ 已达 6/6 ~DONE~ 且 ~state: completed~；仍待 App 侧 allowlist 裁决与 ~src/core_bin.rs:193,407~ 旧路径清理。
+外部裁决门：owner 记录 2026-12-30 决定——仅最小迁移说明文案（例如 Coming from herdr?）与上游 Apache-2.0 归属可精确豁免，其余用户可见品牌必须为 Torcho；Core bundle 路径唯一基线为 ~$HOME/.local/share/torcho-core/current~。
 ** Criteria
-书面 allowlist 与 Core 包/路径/软链唯一结论齐全，Core 实施合入 SHA 及冻结 Wiki 后继 delta（如需）可查证；覆盖 Scenario: Core 三方命名冲突未裁决时阻断联合品牌验收。
+书面 allowlist 与 Core bundle 路径唯一结论齐全；实现收口、冻结 Wiki 后继 delta（如需）与最终安装版核验仍由下游任务承担。
 ** Evidences
 *** Stale core bundle fallback removed; Cargo tests pending
 :PROPERTIES:
@@ -26,6 +27,22 @@ Removed the stale $HOME/.local/share/herdr-core/Herdr Core.app discovery fallbac
 :SLUG: obsolete-herdr-core-current-fallback-removed
 :END:
 Removed the remaining obsolete $HOME/.local/share/herdr-core/current/Contents/MacOS discovery fallback from usual_dirs in src/core_bin.rs and updated the_independent_core_bundle_is_a_discovery_fallback to assert that only $HOME/.local/share/torcho-core/current/Contents/MacOS is discovered. Kept bundle_completion_skips_managed_and_system_paths negative assertion unchanged. Cargo tests were not run while nuckelavee holds the serial Cargo lock; this gate stays WAITING for App brand allowlist decisions.
+*** [PASS] 2026-12-30T07:24:06.022Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 43b3d7be-e957-46f2-8c94-ea0841b2c740
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: be92bcff31c66f5f1f369551c20123e073ba6ed81313e44639ef1bd124d78ad1
+:RECORDED_AT: 2026-12-30T07:24:06.022Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
+*** Owner-approved decision record
+:PROPERTIES:
+:ID: 2efe0927-1d26-49d7-9a15-475db0c3a604
+:SLUG: owner-approved-decision-record
+:END:
+decisions.yaml records approve for node 3f18a59e. The exact-context allowlist is limited to minimal migration copy and upstream Apache-2.0 attribution; all other user-visible surfaces use Torcho, and ~/.local/share/torcho-core/current is the sole Core bundle path baseline.
 
 * TODO 实现双仓上下文白名单静态品牌审计与技术标识不变量测试
 :PROPERTIES:
@@ -33,9 +50,9 @@ Removed the remaining obsolete $HOME/.local/share/herdr-core/current/Contents/Ma
 :DEPENDS_ON: 3f18a59e-b936-438a-819c-24655bf086f4
 :HANDLE: 77d7b289-f2cc-40aa-ad78-fce5bccb30d3
 :END:
-实现只读静态审计规则与自检夹具，把每个 herdr/Herdr 命中分为必须 Torcho、精确技术豁免与待裁决；锁定 App 布局 ID、标签键 herdr.*、HERDR_*/HC_* 环境变量、mod herdr 导入、d.ts 文件名、bundle id、crate 与协议名不变量；按裁决落地 App 侧获批文案收口（若允许执行）。
+实现只读静态审计规则与自检夹具，把每个 herdr/Herdr 命中分为必须 Torcho、获准迁移/上游归属豁免与精确技术豁免；锁定 App 布局 ID、标签键 herdr.*、HERDR_*/HC_* 环境变量、mod herdr 导入、d.ts 文件名、bundle id、crate 与协议名不变量；按裁决落地 App 侧显示文案收口。
 ** Criteria
-正例/反例夹具自检有效；Scenario: 技术标签不误报而品牌标题不放过、Scenario: 未裁决的 Herdr 布局显示名保持待决、Scenario: 标签键与 mod API 保持不变量测试通过 全部通过。
+正例/反例夹具自检有效；Scenario: 技术标签不误报而品牌标题不放过、Scenario: 获准迁移文案不扩大为品牌豁免、Scenario: 标签键与 mod API 保持不变量测试通过 全部通过。
 * TODO 核验 App 与 Core 安装包元数据、脚本前缀与同步文档
 :PROPERTIES:
 :ID: ecf2e340-cc79-438e-a2ce-e4955cce7533

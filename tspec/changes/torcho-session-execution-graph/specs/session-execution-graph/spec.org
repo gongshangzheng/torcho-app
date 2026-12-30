@@ -53,7 +53,7 @@
 - *GIVEN* Core 返回一个非 command 且未带结果视图的 Agent/task 节点，仅有 ~state~、~node_kind~、~title~ 等字段
 - *WHEN* 页面适配器映射该节点详情与列表徽标
 - *THEN* 只展示 Core 提供的 ~state~ 等字段，~termination_reason~ 与 ~exit_code~ 留空不展示猜测值
-- *AND* 若产品要求展示该类节点的 ~termination_reason~，以 WAITING 门记录的 Core 契约扩展交付为准
+- *AND* 若产品要求展示该类节点的 ~termination_reason~，以后续 Core 显式交付的契约扩展为准
 
 *** Scenario: 同名 Agent 复用需显式依据
 - *GIVEN* 两个不同 UUID 的节点具有相同显示名称但 Core 未返回复用关联标识
@@ -108,4 +108,4 @@ Session 页与 torcho-spec ~specviz-research-graphs~ 的执行图 SHALL 共享 C
 - *GIVEN* Core ~node.graph~ 响应中的非 command 节点没有通用 ~worktree_uuid~ 归属字段，或其归属不在已授权 worktree 集合内
 - *WHEN* 页面适配层构建默认 worktree 范围视图
 - *THEN* 页面拒绝把该节点按路径、终端名、~parent~ 或标题归入当前 worktree
-- *AND* 归属契约未由 Core 提供前相关实现保持被 WAITING 门阻断，或按 Core 已明确授权的单 worktree 响应范围整体显示而不逐节点猜归属
+- *AND* 归属契约未由 Core 提供前相关实现保持失败关闭，或按 Core 已明确授权的单 worktree 响应范围整体显示而不逐节点猜归属

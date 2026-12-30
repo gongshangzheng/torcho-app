@@ -18,7 +18,7 @@
    - 真实文件路径：~/.config/herdr-core~、~$LOCALAPPDATA\\Programs\\herdr-core~（Windows Core 默认安装根）、遗留旧配置路径引用（如 ~README.md:9~ 说明不读取的 ~~/.config/herdr-app~、~defaults/frame/welcome/main.js:11~ 迁移提示中的旧路径）。
    - 临时目录与内部变量名：~install.ps1:31~ 的临时目录名 ~herdr-install-$PID~、~uninstall.ps1:3~ 的变量名 ~$herdrUninstallKey~（其指向的注册表键值路径本身是 ~...\\Uninstall\\Torcho~，~DisplayName~ 是 ~Torcho~）——非用户可见，列入“不可见内部标识”子类，不要求改动但也不误判为用户品牌。
    - 上游归属与法律文本：~README.md:7~ 的 fork 自 ~herdrdev/herdr-app~ 说明、~LICENSE~、~THIRD-PARTY-NOTICES~、~licenses/~、~CHANGELOG.md~ 历史条目（Core ~torcho-debrand-herdr~ 同样排除历史规划与法务文本）。
-3. 待裁决类（在 Open Questions 门关闭前标记为 pending，不允许测试自行放行）：App 布局显示名 ~Herdr~/~Herdr 98~ 与 Win98 内部 ~Herdr 98~ 标题、欢迎页 “Coming from herdr?” 迁移口语、~Herd~ / ~cloud.herdr.dev~ 外部服务名称、Core macOS 包名与 ~$bin/herdr-core~ 软链路径。
+3. 获准的上下文豁免（2026-12-30 owner 裁决）：最小迁移说明文案（例如 “Coming from herdr?”）与上游 Apache-2.0 归属可在其精确上下文保留 herdr 字样。除技术标识白名单外，其余用户可见产品品牌必须为 Torcho；布局显示名与 Win98 标题待实现收口，但不再作为待裁决豁免。
 
 ** 双仓交叉不变量（品牌改动不能破坏运行时兼容）**
 
@@ -35,13 +35,13 @@
 
 * 依赖、等待条件与未验场景
 
-依赖与等待条件由首个 ~WAITING~ 决策门承载：
+依赖与实现边界由已关闭的 owner 决策门和下游任务承载：
 
-- owner 对 App 布局显示名（~Herdr~/~Herdr 98~）、Win98 皮肤字样、欢迎页迁移文案、~Herd~/~cloud.herdr.dev~ 给出 allowlist 裁决。
-- owner 与 Core 维护者已完成 Core 包名/路径收敛（2026-12-27 核对 ~torcho-core@f4f8cbca~）：Core 基线规格与 ~distribution/macos-Info.plist~ 均已采用 ~Torcho Core.app~（0 处 ~Herdr Core.app~、17 处 ~Torcho Core.app~），~$HOME/.local/bin/herdr-core~ 仅在缺失时创建软链且不覆盖已有文件；~torcho-debrand-herdr~ 已达 6/6 ~DONE~ 且 ~state: completed~。待双仓安装版联合核验解锁前仍需完成 App 侧 allowlist 裁决及 App ~src/core_bin.rs:193,407~ 旧路径清理。
+- Owner 已于 2026-12-30 批准最小品牌 allowlist：精确上下文中的迁移说明文案与上游 Apache-2.0 归属可保留 herdr 字样，其余用户可见品牌必须为 Torcho。
+- Core bundle 路径的唯一基线为 ~$HOME/.local/share/torcho-core/current~。待双仓安装版联合核验解锁后仍需完成 App 显示文案收口与 App Core 路径清理的实现验证。
 
 未验场景：全部用户可见 GUI 表面截图核验、Windows Installed Apps 与开始菜单项实查、macOS Info.plist 与 codesign 身份实查、Core 权限弹窗文案实查（macOS TCC 提示需在隔离测试应用或明确不触发系统授权的受控环境验证）、技术标识不变量与跨机配对不受影响验证、最终安装版联合验收。本轮均未执行。
 
 * Open Questions
 
-与 proposal.org 三项一致，特别强调：布局显示名裁决只改 UI 字符串映射（如 ~LOOKS~ 的值），不改布局 ID ~main~/~win98~ 和持久化配置键；Core bundle id ~dev.herdr.core~ 在两个方案中都保留，真正冲突的是外层显示名、活动路径与 ~$bin/herdr-core~ 软链存在性。
+Owner 裁决已关闭 allowlist 与 Core bundle 路径问题。实现仍只改 UI 字符串映射，不改布局 ID ~main~/~win98~ 和持久化配置键；技术标识、协议字符串和 mod API 保持兼容不变量。

@@ -1,0 +1,12 @@
+format_version: 2
+history:
+  - outcome: decided
+    node_id: 3f18a59e-b936-438a-819c-24655bf086f4
+    title: 裁决双仓品牌 allowlist 与 Core bundle 路径唯一基线
+    question: Owner shall approve the brand allowlist and establish the sole Core macOS bundle path baseline before implementation and final installation verification.
+    reason: App brand allowlist scope and the unique Core bundle path baseline controlled all downstream brand implementation and verification tasks.
+    resume_state: Executing
+    selected_slug: approve
+    decision_reason: "Owner approved on 2026-12-30: only minimal migration guidance copy (for example Coming from herdr?) and upstream Apache-2.0 attribution retain herdr wording in exact contexts; every other user-visible surface uses Torcho. The sole Core bundle path baseline is ~/.local/share/torcho-core/current."
+    decider: planner_or_coordinator
+    decided_at: 2026-12-30T07:20:38.300Z

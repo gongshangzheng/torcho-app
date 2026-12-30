@@ -2,9 +2,9 @@
 
 * Context
 
-基准为本仓 ~origin/master~ ~e80f974b98ce3b52df127b22cb9348af0205702a~。当前主线无 Session 执行树页面；~task_graph.open~（~src/window.rs:4243~）是 193 的任务依赖图 overlay，Core ~gpui-native-diagram-panel~ 设计了 ~web/task-graph-host~ 更名为 ~web/torcho-viewer~ 及 ~src/extensions/torcho_viewer.rs~（~torcho_viewer.open/close/status~、~native_open/native_close/native_status~），其中 WebView 覆盖 Change、全局/delta Spec 与 FSM、Task、runtime Node graph、Agent 组织（~parent_agent_uuid~）、Worktree、Group、DecisionTree 引用卡、Terminal/Machine、Roles 等视图，但全部上游任务仍为 ~TODO~。
+基准为本仓 ~origin/master~ ~e80f974b98ce3b52df127b22cb9348af0205702a~；owner 于 2026-12-30 确认 torcho-core v6 ~node.graph~ 为契约基线，App 消费者已在 ~b9d45e1~ 合入 ~src/extensions/session_graph.rs~。当前主线仍无 Session 执行树页面；~task_graph.open~（~src/window.rs:4243~）是 193 的任务依赖图 overlay，Core ~gpui-native-diagram-panel~ 的 ~web/torcho-viewer~ 载体设计仍未在 App 落地。
 
-需求方要求 Session 执行树为独立页面，因此本设计把“页面身份与入口”与“可复用宿主资源”分开：页面拥有自己的路由标识、Session 根与 worktree 范围状态；可复用 ~torcho-viewer~ 的 WebView 承载、API 通道和多视图跳转机制，但不在通用多视图列表里冒充另一项同名视图。最终挂载载体待 Open Questions 裁决，行为契约与载体无关。
+需求方要求 Session 执行树为独立页面，因此本设计把“页面身份与入口”与“可复用宿主资源”分开：页面拥有自己的路由标识、Session 根与 worktree 范围状态；可复用 ~torcho-viewer~ 的 WebView 承载、API 通道和多视图跳转机制，但不在通用多视图列表里冒充另一项同名视图。具体挂载载体由下游实现任务落地，行为契约与载体无关。
 
 术语对齐：按 Core 统一 Worktree 决策，Core 实体层没有独立 Workspace 概念，主检出也是受保护 Worktree；文中出现的 workspace 仅指 App 窗口布局或上游接口既有字段名，不作为 Core 新实体。
 
@@ -13,7 +13,7 @@
 ** 页面输入与视图模型边界
 
 - 页面打开参数：~{ sessionId, rootNodeUuid, worktreeScope, focusNodeUuid? }~。~rootNodeUuid~ 取自当前 Session 的 Core runtime 根/当前节点（默认当前 Session 根，若用户深入子节点可通过面包屑回到根）；~worktreeScope~ 默认取自宿主启动期已授权的 Session 上下文中的 worktree 标识，不以页面路径或终端名推断。
-- 数据唯一权威来源与授权投影：Core ~node.graph~ RPC（CLI 对应 ~torcho get <node_uuid> --graph~）返回按认证主体有效权限过滤后的授权节点与边投影。宿主先限定已授权 worktree scope，Core 在查询内再次执行权限过滤；App 消费该授权投影，不自行增删未授权节点、不拼接不同 worktree 快照。Core 当前契约中节点带稳定 UUID、~node_kind~、标题/摘要、~state~、~attempt~ 等字段，结果字段 ~termination_reason~/~exit_code~/~ended~ 与 ~worktree_uuid~ 目前只在 command Node 结果视图中定义；一般节点的 ~worktree_uuid~ 与非 command 节点的结果视图字段是 WAITING 门要求 Core 明确交付的契约扩展，未交付前前端不假定其存在。~spawned~ 有向边为 creator -> created，每个子节点至多一个 ~spawned~ 入边且整图无环。
+- 数据唯一权威来源与授权投影：owner 确认的 Core v6 ~node.graph~ RPC（CLI 对应 ~torcho get <node_uuid> --graph~）返回按认证主体有效权限过滤后的授权节点与边投影。宿主先限定已授权 worktree scope，Core 在查询内再次执行权限过滤；App 消费该授权投影，不自行增删未授权节点、不拼接不同 worktree 快照。v6 基线中节点带稳定 UUID、~node_kind~、标题/摘要、~state~、~attempt~ 等字段，结果字段 ~termination_reason~/~exit_code~/~ended~ 与 ~worktree_uuid~ 目前只在 command Node 结果视图中定义；一般节点的 ~worktree_uuid~ 与非 command 节点的结果视图字段是后续 Core 扩展，未交付前前端不假定其存在。~spawned~ 有向边为 creator -> created，每个子节点至多一个 ~spawned~ 入边且整图无环。
 - 前端不做业务推导：不在浏览器或页面 JS 中计算派发是否合法、是否可重试、Agent 是否可复用、权限是否授予、任务是否完成或 waves。前端仅做投影字段到图渲染模型（React Flow 或 GPUI 原生只读拓扑节点）的纯映射、视图级折叠/筛选/缩放，以及宿主转发的导航请求。
 
 ** 无悬空节点与边完整性校验
@@ -29,7 +29,7 @@
 ** 派发、复用、重试与接管的呈现语义
 
 - 派发：对应 Core ~spawned~ 边与新 ~node_kind~ 节点；不在前端根据时间戳猜测父子关系。
-- 复用：区分“Agent 身份跨轮次/运行复用”与“新建 Node/Run 执行尝试”。只有 Core 投影显式给出同一 Agent/复用关联标识时才标注“复用同一 Agent”；前端不得因终端名相同或 ~parent~ 相同把两个节点合并为一个。具体 JSON 字段待 Core 契约定稿（Open Question）。
+- 复用：区分“Agent 身份跨轮次/运行复用”与“新建 Node/Run 执行尝试”。v6 基线没有复用关联标识，前端不得标注复用，也不得因终端名相同或 ~parent~ 相同把两个节点合并为一个；后续字段必须由 Core 显式交付。
 - 重试：对应 ~retry_of~ 边，同时展示原节点与新节点各自的 ~termination_reason~，重试不覆盖原失败历史。
 - 接管/移交：按 Core 定稿的 ~handed_off_to~（或裁决后的接管关系）连接源与后继；若 Core 同时给出 ~supersedes~，按各自字面语义分别渲染，不合并成模糊“关联”线。节点详情中列出对应源/目标稳定 UUID 供核对。
 
@@ -58,10 +58,10 @@
 
 * 未验场景与等待条件
 
-全部场景未实跑。GUI 与跨 worktree 验收须在隔离 App home、隔离 Core socket/session 与合成 Node/Agent 数据上执行；最终产品事项只能在目标安装版实跑通过后关闭。外部等待条件由首个 ~WAITING~ 决策任务阻断：Core ~runtime-node-graph~（含 ~node.graph~、边类型、termination 字段、跨域授权查询）在主线实现并可用、Research ~specviz-research-graphs~ 跨图引用字段与宿主载体决策经负责人确认。
+全部场景未实跑。GUI 与跨 worktree 验收须在隔离 App home、隔离 Core socket/session 与合成 Node/Agent 数据上执行；最终产品事项只能在目标安装版实跑通过后关闭。v6 ~node.graph~ 是已确认的只读契约基线；跨 worktree、复用/接管扩展、Research 引用与宿主载体交付仍由下游实现与验收任务约束。
 
 * Open Questions
 
-- Q1 页面载体：独立 App WebView 页面复用 ~torcho-viewer~ 资源 vs ~torcho-viewer~ 内独立顶层页面路由；与 Core ~gpui-native-diagram-panel~ 中 runtime Node graph 视图的职责划分需 owner/Can 确认。
-- Q2 接管与复用字段：Core 最终 JSON 如何编码 Agent 复用关系与 takeover 边（~handed_off_to~ 还是新增类型），以及按 worktree 按需服务的发现方式。
-- Q3 ~node.graph~ 对跨 worktree 子树的返回边界：Core 是否在单响应内返回跨 worktree 授权子图，还是 App 分别查询各授权 worktree 后在视图层并列展示？契约未定前本设计规定默认单 worktree scope，跨 worktree 跳转另开目标 scope 页面，不自动合并。
+- Q1 页面载体：独立 App 页面宿主可在下游实现中复用 ~torcho-viewer~ 通道，但不得塞进任务 waves 视图；与 Core 通用 runtime Node graph 视图保持显式边界。
+- Q2 接管与复用字段：v6 基线仅消费显式 ~handed_off_to~，不推断复用；Core 后续字段交付前保持缺失语义。
+- Q3 ~node.graph~ 对跨 worktree 子树的返回边界：v6 基线默认单 worktree scope，跨 worktree 跳转另开目标 scope 页面，不自动合并。

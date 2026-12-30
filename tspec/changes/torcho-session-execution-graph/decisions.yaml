@@ -1,0 +1,12 @@
+format_version: 2
+history:
+  - outcome: decided
+    node_id: 22ef97be-af49-4cb3-aba4-b498da5ce21f
+    title: 确认 Core v6 node.graph 契约基线
+    question: Owner shall confirm the Core runtime-node-graph contract version and App consumption baseline before further Session execution-graph implementation.
+    reason: Session execution-graph implementation and acceptance needed a settled Core RPC, edge, result-view, and App consumer baseline.
+    resume_state: Executing
+    selected_slug: approve
+    decision_reason: "Owner confirmed on 2026-12-30 that torcho-core v6 node.graph is the contract baseline. The App consumes it through src/extensions/session_graph.rs, merged at b9d45e1. Fields outside that v6 baseline remain absent/fail-closed until separately delivered."
+    decider: planner_or_coordinator
+    decided_at: 2026-12-30T07:25:29.300Z

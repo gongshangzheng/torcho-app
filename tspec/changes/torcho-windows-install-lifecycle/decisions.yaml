@@ -1,0 +1,12 @@
+format_version: 2
+history:
+  - outcome: decided
+    node_id: 8f1a6ad5-2a05-4d04-a098-64c970951f74
+    title: 裁决 Windows 发布通道与无回滚生命周期策略
+    question: Owner shall settle the Windows release-channel route, pre-commit failure policy, staging ownership, and legacy-directory compatibility policy before implementation.
+    reason: Windows installer, uninstaller, update replacement, and final acceptance depended on rollback, backup, staging ownership, and release-channel contracts.
+    resume_state: Executing
+    selected_slug: approve
+    decision_reason: "Owner approved on 2026-12-30 a zero-rollback, zero-backup, zero-legacy-compatibility lifecycle. Missing uninstall.ps1 or registration preparation fails before replacing a valid prior root; only current explicitly owned staging directories are cleaned, while historical .old/.new directories are not recognized. The HERDR_APP_RELEASE enable-versus-script-only route remains an explicit downstream implementation choice."
+    decider: planner_or_coordinator
+    decided_at: 2026-12-30T07:24:38.300Z

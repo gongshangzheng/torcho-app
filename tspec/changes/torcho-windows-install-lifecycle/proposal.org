@@ -13,22 +13,22 @@
 
 * What Changes
 
-- 补齐安装器两阶段提交补偿与回滚：暂存验证完整归档结构、SHA-256、必需可执行文件与卸载脚本；~$dir -> $dir.old~ 后任一步失败恢复原 ~$dir~、保留旧快捷方式可用并抛出 ~torcho: ~ 前缀非零错误。
-- 收窄 ~.old~/~.new~/安装暂存~ 清理所有权规则，禁止裸前缀通配误删同级目录；卸载器只操作安装根与已确认归属暂存目录内的进程，任何清理失败保留可重试入口，完全卸载清理所有安装痕迹但保留 Core、运行中的 Core 终端与用户配置。
-- 裁决并统一应用内更新发布通道与文档：要么接通 ~HERDR_APP_RELEASE~ 和匹配的 ~app/latest.json~ 索引并实机验证 receipt/swap 回滚/单次重启保护/Installed Apps 版本刷新，要么明确关闭应用内更新并修正 ~README.md~ 与安装器注释。
+- 补齐安装器两阶段替换：暂存验证完整归档结构、SHA-256、必需可执行文件与卸载脚本；提交前失败清理暂存并保留原安装，提交失败明确报告残余并支持显式重试，不执行旧版回滚、不做 ~$dir.old~ 备份，也不提供历史兼容目录识别。
+- 只清理安装器或更新器创建且带唯一归属标记的当前暂存目录，禁止裸前缀通配和 ~.old~/~.new~ 历史兼容识别；卸载器只操作安装根与已确认归属暂存目录内的进程，任何清理失败保留可重试入口，完全卸载清理所有安装痕迹但保留 Core、运行中的 Core 终端与用户配置。
+- 裁决并统一应用内更新发布通道与文档：要么接通 ~HERDR_APP_RELEASE~ 和匹配的 ~app/latest.json~ 索引并实机验证 receipt 校验/无回滚替换/单次重启保护/Installed Apps 版本刷新，要么明确关闭应用内更新并修正 ~README.md~ 与安装器注释。
 - 所有 Windows 实机验收只在隔离 Windows x64 VM 与本地测试镜像源执行，使用 PowerShell 5.1 与 7 双运行时；所有任务保持 TODO，不设伪造完成。
 
 * Non-Goals
 
 - 本轮不修改安装器脚本、~src/update.rs~、打包脚本或测试，不启动 Windows、不部署、不运行安装/卸载、不访问远程发布系统。
 - 不负责 Core 自身安装包与可执行文件改名裁决（由 Core 188/195 相关 Change 处理，App 侧只验证检测到 Core 时不覆盖、不破坏现有 Core 与终端）。
-- 不把历史设计或原型（193/198）或未执行的 PowerShell 静态检查视为已交付。
+- 不把历史设计或原型（193/198）或未执行的 PowerShell 静态检查视为已交付；不做旧安装器目录兼容。
 
 * Capabilities
 
 ** New Capabilities
 
-- ~windows-install-lifecycle~：Windows x64 安装/重装升级原子提交与回滚、暂存清理归属、卸载可重试与系统痕迹清理、应用内更新通道一致性及 Core/终端/配置保护。
+- ~windows-install-lifecycle~：Windows x64 安装/重装升级无回滚替换、暂存清理归属、卸载可重试与系统痕迹清理、应用内更新通道一致性及 Core/终端/配置保护。
 
 ** Modified Capabilities
 
@@ -40,6 +40,6 @@
 
 * Open Questions
 
-- 正式包是否启用 ~HERDR_APP_RELEASE~ 应用内自动更新通道，还是 219 仅交付安装器脚本升级并明确关闭/改写 README 自动更新描述？需 owner/Can 裁决。
-- 正式归档缺少 ~uninstall.ps1~ 或 Installed Apps 注册失败时，安装器是否必须从“仅 ~Write-Warning~”改为整体失败并回滚？本设计默认正式版必须提供有效卸载入口。
-- 升级自旧安装器时，对历史无归属标记的 ~$name.old~ 与 ~$name.new~ 目录采用何种一次性兼容识别规则，才能既不误删用户目录又清理旧版残留？归属标记格式待确认。
+- 正式包是否启用 ~HERDR_APP_RELEASE~ 应用内自动更新通道，还是 219 仅交付安装器脚本升级并明确关闭/改写 README 自动更新描述？该二选一由下游路线任务执行；两条路线都必须满足无回滚、无备份与无历史兼容目录约束。
+- Owner settled the lifecycle policy on 2026-12-30: zero rollback, zero backup, and zero legacy-compatibility cleanup. A missing uninstall script or registration failure fails installation before replacing a valid prior root; no restore path is required.
+- Current staging directories carry explicit ownership metadata. Historical unmarked ~$name.old~ and ~$name.new~ directories are not recognized, cleaned, or treated as install artifacts.

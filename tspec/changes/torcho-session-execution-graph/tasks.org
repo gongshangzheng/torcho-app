@@ -2,17 +2,36 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
-* WAITING 确认 Core runtime-node-graph 可用契约与 Session 独立页载体
+* DONE 确认 Core v6 node.graph 契约基线
 :PROPERTIES:
 :ID: 22ef97be-af49-4cb3-aba4-b498da5ce21f
 :KIND: decision
 :OPTIONS: approve, revise, defer
-:REASON: Core runtime-node-graph 全部任务未完成且页面载体、接管/复用字段未定稿
+:REASON: Core runtime-node-graph 契约版本与 App 消费基线待 owner 记录
+:DRIVER: orca
 :HANDLE: core-runtime-node-graph-session
 :END:
-外部裁决门：确认 torcho-core runtime-node-graph（node.graph、边方向、按认证主体过滤的授权投影查询、跨 worktree 授权与按 worktree 服务、一般节点 worktree_uuid 归属字段或等效 Core scope 归属契约、非 command 节点结果视图字段是否扩展及明确字段名、复用/接管字段）已在主线实现并通过独立验收；owner/Can 确认独立页面与 torcho-viewer 多视图宿主（gpui-native-diagram-panel）的挂载形态；确认与 specviz-research-graphs 跨图引用字段。未满足前保持 WAITING。
+外部裁决门：owner 于 2026-12-30 确认 torcho-core v6 ~node.graph~ 为契约基线；App 经 ~src/extensions/session_graph.rs~ 消费该 RPC，消费者已在 ~b9d45e1~ 合入。该基线以外的字段扩展与页面载体交付不由此门预授确认。
 ** Criteria
-记录 Core 实现 commit 与 node.graph 契约版本、一般节点 worktree 归属与结果字段范围书面契约、owner/Can 对页面载体的书面结论及跨图引用字段版本；覆盖 Scenario: Core 投影不可用保持失败关闭、Scenario: worktree 归属缺失时不从前端猜测 和提案 Open Questions 的关闭证据。
+记录 v6 ~node.graph~ 契约版本、App 消费文件与合入 SHA、六类边方向和 command 结果字段边界；v6 未定义的归属、结果、复用字段在下游实现中保持失败关闭或不推断。
+** Evidences
+*** [PASS] 2026-12-30T07:25:51.170Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: d5a58273-0bcd-4504-b48b-754793f56311
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 474f48c9c6a9eab37822ad4d3eb8642234fc73136595fdf6630f07ebabb99ccb
+:RECORDED_AT: 2026-12-30T07:25:51.170Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
+*** Owner-confirmed v6 contract baseline
+:PROPERTIES:
+:ID: 876b2036-9a64-4db3-8489-5246740627c5
+:SLUG: owner-confirmed-v6-contract-baseline
+:END:
+decisions.yaml records approve for node 22ef97be. torcho-core v6 node.graph is the contract baseline; src/extensions/session_graph.rs consumes it and was merged at b9d45e1. Fields outside v6 remain absent or fail-closed until separately delivered.
+
 * TODO 实现 node.graph 只读客户端与无悬空快照适配层
 :PROPERTIES:
 :ID: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
@@ -27,7 +46,7 @@
 - 按 coordinator 提供的 ~queenfish~ v6 契约（~schema/hc.openrpc.json~ 与 ~crates/herdr-core/src/api/types/orchestration.rs~）定义请求参数（~node_id~、~session_uuid~、~worktree_uuid~、~caller~、~run_capability~、~run_generation~、~coordinator_token~）与响应类型（~root_node_uuids~、~selected_node_uuid~、~nodes~、~edges~、~omitted_edge_count~；~RuntimeEdge~ 保持 ~deny_unknown_fields~，六类 ~EdgeKind~）。
 - 实现 ~fetch(core, request)~（复用 ~crate::hc::Core::call("node.graph", ...)~，无状态副本）与 ~validate_snapshot~：拒绝空/重复 ~node_uuid~、空/重复 ~edge_uuid~、非空节点缺 ~root_node_uuids~、缺失根/选中节点、缺失 ~parent_node_uuids~、悬空/多父/成环 ~spawned~ 边；非 ~spawned~ 越界跨边不建占位节点并计入 ~hidden_cross_edge_count~（与 Core 返回的 ~core_omitted_edge_count~ 分开保留）；保留 ~worktree_uuid: Option<String>~ 与 ~command: Option<NodeGraphCommandView>~ 原值，不臆造归属或结果字段，不翻转跨边方向。
 - 未改动 ~task_graph_host.rs~、~task_graph.rs~、~window.rs~、~commands.rs~ 或 ~defaults/AGENTS.md~。
-- 尚未完成与待验证：本阶段未运行 Cargo（编译与单测未实跑）；~node_kind~ 与 ~state~ 暂保留为 ~String~（待对照 ~core_sm::NodeKind~ 与 ~NodeState~ 完整变体）；v6 ~node.graph~ 暂无契约版本字段与复用字段；订阅刷新、跨 worktree 预检、独立页面宿主与真实 Core/GUI/安装版验收均未实施，且上游 ~WAITING~ 门仍未关闭。
+- 尚未完成与待验证：本阶段未运行 Cargo（编译与单测未实跑）；~node_kind~ 与 ~state~ 暂保留为 ~String~（待对照 ~core_sm::NodeKind~ 与 ~NodeState~ 完整变体）；v6 ~node.graph~ 暂无复用字段；订阅刷新、跨 worktree 预检、独立页面宿主与真实 Core/GUI/安装版验收均未实施。
 * TODO 实现 Session 独立页面宿主、导航与 stale 生命周期
 :PROPERTIES:
 :ID: 48383330-08b1-4408-ac1b-033e1e03c245

@@ -6,7 +6,7 @@
 
 上游已有两份对齐目标，但都未实现完成：
 
-- torcho-core Change ~runtime-node-graph~（已合入 Core ~origin/master~ 但全部任务 ~TODO~）：定义 ~node_kind~（~root~、~task~、~prompt~、~verify~、~command~、~decision~）、只读 ~node.graph~ RPC 与 ~torcho get <node_uuid> --graph~；由 Core 派生 ~spawned~、~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~ 边。当前 Core 契约仅在 command Node 视图定义结果字段 ~termination_reason~（~succeeded~、~failed~、~timeout~、~canceled~）与 ~exit_code~（及 ~worktree_uuid~（若有））；非 command 节点的通用 ~worktree_uuid~ 与结果字段属于 App 等待门要求 Core 明确交付的扩展，App 不预推定。
+- torcho-core v6 ~node.graph~ 是 owner 于 2026-12-30 确认的契约基线；App 已在 ~b9d45e1~ 合入其最小只读消费者 ~src/extensions/session_graph.rs~。该基线定义 ~node_kind~、只读 ~node.graph~ RPC、六类边方向与 command Node 结果视图；一般节点通用 ~worktree_uuid~、非 command 结果视图和复用/接管标识仍按缺失处理，App 不预推定。
 - torcho-spec Change ~specviz-research-graphs~（当前仅在 ~design-233-research~ 工作树未跟踪草案中，~#+STATUS: draft-awaiting-owner-review~，基线提交 ~094182b160824bbe03ca05d6614ba14bb14ebc26~）：定义问题图、知识推理图和执行图三图分离，执行图复用 Core ~runtime-node-graph~，跨图跳转与折叠经授权且不在前端复制运行状态。
 
 * What Changes
@@ -15,7 +15,7 @@
 - 衔接 torcho-core ~gpui-native-diagram-panel~ 的 ~torcho-viewer~ 多视图宿主（Core 宿主 ~web/torcho-viewer~、API 前缀 ~/api/viewer/v1~、App 命令 ~torcho_viewer.open/close/status~ 与 ~torcho_viewer.native_*~）：Session 页拥有独立页面路由与入口，同时允许从 ~torcho-viewer~ 多视图导航打开同一 Session 页面，不复制 Change/Spec/FSM 视图。
 - 与 ~specviz-research-graphs~ 的问题/知识/执行三图通过显式跨图引用对齐，Session 页只负责执行投影，不重算研究结论或权限。
 - 消费 Core 按主体授权过滤后的 ~node.graph~ 投影，并明确区分当前任务图（~tasks.org~ waves）、冻结 Wiki（只读设计原则，不覆盖）、独立 Session 执行图和 Research 三图（问题、知识推理、Research 执行图）四个视图域；区分 ~spawned~ 主父链失败关闭与普通跨边越界隐藏计数。
-- 所有实现、GUI 与最终安装版验收任务保持未完成；上游 Core 投影可用性与页面宿主裁决通过 ~WAITING~ 决策节点阻断后继任务。
+- v6 契约基线以上的实现、GUI 与最终安装版验收任务保持未完成；一般节点归属、结果字段扩展、复用/接管标识、页面载体与 Research 引用交付仍由各自实现/验收任务约束。
 
 * Non-Goals
 
@@ -39,6 +39,6 @@
 
 * Open Questions
 
-- 独立页面与 ~torcho-viewer~ 宿主的组合形态：独立 App 页面路由复用 ~torcho-viewer~ 前端包，还是 ~torcho-viewer~ 中一个独立顶层页面标签（禁止塞进任务 waves 视图）？
-- 接管（takeover）在 Core 最终契约中对应 ~handed_off_to~、~supersedes~ 还是独立关系？复用 Agent 的跨 Run/跨 Node 标识在 ~node.graph~ JSON 中如何暴露？
-- Core ~runtime-node-graph~ 的按 worktree 按需服务、重启恢复和跨域授权查询最终 RPC 字段与事件名尚未实现定稿。
+- 独立页面与 ~torcho-viewer~ 宿主的组合形态仍需下游载体任务落地；禁止塞进任务 waves 视图。
+- v6 基线暂无复用标识；接管关系当前只按显式 ~handed_off_to~ 消费，Core 后续扩展字段不得由前端推断。
+- v6 基线暂未定稿跨 worktree 通用归属与按需服务字段；默认单 worktree scope，缺失归属时失败关闭。
