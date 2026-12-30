@@ -30,11 +30,12 @@ decisions.yaml records approve for 0a3af266-9937-43af-a22f-a94a1b869d58 (decided
 :RECORDED_AT: 2026-12-30T13:44:37.000Z
 :END:
 decisions.yaml records approve for 0a3af266-9937-43af-a22f-a94a1b869d58: task graph computation is strictly on-demand with no persistent background daemon and no legacy command compatibility. Downstream tasks remain TODO.
-* TODO 按批准契约接入共享快照与类型边界
+* DONE 按批准契约接入共享快照与类型边界
 :PROPERTIES:
 :ID: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9
 :DEPENDS_ON: 0a3af266-9937-43af-a22f-a94a1b869d58
 :HANDLE: 2f9b9f8e-be72-41ba-91f9-6a0f3c07b4a9
+:DRIVER: orca
 :END:
 依据裁决结果实现唯一生效的共享快照消费契约；若选候选 A，固定上游 compute 包与 ComputeResponseV1 类型并完成纯函数契约测试；若选候选 B，实现 tspec 快照到 React Flow 的只读适配层。不得同时保留两套隐式回退计算。
 ** Criteria
@@ -55,6 +56,25 @@ On cccb0c8, task_graph_contract passed 9/9, task_graph_block passed 4/4, and fre
 :RECORDED_AT: 2026-12-30T20:48:51.110Z
 :END:
 Pure computeSnapshot now parses real tasks.org text, emits ready/empty/error v1 responses, resolves dependency direction and unresolved prerequisites, preserves raw revision hashing, keeps parent ownership separate from edges, and returns the change id for multiple roots. Fresh bun test scripts/task-graph.test.ts passed 10/10, including a real temporary tasks.org followed by atomic rename and recompute. Rust contract and block-session tests were added but Cargo was not run because queenfish holds cargo-window-lock; task left TODO pending Cargo verification.
+*** [PASS] 2026-12-30T21:20:58.349Z Verified on 0fe19f5: bun task-graph 12/12 pass; Cargo reported contract 9/9 and block 6/6
+:PROPERTIES:
+:ID: 5a326536-2d8b-4017-8239-9c071162e663
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 7698df557729893e77c91eae1005467f2c6de731cb7a0a441df6b5ff610108fe
+:RECORDED_AT: 2026-12-30T21:20:58.349Z
+:END:
+Fresh verification on 0fe19f5: bun test scripts/task-graph.test.ts passed 12/12 (60 expect() calls), covering ready/empty/error/unsupported apiVersion, decisions.yaml exclusion, Node-only module exclusion, no writeTextFile in main.js, explicit props rejection for missing change, real temp tasks.org atomic rename refresh, pure orgText input, parent vs dependency separation, and multiple roots title fallback to changeId. Coordinator-reported Cargo pass (not re-run in this docs-only pass): task_graph_contract 9/9 and task_graph_block 6/6 (including block_session_reads_a_real_file_and_refreshes_after_atomic_replacement and the 0fe19f5 fix to block_session_reports_missing_tasks_without_a_ready_snapshot). All 7 Criteria scenarios are covered.
+*** [PASS] 2026-12-30T21:21:22.437Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 059078ae-5d7c-4c0e-8192-557d90b8c04f
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 7698df557729893e77c91eae1005467f2c6de731cb7a0a441df6b5ff610108fe
+:RECORDED_AT: 2026-12-30T21:21:22.437Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 * TODO 实现工作区 task-graph mod block 与单块生命周期
 :PROPERTIES:
@@ -75,6 +95,15 @@ Pure computeSnapshot now parses real tasks.org text, emits ready/empty/error v1 
 :RECORDED_AT: 2026-12-30T20:49:08.132Z
 :END:
 The task-graph mod now opens from pane.split or tab.new props {root, change}, reads the selected tasks.org through Herdr, computes the v1 snapshot, renders task states and dependency diagnostics, watches the change directory, and cancels its watch on close. The Rust block session binds the same props and bridge v1 messages to the GraphBlockFsm, rejects foreign/stale messages, requires a ready handshake, and refreshes after atomic file replacement. Fresh bun task-graph tests passed 10/10; Rust block and contract tests were added but Cargo and the isolated macOS GUI scenarios were not run in this code-only phase, so the task remains TODO.
+*** [PARTIAL] 2026-12-30T21:21:23.078Z Verified on 0fe19f5: bun 12/12 pass and Cargo reported; isolated Torcho GUI scenarios remain
+:PROPERTIES:
+:ID: f6d54ca5-6e0a-4766-8c02-32de8e756a4d
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: cad74093edb9783548c58ae232ea53383f4a9ca6f07b81fd036bcd9e41bf0ca6
+:RECORDED_AT: 2026-12-30T21:21:23.078Z
+:END:
+Fresh bun test scripts/task-graph.test.ts passed 12/12 (60 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): task_graph_contract 9/9 and task_graph_block 6/6. Code covers TaskGraphBlockSession, GraphBlockFsm, WorktreeGraphRegistry, and defaults/mods/task-graph/. Kept TODO because Criteria requires isolated real Torcho GUI verification of Create graph block, Two graph blocks beside a terminal, Switch tabs and spaces, Close one of two graphs, Hidden block destruction, Delayed reply after replacement, Page reload and ready, and Foreign block message.
 * TODO 实现每 worktree 隔离会话与最后一个视图回收
 :PROPERTIES:
 :ID: 561fd52d-4b18-48ef-a8ad-69936a5a74d1

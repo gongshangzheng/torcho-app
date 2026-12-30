@@ -76,6 +76,16 @@ Accepted by independent-verifier after independent verification.
 在 task_graph.open、torcho-viewer（若获准）和 209 React Flow/菜单动作中接入统一 Wiki 承载会话打开逻辑，遵循 wiki-host-session FSM，不复制 Wiki 渲染器、不注入私有 DOM 点击脚本；同步 defaults/AGENTS.md 与 src/SKILL.md（若新增命令）。
 ** Criteria
 覆盖 Scenario: 从任务图 overlay 进入冻结 Wiki、Scenario: 从多视图与 React Flow 入口打开同一 Wiki 承载会话，并保持旧任务图筛选/缩放/主题行为。
+** Evidences
+*** [PARTIAL] 2026-12-30T21:21:20.871Z Verified on 0fe19f5: wiki.open wiring and bun 12/12 pass; Cargo reported; GUI and torcho-viewer remain
+:PROPERTIES:
+:ID: 57d93f46-a9c1-4e49-852d-019b9ab010f4
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 4c235f7200181b02db59165c8d24fc43131414210a362c9ae99677b8f4e5a477
+:RECORDED_AT: 2026-12-30T21:21:20.871Z
+:END:
+Verified code wiring on 0fe19f5: src/commands.rs adds wiki.open, src/macos.rs adds Design Principles menu item, defaults/frame/palette/main.js lists wiki.open (source app_menu), defaults/mods/task-graph/main.js routes button click to wiki.open (source workspace_block), src/window.rs routes task_graph.open and wiki.open through TaskGraphPanel and WikiHostFsm, and defaults/AGENTS.md plus src/SKILL.md are updated. Fresh bun test scripts/task-graph.test.ts passed 12/12 (60 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): task_graph_host 11/11, webview 1/1, commands 4/4, macos 4/4, mods::render_tests 46/46. Gaps keeping TODO: no torcho-viewer caller exists in src/ or defaults/ (0 matches), and live isolated WKWebView GUI verification of both Criteria scenarios plus filter/zoom/theme retention has not been executed (aed4a267 remains TODO).
 * TODO 实现宿主层只读保护、会话失败面板与无残留回收
 :PROPERTIES:
 :ID: ad776ff2-f9a9-48a4-bf42-1d177f777e23
@@ -85,6 +95,16 @@ Accepted by independent-verifier after independent verification.
 实现会话 10s 超时、子进程早退/退出、非支持平台等宿主错误面板与重试（沿用启动期固定 core 结果），确保 App 不缓存 Wiki 正文、不放宽 CSP、关闭最后视图回收子进程与端口。
 ** Criteria
 覆盖 Scenario: tspec 服务启动超时时显示宿主错误、Scenario: 会话进程退出后不保留旧正文、Scenario: 页面不可编辑且重启 App 无离线正文副本、Scenario: 冻结页面的不可用与版本不匹配保持原样。
+** Evidences
+*** [PARTIAL] 2026-12-30T21:21:21.460Z Verified on 0fe19f5: WikiHostFsm and error panel present; Cargo reported; WKWebView GUI checks remain
+:PROPERTIES:
+:ID: b63f63d9-6361-46e5-94f6-e318aa25326f
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 4b830eb0586b35df7476aaa56ef60d8e8e735b465381565bbca669f6d8d15667
+:RECORDED_AT: 2026-12-30T21:21:21.460Z
+:END:
+Verified code on 0fe19f5: src/extensions/task_graph_host.rs enforces START_TIMEOUT=10s, 9 WikiHostFailureKind codes with hints, PageReady -> HostError without direct retry, and Closing -> Idle gated on child_reaped; src/window.rs renders native HostError panel with Retry session calling retry_wiki_host; src/extensions/webview.rs enforces loopback http://127.0.0.1:<port> URLs and non-macOS WebViewUnsupported. Coordinator-reported Cargo pass (not re-run in this docs-only pass): task_graph_host 11/11, webview 1/1, commands 4/4, macos 4/4, mods::render_tests 46/46. Gaps keeping TODO: Scenario page non-editable and no offline copy after restart and Scenario frozen page unavailable/version-mismatch unchanged require live WKWebView GUI verification (aed4a267 remains TODO).
 * TODO 在隔离 WKWebView 中执行三入口 GUI 与失败矩阵验收
 :PROPERTIES:
 :ID: aed4a267-4dd6-49f0-a10f-bde0e94a8a09

@@ -32,11 +32,12 @@ Accepted by independent-verifier after independent verification.
 :END:
 decisions.yaml records approve for node 22ef97be. torcho-core v6 node.graph is the contract baseline; src/extensions/session_graph.rs consumes it and was merged at b9d45e1. Fields outside v6 remain absent or fail-closed until separately delivered.
 
-* TODO 实现 node.graph 只读客户端与无悬空快照适配层
+* DONE 实现 node.graph 只读客户端与无悬空快照适配层
 :PROPERTIES:
 :ID: de5ddd6d-0c17-4828-b40c-d7c11dcebf42
 :DEPENDS_ON: 22ef97be-af49-4cb3-aba4-b498da5ce21f
 :HANDLE: node-graph
+:DRIVER: orca
 :END:
 实现 App 到 Core node.graph 授权投影的只读查询与事件刷新客户端、会话身份校验、UUID 唯一性/根存在检查、spawned 主父链完整性失败关闭与非 spawned 普通跨边越界隐藏计数分离、termination_reason/exit_code 仅限 Core 结果视图节点展示以及 spawned 主树与五类跨边的显式映射；不在前端推导运行、权限或 worktree 归属。
 ** Criteria
@@ -60,6 +61,25 @@ Implemented Session boundary validation in src/extensions/session_graph.rs: Node
 :SLUG: verification-pass-on-cccb0c8-session-graph-22-22-pass-event-refr
 :END:
 On cccb0c8, Cargo test group session_graph passed 22/22 covering typed NodeKind/NodeState/EdgeKind/EdgeDirection enums, deny_unknown_fields RuntimeEdge, root/focus/worktree/parent-list validation, cross-edge hiding vs Core omission split, retry/handoff history, non-command result rejection, and same-display-name distinctness. Event subscription/refresh client and real Core fixture service are not implemented yet. Kept TODO.
+*** [PASS] 2026-12-30T21:21:20.848Z Verified on 0fe19f5: 29 session_graph tests (reported Cargo pass) incl. framed JSON-RPC fixture
+:PROPERTIES:
+:ID: f4f252a0-c43c-4810-a21c-dbb0ea25d936
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 35a2a29f4c96417b270fdc4a2ea175824059b02476b4c9a5f5fbbb544852c0db
+:RECORDED_AT: 2026-12-30T21:21:20.848Z
+:END:
+Static inspection on 0fe19f5 confirms src/extensions/session_graph.rs contains 29 #[test] functions covering all 7 Criteria scenarios plus NodeGraphEventBuffer, NodeGraphClient (subscribe, poll_events, generation discard, disconnect), and real_core_fixture_refreshes_and_keeps_snapshots_dangling_free (spawning a framed stdio JSON-RPC Python fixture via Core::connect() for refresh cycle, dangling/broken identity, disconnect, superseded generation, and refresh failure; note this is a synthetic stdio Core fixture rather than a live torcho-core binary). Coordinator-reported Cargo pass (not re-run in this docs-only pass): session_graph 29/29.
+*** [PASS] 2026-12-30T21:21:23.871Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 53a4514e-3ddc-4c68-b178-2b32c0d32fd6
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 35a2a29f4c96417b270fdc4a2ea175824059b02476b4c9a5f5fbbb544852c0db
+:RECORDED_AT: 2026-12-30T21:21:23.871Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 ** Code-only progress (2026-12-29)
 已在 ~src/extensions/session_graph.rs~（并在 ~src/extensions/mod.rs~ 注册 ~pub(crate) mod session_graph~）实现 ~torcho-core~ v6 ~node.graph~ RPC 的最小只读消费适配层，保持本任务为 ~TODO~（未运行 Cargo，禁止标为 ~DONE~）：

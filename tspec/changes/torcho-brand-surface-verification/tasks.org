@@ -99,6 +99,15 @@ Read-only inspection of torcho-core origin/master b37aade9 (2026-12-30T18:14:09+
 :SLUG: verification-pass-on-cccb0c8-app-side-brand-audit-6-6-and-test-d
 :END:
 On cccb0c8, brand-audit passed 6/6 (fresh bun test and bun scripts/brand-audit.ts exit 0) and test_distribution.py passed 17/17. torcho-core stale herdr-app references reported at b37aade9 and Windows/installed metadata runtime checks remain pending. Kept TODO.
+*** [PARTIAL] 2026-12-30T21:21:22.150Z Verified on 0fe19f5: brand-audit 6/6, CLI exit 0, test_distribution 19/19; Core parity remains
+:PROPERTIES:
+:ID: 8bdc86c4-6ccd-47f7-8a5b-c363fb91afd3
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 54482ed0b0d90839d31e118dcf0d5456891d4dbc356e77e5979e65fd372b6377
+:RECORDED_AT: 2026-12-30T21:21:22.150Z
+:END:
+Fresh verification on 0fe19f5: bun test scripts/brand-audit.test.ts passed 6/6 (76 expect() calls), bun scripts/brand-audit.ts exited 0 with zero violations and zero pending items, and python3 -m unittest scripts.test_distribution passed 19/19 (41.861s). App-side static metadata and doc audits pass (including scripts/install-macos, scripts/package, docs/security.md, README.md, distribution/install.sh, install.ps1, uninstall.ps1). Kept TODO because torcho-core stale herdr-app references reported at b37aade9 were not re-verified in this single-repo pass and packaged/installed Windows and macOS metadata runtime checks remain pending.
 
 * TODO 在双仓最终安装产物上执行 GUI、CLI 与系统项品牌实走查
 :PROPERTIES:
