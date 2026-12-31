@@ -13138,9 +13138,9 @@ export default class Probe extends View { render() { return div().child("probe")
         view.read_with(cx, |this, _| {
             assert_eq!(this.model.active.as_deref(), Some("s2"));
             assert_eq!(this.model.focused_pane().as_deref(), Some("pb"));
+            let pane = this.model.pane_of(&address).expect("the down split landed in a pane");
             let root = &this.model.tab("a").unwrap().root;
-            assert_eq!(root.parent_of(&address).and_then(|parent| parent.axis()), Some(crate::layout::Axis::Column));
-            assert!(this.model.pane_of(&address).is_some(), "the down split landed under its target");
+            assert_eq!(root.parent_of(&pane).and_then(|parent| parent.axis()), Some(crate::layout::Axis::Column));
         });
     }
 
@@ -13415,7 +13415,7 @@ export default class Probe extends View { render() { return div().child("probe")
 
         let error = super::run_following_folder(home, true, None, |cwd| run(cwd, &["sleep", "30"]))
             .expect_err("a holder timeout is reported");
-        assert!(error.to_string().contains("the holder did not answer"), "{error:#}");
+        assert!(super::format_launch_error(&error).contains("terminal.run: the holder did not answer"), "{error:#}");
         assert_eq!(fixture.runs(), 7, "a holder timeout is not retried in another directory");
         assert_eq!(fixture.kills(), 0);
     }
