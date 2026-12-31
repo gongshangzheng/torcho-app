@@ -30,11 +30,12 @@ decisions.yaml records approve for 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c (decided
 :RECORDED_AT: 2026-12-30T13:44:37.000Z
 :END:
 decisions.yaml records approve for 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c: remove upstream Can/owner approval blocker and finalize/accept directly inside our own torcho-core and torcho-app repos. Downstream tasks remain TODO.
-* TODO 在 src/hc.rs 区分 NoReply/超时类型与按 attempt 标签只读对账
+* DONE 在 src/hc.rs 区分 NoReply/超时类型与按 attempt 标签只读对账
 :PROPERTIES:
 :ID: 1f9e9a41-a43a-4a22-af48-3175225868a8
 :DEPENDS_ON: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
 :HANDLE: src-hc-rs-no-reply-attempt
+:DRIVER: orca
 :END:
 实现类型化无回复/超时错误（不用消息子串比较），把 Core 启动请求结果 coreRequestResult（含 timeout/unknown）作为不可变字段保存，后续对账只写 appObservation，绝不把 timeout 重算为 launched；支持带超时的 terminal.run 与按唯一 herdr.launch attempt 标签只读查询 terminal.list（同时识别 live 与刚 finished 记录），设计宽限窗口内的事件+查询对账，绝不重新发送 terminal.run。
 ** Criteria
@@ -46,6 +47,25 @@ decisions.yaml records approve for 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c: remove 
 :SLUG: verification-pass-on-cccb0c8-terminal-launch-2-2-pass-hc-window
 :END:
 On cccb0c8, terminal_launch passed 2/2 (matching terminal_launch_completes_without_holding_up_the_window and delayed_terminal_launch). src/hc.rs tests call_timeout_distinguishes_timeout_and_disconnected_and_ignores_late_reply, find_launch_reads_live_finished_and_duplicates_without_rerunning, and launch_error_classification_uses_structured_fields_not_substrings were not in the 6 Cargo test groups run, and no real Core socket delayed-spawn fixture exists yet. Kept TODO.
+*** [PASS] 2026-12-31T02:20:47.655Z Verified on eabab5a: 7c87076 structured errors, all:true, retry, unique attempts; Cargo reported 217/217
+:PROPERTIES:
+:ID: 18600950-1fd0-49f2-a178-812d0da0e3fc
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: a0603cea4bf91e7a38e33e382aa5c6780fc93a863810dfbaa419b462c623034e
+:RECORDED_AT: 2026-12-31T02:20:47.655Z
+:END:
+Verified on eabab5a (includes 7c87076): src/hc.rs is_timeout and no_reply classify structured RpcError outcome/kind (not message substrings); Core::find_launch sends all=true and omits null on; launch_outcome_within retries transient terminal.list errors inside the grace window; next_launch_attempt adds PID plus timestamp nonce for uniqueness across restarts. Confirmed test coverage in src/hc.rs (call_timeout_distinguishes_timeout_and_disconnected_and_ignores_late_reply using framed test_core pipe/thread pair, find_launch_reads_live_finished_and_duplicates_without_rerunning, launch_error_classification_uses_structured_fields_not_substrings) and src/window.rs (late_spawn_and_fast_exit_reconcile_within_grace_without_rerun, launch_reconciliation_survives_a_transient_list_error, launch_attempt_ids_stay_unique_for_one_pane, launch_attempt_fsm_preserves_core_result_across_all_transitions). Note: with_test_rpc is an in-process RPC dispatcher while test_core is a framed pipe/thread pair; live torcho-core subprocess matrix belongs to downstream a0d335ec. Coordinator-reported Cargo pass (not re-run in this docs-only pass): hc::tests 17/17 (1 ignored), window::tests 165/165, mods::tests 35/35 (217/217, 0 failed).
+*** [PASS] 2026-12-31T02:20:51.099Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: c6b69d8e-0923-402c-8d7b-ebe4810f215e
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: a0603cea4bf91e7a38e33e382aa5c6780fc93a863810dfbaa419b462c623034e
+:RECORDED_AT: 2026-12-31T02:20:51.099Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 * TODO 重构 start_launch/commit_launch 为单次 complete_launch 并保护未落位进程
 :PROPERTIES:
@@ -63,6 +83,15 @@ On cccb0c8, terminal_launch passed 2/2 (matching terminal_launch_completes_witho
 :SLUG: verification-pass-on-cccb0c8-launch-attempt-fsm-and-reconnect-te
 :END:
 On cccb0c8, src/window.rs contains complete_launch and launch_attempt_fsm_preserves_core_result_across_all_transitions plus launch_reconnect, but those tests were not in the 6 Cargo test groups run and isolated Core integration tests for all required scenarios remain pending. Kept TODO.
+*** [PARTIAL] 2026-12-31T02:21:00.796Z Verified on eabab5a: complete_launch payload fixes and FSM tests; missing doc/unreachable window tests remain
+:PROPERTIES:
+:ID: 50718b65-d85e-4c3f-9d00-9f704c8b312e
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 80c57a44e441ae59121d9965375dc5ef76f56ff013019d5ec2fd8544d030ef3c
+:RECORDED_AT: 2026-12-31T02:21:00.796Z
+:END:
+Verified on eabab5a (includes 7c87076): complete_launch now preserves coreRequestResult, appObservation, state, terminal, attempt, and optional cwd across generation/draining, pre-spawn failure, StartedButTargetUnavailable, and ObservationUnplaceable without killing started terminals. Coordinator-reported Cargo pass (not re-run in this docs-only pass): hc::tests 17/17 (1 ignored), window::tests 165/165, mods::tests 35/35 (217/217, 0 failed). Kept TODO because: (1) no window::tests test exercises require_document returning Err inside complete_launch (Scenario metadata or document temporarily missing preserves started terminal); (2) no window::tests test asserts complete_launch separates remote-unreachable from request-unknown diagnostics or view-switch non-focus-stealing; (3) isolated real Core matrix assertions remain pending (downstream a0d335ec).
 
 * TODO 运行隔离真实 Core 的启动故障矩阵集成测试
 :PROPERTIES:

@@ -42,11 +42,12 @@ Recorded approve decision in decisions.yaml (node_id 3411c4bd-91b4-42a0-a77b-55c
 :RECORDER: coordinator
 :END:
 Accepted by coordinator after independent verification.
-* TODO 发布 live 与 finished Core 终端并保持 live-only attach 集合
+* DONE 发布 live 与 finished Core 终端并保持 live-only attach 集合
 :PROPERTIES:
 :ID: d1b5bf4d-4efd-48ca-80a1-87598df31837
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d
 :HANDLE: live-finished-core-live-only-attach
+:DRIVER: orca
 :END:
 按候选 57c019f 更新 src/hc.rs（listed/listed_for/normalized）、src/window.rs（订阅循环使用 listed_for，terminals_listed 中 self.live 仅收 state == live）和 src/mods.rs（terminal_address 严格只放行 state == live）。补真实事件流测试：finished 保留旧 status 字段时 listed_for 与 self.live 分离、removed 清理、missed 全量替换、本地与远端机器前缀 parent 规范化。
 ** Criteria
@@ -76,6 +77,25 @@ Production code for d1b5bf4d was already landed in src/hc.rs (listed/listed_for/
 :SLUG: verification-pass-on-cccb0c8-2-2-targeted-cargo-tests-passed-mod
 :END:
 On cccb0c8, finished_terminals_reach_mods_without_becoming_attachable (1/1) and subagent_visibility_lifecycle_and_expired_finished_removal (1/1) passed. However, src/mods.rs terminal_links_resolve_live_addresses_only (covering missing state field t8 and empty state) and src/hc.rs finished_children_stay_under_their_parent_with_normalized_addresses were not included in the 6 Cargo test groups run on cccb0c8. Kept TODO until those tests are executed in Cargo.
+*** [PASS] 2026-12-31T02:20:47.663Z Verified on eabab5a: accb4ed tests added, bun 60/60 pass, Cargo reported 217/217
+:PROPERTIES:
+:ID: 7337f03d-68b5-4df5-813e-947a35abaa98
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: e2b92a1206e7c01f84f668aeabce982b8f813a9e2acaf10f79c25cc1f7deb84d
+:RECORDED_AT: 2026-12-31T02:20:47.663Z
+:END:
+Verified on eabab5a (includes accb4ed): src/window.rs now asserts empty state (t6) and missing state (t7) are excluded from this.live and crate::mods::terminal_address, terminal.peek and terminal.kill reject finished local (t3) and remote (beta/t3) children with no overlay opened, removed drops expired finished beta/t3 while keeping t1 and beta/t4, and missed replaces published snapshot atomically with t9. Fresh bun test scripts/sheet-side-roles.test.ts scripts/agents.test.ts passed 60/60 (669 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): hc::tests 17/17 (1 ignored), window::tests 165/165, mods::tests 35/35 (217/217, 0 failed). All Criteria scenarios and FSM transitions are covered.
+*** [PASS] 2026-12-31T02:20:51.047Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: e0f33fa5-2955-4f89-9c6f-79d926098127
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: e2b92a1206e7c01f84f668aeabce982b8f813a9e2acaf10f79c25cc1f7deb84d
+:RECORDED_AT: 2026-12-31T02:20:51.047Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 
 * TODO 在 sheet-side-roles 渲染结束 helper 并修正残留 status 聚合漏判
