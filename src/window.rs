@@ -9839,15 +9839,21 @@ export default class TestSettings extends Settings {
                 {"address": "t1", "state": "live", "status": null, "argv": [], "labels": {}},
                 {"address": "t3", "state": "live", "status": {"state": "working"}, "argv": [], "parent": "t1", "labels": {}},
                 {"address": "t4", "state": null, "status": null, "argv": [], "labels": {}},
-                {"address": "t5", "state": 1, "status": null, "argv": [], "labels": {}}
+                {"address": "t5", "state": 1, "status": null, "argv": [], "labels": {}},
+                {"address": "t6", "state": "", "status": null, "argv": [], "labels": {}},
+                {"address": "t7", "status": null, "argv": [], "labels": {}}
             ]}), window, cx);
             assert!(this.live.contains_key("t1"));
             assert!(this.live.contains_key("t3"));
             assert!(!this.live.contains_key("t4"), "null state is not attachable");
             assert!(!this.live.contains_key("t5"), "non-string state is not attachable");
+            assert!(!this.live.contains_key("t6"), "empty state is not attachable");
+            assert!(!this.live.contains_key("t7"), "missing state is not attachable");
             assert_eq!(crate::mods::terminal_address("t3", "t9").as_deref(), Some("t3"));
             assert_eq!(crate::mods::terminal_address("t4", "t9"), None, "null state is not a link target");
             assert_eq!(crate::mods::terminal_address("t5", "t9"), None, "non-string state is not a link target");
+            assert_eq!(crate::mods::terminal_address("t6", "t9"), None, "empty state is not a link target");
+            assert_eq!(crate::mods::terminal_address("t7", "t9"), None, "missing state is not a link target");
 
             this.terminals_listed(json!({"terminals": [
                 {"address": "t1", "state": "live", "status": null, "argv": [], "labels": {}},
@@ -9865,6 +9871,17 @@ export default class TestSettings extends Settings {
             assert_eq!(published[1]["report"]["state"], "working", "mods keep the raw status report for a finished terminal");
             assert_eq!(crate::mods::terminal_address("t3", "t9"), None, "finished addresses are not link targets");
             assert_eq!(crate::mods::terminal_address("t1", "t9").as_deref(), Some("t1"));
+            assert_eq!(
+                this.run_as("terminal.peek", json!({"terminal": "t3"}), false, window, cx)["error"],
+                r#"no running terminal "t3""#,
+                "terminal.peek rejects finished terminals"
+            );
+            assert!(!this.overlays.iter().any(|o| o.id == "terminal-peek"), "rejected peek opens no overlay");
+            assert_eq!(
+                this.run_as("terminal.kill", json!({"terminal": "t3"}), false, window, cx)["error"],
+                r#"no running terminal "t3""#,
+                "terminal.kill rejects finished terminals"
+            );
 
             this.terminals_listed(json!({"terminals": [
                 {"address": "t1", "state": "live", "status": null, "argv": [], "labels": {}}
@@ -9888,8 +9905,8 @@ export default class TestSettings extends Settings {
                 "params": {"seq": seq, "type": "finished", "terminal": terminal,
                     "data": {"reason": "exited", "exit_code": 0, "signal": null, "finished_ms": 1}}
             }));
-            lines.push(finished(2, "beta/t3").as_bytes());
-            lines.push(finished(3, "beta/t4").as_bytes());
+            assert!(lines.push(finished(2, "beta/t3").as_bytes()).terminals);
+            assert!(lines.push(finished(3, "beta/t4").as_bytes()).terminals);
             let live = lines.live_for(&hello, &machines);
             let live_states: Vec<(&str, &str)> = live["terminals"].as_array().unwrap().iter()
                 .map(|t| (t["address"].as_str().unwrap(), t["state"].as_str().unwrap())).collect();
@@ -9910,6 +9927,52 @@ export default class TestSettings extends Settings {
             assert!(!this.live.contains_key("beta/t4"));
             assert_eq!(crate::mods::terminal_address("beta/t3", "t1"), None, "finished children are not link targets");
             assert_eq!(crate::mods::terminal_address("t1", "t9").as_deref(), Some("t1"));
+            assert_eq!(
+                this.run_as("terminal.peek", json!({"terminal": "beta/t3"}), false, window, cx)["error"],
+                r#"no running terminal "beta/t3""#,
+                "terminal.peek rejects remote finished children"
+            );
+            assert!(!this.overlays.iter().any(|o| o.id == "terminal-peek"), "rejected remote peek opens no overlay");
+            assert_eq!(
+                this.run_as("terminal.kill", json!({"terminal": "beta/t3"}), false, window, cx)["error"],
+                r#"no running terminal "beta/t3""#,
+                "terminal.kill rejects remote finished children"
+            );
+
+            let removed = format!("{}\n", json!({
+                "method": "event",
+                "params": {"seq": 4, "type": "removed", "terminal": "beta/t3", "data": {}}
+            }));
+            assert!(lines.push(removed.as_bytes()).terminals);
+            this.terminals_listed(lines.listed_for(&hello, &machines), window, cx);
+            let after_stream_remove = crate::mods::published_terminals();
+            let after_stream_states: Vec<(&str, &str)> = after_stream_remove.as_array().unwrap().iter()
+                .map(|t| (t["address"].as_str().unwrap(), t["state"].as_str().unwrap())).collect();
+            assert_eq!(after_stream_states, [("t1", "live"), ("beta/t4", "finished")],
+                "removed event drops expired finished child from published snapshot");
+            assert!(this.live.contains_key("t1"));
+            assert!(!this.live.contains_key("beta/t3"));
+            assert!(!this.live.contains_key("beta/t4"));
+
+            let missed = format!("{}\n", json!({
+                "method": "missed",
+                "params": {"seq": 10, "terminals": [
+                    {"address": "t9", "state": "live", "status": null, "argv": [], "labels": {}}
+                ]}
+            }));
+            let resync = lines.push(missed.as_bytes());
+            assert!(resync.terminals && resync.docs);
+            this.terminals_listed(lines.listed_for(&hello, &machines), window, cx);
+            let after_missed = crate::mods::published_terminals();
+            let after_missed_states: Vec<(&str, &str)> = after_missed.as_array().unwrap().iter()
+                .map(|t| (t["address"].as_str().unwrap(), t["state"].as_str().unwrap())).collect();
+            assert_eq!(after_missed_states, [("t9", "live")],
+                "missed event replaces published snapshot atomically");
+            assert!(this.live.contains_key("t9"));
+            assert!(!this.live.contains_key("t1"));
+            assert!(!this.live.contains_key("beta/t4"));
+            assert_eq!(crate::mods::terminal_address("t1", "t9"), None);
+            assert_eq!(crate::mods::terminal_address("t9", "t1").as_deref(), Some("t9"));
         }));
     }
 
