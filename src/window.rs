@@ -8856,6 +8856,149 @@ mod tests {
         std::env::var("HERDR_TEST_WINDOW").as_deref() == Ok(name)
     }
 
+    #[cfg(unix)]
+    fn fault_core_bin() -> std::path::PathBuf {
+        let bin = std::env::var_os("HC_TEST_CORE")
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| crate::core_bin::find(None))
+            .expect("set HC_TEST_CORE or install herdr-core before running the real-core launch matrix");
+        assert!(crate::core_bin::version(&bin).is_some(), "{} is not herdr-core", bin.display());
+        bin
+    }
+
+    #[cfg(unix)]
+    fn real_core_in_own_process(name: &str) {
+        let bin = fault_core_bin();
+        let pid = std::process::id();
+        let root = crate::test_tmp().join(format!("herdr-real-core-{name}-{pid}"));
+        let state = root.join("state");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&state).unwrap();
+        let session = format!("test-encantado-{name}-{pid}");
+        let bin_env = bin.to_string_lossy().into_owned();
+        let state_env = state.to_string_lossy().into_owned();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            in_own_process_with(name, &[
+                ("HC_SESSION", session.as_str()),
+                ("XDG_STATE_HOME", state_env.as_str()),
+                ("HC_TEST_CORE", bin_env.as_str()),
+            ]);
+        }));
+        let _ = crate::spawn::command(&bin)
+            .args(["server", "stop"])
+            .env("HC_SESSION", &session)
+            .env("XDG_STATE_HOME", &state_env)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        let _ = std::fs::remove_dir_all(&root);
+        if let Err(payload) = result { std::panic::resume_unwind(payload); }
+    }
+
+    #[cfg(unix)]
+    struct FaultCore {
+        core: std::sync::Arc<crate::hc::Core>,
+        real_bin: std::path::PathBuf,
+        root: std::path::PathBuf,
+        log: std::path::PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl FaultCore {
+        fn start(runs: serde_json::Value) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+
+            let real_bin = fault_core_bin();
+            let pid = std::process::id();
+            let root = crate::test_tmp().join(format!("herdr-real-core-proxy-{pid}"));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let proxy = root.join("proxy.py");
+            std::fs::write(&proxy, include_str!("../tests/fixtures/launch-fault-core/proxy.py")).unwrap();
+            let log = root.join("requests.jsonl");
+            let config = root.join("scenario.json");
+            std::fs::write(&config, serde_json::json!({
+                "runs": runs,
+                "log": log.to_string_lossy(),
+            }).to_string()).unwrap();
+            let launcher = root.join("hc");
+            let quote = |path: &std::path::Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+            std::fs::write(&launcher, format!(
+                "#!/bin/sh\nexec python3 {} {}\n",
+                quote(&proxy),
+                quote(&config),
+            )).unwrap();
+            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::core_bin::use_core(launcher);
+            let core = crate::hc::Core::connect().expect("connect to the isolated real core");
+            Self { core, real_bin, root, log }
+        }
+
+        fn requests(&self) -> Vec<serde_json::Value> {
+            let Ok(text) = std::fs::read_to_string(&self.log) else { return Vec::new() };
+            text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+        }
+
+        fn runs(&self) -> usize {
+            self.requests().iter().filter(|request| request["method"] == "terminal.run").count()
+        }
+
+        fn forwarded_runs(&self) -> usize {
+            self.requests().iter().filter(|request| request["method"] == "terminal.run" && request["forward"] == true).count()
+        }
+
+        fn kills(&self) -> usize {
+            self.requests().iter().filter(|request| request["method"] == "terminal.kill").count()
+        }
+
+        fn record(&self, address: &str) -> serde_json::Value {
+            let listed = self.core.call("terminal.list", serde_json::json!({"all": true})).unwrap();
+            listed["terminals"].as_array().into_iter().flatten()
+                .find(|terminal| terminal["address"] == address)
+                .cloned()
+                .unwrap_or_else(|| panic!("the real core did not list {address}: {listed}"))
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for FaultCore {
+        fn drop(&mut self) {
+            if let Ok(listed) = self.core.call_timeout("terminal.list", serde_json::json!({"all": true}), std::time::Duration::from_secs(2)) {
+                for address in listed["terminals"].as_array().into_iter().flatten().filter_map(|terminal| terminal["address"].as_str()) {
+                    let _ = self.core.call_timeout("terminal.kill", serde_json::json!({"terminal": address}), std::time::Duration::from_secs(2));
+                }
+            }
+            let _ = crate::spawn::command(&self.real_bin)
+                .args(["server", "stop"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[cfg(unix)]
+    fn wait_launch(
+        result: &std::sync::mpsc::Receiver<serde_json::Value>,
+        cx: &mut gpui::VisualTestContext,
+        timeout: std::time::Duration,
+    ) -> serde_json::Value {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            cx.run_until_parked();
+            match result.try_recv() {
+                Ok(reply) => return reply,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => panic!("the launch reply channel closed"),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!("the launch did not finish within {timeout:?}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     /// The window on a core that's never there (`hc::offline`), showing
     /// `layout` with `mod_name` (its `main.js`) in the home, past the first-run
     /// welcome (it lists machines through the core). No other mods: the
@@ -12846,5 +12989,206 @@ export default class Probe extends View { render() { return div().child("probe")
             "the next listing places it by its labels"
         );
         assert!(view.read_with(cx, |this, _| this.pending_launches.is_empty()), "the launch is no longer pending");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
+    fn real_core_late_spawn_reconciles_once() {
+        real_core_in_own_process("real_core_late_spawn");
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn real_core_late_spawn(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("real_core_late_spawn") { return; }
+        let fixture = FaultCore::start(json!([
+            {
+                "error": {"message": "fault fixture: terminal.run reply withheld", "data": {"kind": "timeout", "outcome": "timeout"}},
+                "delay_ms": 300,
+                "forward": true
+            }
+        ]));
+        let folder = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let result = view.update_in(cx, |this, window, cx| {
+            this.core = fixture.core.clone();
+            this.documents.entry(String::new()).or_default().available = true;
+            let (reply, result) = std::sync::mpsc::channel();
+            this.handle(super::Request::Control {
+                cmd: json!({"do":"space.new","args":{"name":"late","folder":folder.clone(),"argv":["sleep","30"],"focus":true}}),
+                reply,
+            }, window, cx);
+            result
+        });
+        let reply = wait_launch(&result, cx, std::time::Duration::from_secs(20));
+        assert_eq!(reply["coreRequestResult"], "timeout");
+        assert_eq!(reply["appObservation"], "placed");
+        let address = reply["terminal"].as_str().expect("the reconciled terminal has an address").to_owned();
+        assert_eq!(fixture.runs(), 1, "the app sent terminal.run once");
+        assert_eq!(fixture.forwarded_runs(), 1, "Core still started the terminal");
+        assert_eq!(fixture.kills(), 0, "a reconciled launch is never killed");
+        assert_eq!(fixture.record(&address)["state"], "live");
+        let cwd = view.read_with(cx, |this, _| this.cwds.get(&address).cloned());
+        assert_eq!(cwd.as_deref(), Some(folder.as_str()), "the placed terminal keeps Core's cwd");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
+    fn real_core_view_switch_keeps_the_launch_unfocused() {
+        real_core_in_own_process("real_core_view_switch");
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn real_core_view_switch(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("real_core_view_switch") { return; }
+        let fixture = FaultCore::start(json!([
+            {
+                "error": {"message": "fault fixture: terminal.run reply withheld", "data": {"kind": "timeout", "outcome": "timeout"}},
+                "delay_ms": 300,
+                "forward": true
+            }
+        ]));
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let result = view.update_in(cx, |this, window, cx| {
+            this.core = fixture.core.clone();
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "ta"));
+            this.model.add_space("s2", "two", "", crate::model::Tab::new("b", "b", "pb", "tb"));
+            assert_eq!(this.run_as("space.select", json!({"id":"s1"}), false, window, cx), json!({"ok":true}));
+            assert!(this.model.focus_pane("pa"));
+            this.track_launch_view();
+            let (reply, result) = std::sync::mpsc::channel();
+            this.handle(super::Request::Control {
+                cmd: json!({"do":"pane.split","args":{"pane":"pa","direction":"right","argv":["sleep","30"]}}),
+                reply,
+            }, window, cx);
+            assert_eq!(this.run_as("space.select", json!({"id":"s2"}), false, window, cx), json!({"ok":true}));
+            this.track_launch_view();
+            assert!(this.model.focus_pane("pb"));
+            result
+        });
+        let reply = wait_launch(&result, cx, std::time::Duration::from_secs(20));
+        let address = reply["terminal"].as_str().expect("the split terminal has an address").to_owned();
+        assert_eq!(reply["coreRequestResult"], "timeout");
+        assert_eq!(reply["appObservation"], "placed");
+        assert_eq!(fixture.runs(), 1, "the app sent terminal.run once");
+        assert_eq!(fixture.kills(), 0, "view switches never kill a launched terminal");
+        assert_eq!(fixture.record(&address)["state"], "live");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.model.active.as_deref(), Some("s2"));
+            assert_eq!(this.model.focused_pane().as_deref(), Some("pb"));
+            assert_eq!(this.model.tab("a").unwrap().root.panes().len(), 2);
+            assert!(this.model.pane_of(&address).is_some(), "the split landed in its original tab");
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
+    fn real_core_closed_target_keeps_the_terminal_alive() {
+        real_core_in_own_process("real_core_closed_target");
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn real_core_closed_target(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("real_core_closed_target") { return; }
+        let fixture = FaultCore::start(json!([
+            {
+                "error": {"message": "fault fixture: terminal.run reply withheld", "data": {"kind": "timeout", "outcome": "timeout"}},
+                "delay_ms": 300,
+                "forward": true
+            }
+        ]));
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let result = view.update_in(cx, |this, window, cx| {
+            this.core = fixture.core.clone();
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "ta"));
+            assert_eq!(this.run_as("space.select", json!({"id":"s1"}), false, window, cx), json!({"ok":true}));
+            assert!(this.model.focus_pane("pa"));
+            let (reply, result) = std::sync::mpsc::channel();
+            this.handle(super::Request::Control {
+                cmd: json!({"do":"pane.split","args":{"pane":"pa","direction":"right","argv":["sleep","30"]}}),
+                reply,
+            }, window, cx);
+            this.model.remove_pane("pa");
+            result
+        });
+        let reply = wait_launch(&result, cx, std::time::Duration::from_secs(20));
+        let address = reply["terminal"].as_str().expect("the unplaced terminal has an address").to_owned();
+        let error = reply["error"].as_str().expect("the placement failed");
+        assert!(error.contains("target pane changed during launch"), "{error}");
+        let still_running = format!("terminal {address} is still running");
+        assert!(error.contains(&still_running), "{error}");
+        assert_eq!(reply["coreRequestResult"], "timeout");
+        assert_eq!(reply["appObservation"], "unplaced");
+        assert_eq!(fixture.runs(), 1, "the app sent terminal.run once");
+        assert_eq!(fixture.kills(), 0, "a closed target never kills a started terminal");
+        assert_eq!(fixture.record(&address)["state"], "live");
+        assert!(view.read_with(cx, |this, _| this.model.pane_of(&address).is_none()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
+    fn real_core_launch_failure_rules() {
+        real_core_in_own_process("real_core_launch_failure_matrix");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_core_launch_failure_matrix() {
+        if !running_alone("real_core_launch_failure_matrix") { return; }
+        use serde_json::json;
+        let fixture = FaultCore::start(json!([
+            {"error": {"message": "fault fixture: folder missing", "data": {"kind": "cwd_not_found"}}, "forward": false},
+            {"error": {"message": "fault fixture: folder missing", "data": {"kind": "cwd_not_found"}}, "forward": false},
+            {"forward": true},
+            {"error": {"message": "fault fixture: program missing", "data": {"kind": "spawn_failed", "failure_stage": "program"}}, "forward": false},
+            {"error": {"message": "fault fixture: interrupted", "data": {"kind": "interrupted", "os_error": 4}}, "forward": false},
+            {"error": {"message": "fault fixture: remote unreachable", "data": {"kind": "unreachable", "process_created": false}}, "forward": false}
+        ]));
+        let home = crate::mods::home().to_string_lossy().into_owned();
+        std::fs::create_dir_all(&home).unwrap();
+        let missing = crate::test_tmp().join(format!("herdr-real-core-missing-{}", std::process::id()));
+        let missing = missing.to_string_lossy().into_owned();
+        let core = fixture.core.clone();
+        let run = |cwd: Option<String>, argv: &[&str]| -> anyhow::Result<String> {
+            core.run(argv.iter().map(|arg| (*arg).to_owned()).collect(), cwd, json!({}), None, None, json!({}))
+        };
+
+        let error = super::run_following_folder(missing.clone(), false, None, |cwd| run(cwd, &["sleep", "30"]))
+            .expect_err("an explicit missing folder is reported");
+        assert!(crate::hc::is_pre_spawn_cwd_error(&error), "{error:#}");
+        assert_eq!(fixture.runs(), 1, "an explicit folder is never retried");
+
+        let (address, cwd) = super::run_following_folder(missing, true, None, |cwd| run(cwd, &["sleep", "30"]))
+            .expect("an inherited missing folder falls back to home");
+        assert_eq!(cwd, home);
+        assert_eq!(fixture.runs(), 3, "the inherited folder was retried exactly once");
+        assert_eq!(fixture.record(&address)["state"], "live");
+
+        let error = super::run_following_folder(home.clone(), true, None, |cwd| run(cwd, &["encantado-program-that-does-not-exist"]))
+            .expect_err("a missing program is reported");
+        assert_eq!(super::format_launch_error(&error), format!("program missing (no directory retry): {error:#}"));
+        assert_eq!(fixture.runs(), 4, "a missing program is not retried in home");
+
+        let error = super::run_following_folder(home.clone(), true, None, |cwd| run(cwd, &["sleep", "30"]))
+            .expect_err("an interrupted spawn is reported");
+        assert!(super::format_launch_error(&error).contains("interrupted while starting terminal (no directory retry)"), "{error:#}");
+        assert_eq!(fixture.runs(), 5, "EINTR is not retried in another directory");
+
+        let error = super::run_following_folder(home, true, None, |cwd| run(cwd, &["sleep", "30"]))
+            .expect_err("an unreachable machine is reported");
+        assert!(super::format_launch_error(&error).contains("remote machine unreachable (terminal not started)"), "{error:#}");
+        assert_eq!(fixture.runs(), 6, "an unreachable machine is not retried in another directory");
+        assert_eq!(fixture.kills(), 0);
     }
 }
