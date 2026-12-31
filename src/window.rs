@@ -497,8 +497,15 @@ struct TerminalLaunch {
 }
 
 fn next_launch_attempt(pane: &str) -> String {
+    // Pane ids survive a restart; the process nonce keeps a new attempt from
+    // matching a terminal left behind by an older attempt on the same pane.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    format!("{pane}-a{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    static NONCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let nonce = NONCE.get_or_init(|| {
+        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        format!("{}-{nanos:x}", std::process::id())
+    });
+    format!("{pane}-a{nonce}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
 const LAUNCH_RECONCILE_GRACE: Duration = Duration::from_secs(5);
@@ -3251,7 +3258,18 @@ impl AppWindow {
         // started still runs, and the next listing adopts it by its `herdr.space`
         // label. Killing it would end a program the person asked for.
         if generation != self.core_generation || self.draining {
-            return (false, json!({ "error": "the core connection changed during launch" }), None);
+            let mut payload = json!({
+                "error": "the core connection changed during launch",
+                "attempt": record.attempt,
+            });
+            if let LaunchRunResult::Found { core_result, address, cwd, .. } = &outcome {
+                payload["coreRequestResult"] = json!(core_result.as_str());
+                payload["appObservation"] = json!(record.app_observation.as_str());
+                payload["state"] = json!(record.state.as_str());
+                payload["terminal"] = json!(address);
+                payload["cwd"] = json!(cwd);
+            }
+            return (false, payload, None);
         }
         // Check live events that may have arrived after the background query window elapsed.
         let outcome = match outcome {
@@ -3280,7 +3298,13 @@ impl AppWindow {
         let (core_result, address, cwd) = match outcome {
             LaunchRunResult::Failed { error } => {
                 record.transition(LaunchEvent::ConfirmedPreSpawnFailure);
-                return (false, json!({ "error": format!("cannot start a terminal: {error}") }), None);
+                return (false, json!({
+                    "error": format!("cannot start a terminal: {error}"),
+                    "coreRequestResult": record.core_request_result.map(|result| result.as_str()),
+                    "appObservation": record.app_observation.as_str(),
+                    "state": record.state.as_str(),
+                    "attempt": record.attempt,
+                }), None);
             }
             LaunchRunResult::Unknown { core_result, error, attempt: _ } => {
                 record.transition(LaunchEvent::CoreTimeoutOrUnknown(core_result));
@@ -3357,25 +3381,33 @@ impl AppWindow {
             if core_result == crate::hc::CoreRequestResult::Launched {
                 record.transition(LaunchEvent::StartedButTargetUnavailable {
                     address: address.clone(),
-                    cwd: cwd_opt,
+                    cwd: cwd_opt.clone(),
                     reason: error.clone(),
                 });
-                json!({ "error": error })
             } else {
                 record.transition(LaunchEvent::ObservationUnplaceable {
                     addresses: vec![address.clone()],
-                    cwd: cwd_opt,
+                    cwd: cwd_opt.clone(),
                     reason: error.clone(),
                 });
-                json!({
-                    "error": format!("Core request {} (result preserved) — {error}", core_result.as_str()),
-                    "coreRequestResult": core_result.as_str(),
-                    "appObservation": record.app_observation.as_str(),
-                    "state": record.state.as_str(),
-                    "terminal": address,
-                    "attempt": record.attempt,
-                })
             }
+            let message = if core_result == crate::hc::CoreRequestResult::Launched {
+                error
+            } else {
+                format!("Core request {} (result preserved) — {error}", core_result.as_str())
+            };
+            let mut payload = json!({
+                "error": message,
+                "coreRequestResult": core_result.as_str(),
+                "appObservation": record.app_observation.as_str(),
+                "state": record.state.as_str(),
+                "terminal": address,
+                "attempt": record.attempt,
+            });
+            if let Some(cwd) = cwd_opt {
+                payload["cwd"] = json!(cwd);
+            }
+            payload
         };
         // A layout not read yet (a machine reconnecting) never justifies killing a started terminal.
         if let Err(error) = self.require_document(machine.as_deref()) {
@@ -7631,15 +7663,22 @@ fn launch_outcome_within(
                 }
             }
             Err(lookup_error) => {
-                return LaunchRunResult::Unknown {
-                    core_result,
-                    error: format!(
-                        "Core request {} (result preserved), cannot list terminals for launch {}: {lookup_error:#}",
-                        core_result.as_str(),
-                        launch.attempt
-                    ),
-                    attempt: launch.attempt.clone(),
-                };
+                let now = Instant::now();
+                if now >= deadline {
+                    return LaunchRunResult::Unknown {
+                        core_result,
+                        error: format!(
+                            "Core request {} (result preserved), cannot list terminals for launch {}: {lookup_error:#}",
+                            core_result.as_str(),
+                            launch.attempt
+                        ),
+                        attempt: launch.attempt.clone(),
+                    };
+                }
+                let wait = interval.min(deadline.saturating_duration_since(now));
+                if !wait.is_zero() {
+                    std::thread::sleep(wait);
+                }
             }
         }
     }
@@ -10626,10 +10665,14 @@ export default class extends View {
             result
         });
         cx.run_until_parked();
+        let stale = stale.try_recv().unwrap();
         assert_eq!(
-            stale.try_recv().unwrap()["error"],
+            stale["error"],
             "the target pane changed during launch; terminal t-stale is still running"
         );
+        assert_eq!(stale["coreRequestResult"], "launched");
+        assert_eq!(stale["appObservation"], "unplaced");
+        assert_eq!(stale["terminal"], "t-stale");
         assert_eq!(kills.load(Ordering::SeqCst), 0, "a terminal whose placement failed is never killed");
 
         for (program, error) in [("error", "program refused to start"), ("timeout", "no reply from core")] {
@@ -12346,6 +12389,7 @@ export default class Probe extends View { render() { return div().child("probe")
                 // The core started it after this app gave up: only its label says so.
                 Some("terminal.list") => {
                     assert_eq!(request["params"]["labels"]["herdr.launch"], "p-launch-a1");
+                    assert_eq!(request["params"]["all"], true, "finished records need a full listing");
                     Some(Ok(json!({"terminals":[{
                         "address":"t-new", "state":"live", "cwd":"/confirmed", "labels":{"herdr.launch":"p-launch-a1"},
                     },{
@@ -12481,6 +12525,60 @@ export default class Probe extends View { render() { return div().child("probe")
                 cwd: Some("/tmp/fast".into()),
             }
         );
+    }
+
+    #[test]
+    fn launch_reconciliation_survives_a_transient_list_error() {
+        use serde_json::json;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use super::{LaunchRunResult, LaunchTarget, TerminalLaunch, launch_outcome_within};
+        let lists = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = lists.clone();
+        let core = crate::hc::with_test_rpc(move |request| {
+            if request["method"] != "terminal.list" {
+                return Some(Err(json!({"message": "unexpected mutation"})));
+            }
+            assert_eq!(request["params"]["all"], true);
+            if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Some(Err(json!({"message": "list busy", "data": {"kind": "unavailable"}})));
+            }
+            Some(Ok(json!({"terminals":[{
+                "address":"t-after-error", "state":"live", "cwd":"/real", "labels":{"herdr.launch":"p-retry-a1"},
+            }]})))
+        });
+        let launch = TerminalLaunch {
+            target: LaunchTarget::Space { name: "one".into(), tab_name: String::new() },
+            machine: None, space: "sp".into(), tab: "tb".into(), pane: "p-retry".into(),
+            attempt: "p-retry-a1".into(),
+            focus: true, argv: None, cwd: "/stale".into(), follow: false, size: None,
+        };
+        let found = launch_outcome_within(
+            &core,
+            &launch,
+            Err(anyhow::Error::new(crate::hc::ReplyTimeout).context("terminal.run")),
+            std::time::Duration::from_millis(100),
+            std::time::Duration::from_millis(5),
+        );
+        assert_eq!(
+            found,
+            LaunchRunResult::Found {
+                core_result: crate::hc::CoreRequestResult::Timeout,
+                address: "t-after-error".to_owned(),
+                cwd: "/real".to_owned(),
+                cwd_from_core: true,
+            },
+            "one failed lookup must not abandon the remaining grace window"
+        );
+        assert!(lists.load(Ordering::SeqCst) >= 2);
+    }
+
+    #[test]
+    fn launch_attempt_ids_stay_unique_for_one_pane() {
+        let first = super::next_launch_attempt("p1");
+        let second = super::next_launch_attempt("p1");
+        assert_ne!(first, second);
+        assert!(first.starts_with("p1-a"), "{first}");
+        assert!(second.starts_with("p1-a"), "{second}");
     }
 
     #[test]
