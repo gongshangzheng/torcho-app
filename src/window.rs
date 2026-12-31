@@ -12582,6 +12582,176 @@ export default class Probe extends View { render() { return div().child("probe")
     }
 
     #[test]
+    fn started_terminal_survives_a_missing_document() {
+        in_own_process("missing_document_launch");
+    }
+
+    #[gpui::test]
+    fn missing_document_launch(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("missing_document_launch") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| {
+            this.documents.clear();
+            let launch = this.prepare_space("no docs", None, None, None, None, None, true, window);
+            let (ok, payload, notice) = this.complete_launch(
+                launch,
+                this.core_generation,
+                this.navigation_revision,
+                super::LaunchRunResult::Found {
+                    core_result: crate::hc::CoreRequestResult::Launched,
+                    address: "t-doc".into(),
+                    cwd: "/tmp/doc".into(),
+                    cwd_from_core: true,
+                },
+                window,
+                cx,
+            );
+            assert!(!ok);
+            assert!(notice.is_none());
+            assert!(payload["error"].as_str().unwrap().contains("layout is unavailable"));
+            assert!(payload["error"].as_str().unwrap().contains("terminal t-doc is still running"));
+            assert_eq!(payload["coreRequestResult"], "launched");
+            assert_eq!(payload["appObservation"], "unplaced");
+            assert_eq!(payload["state"], "observed_unplaced");
+            assert_eq!(payload["terminal"], "t-doc");
+            assert_eq!(payload["cwd"], "/tmp/doc");
+            assert!(this.model.pane_of("t-doc").is_none());
+        });
+    }
+
+    #[test]
+    fn remote_unreachable_and_request_unknown_stay_distinct() {
+        in_own_process("launch_diagnostics_split");
+    }
+
+    #[gpui::test]
+    fn launch_diagnostics_split(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        use super::{LaunchRunResult, launch_outcome_within};
+        if !running_alone("launch_diagnostics_split") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let core = crate::hc::with_test_rpc(|request| {
+            if request["method"] == "terminal.list" { Some(Ok(json!({"terminals":[]}))) } else { Some(Err(json!({"message":"unexpected call"}))) }
+        });
+        view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.documents.entry(String::new()).or_default().available = true;
+            let unreachable = this.prepare_space("unreachable", None, None, None, None, None, true, window);
+            let error = anyhow::Error::new(crate::hc::RpcError(json!({
+                "message": "dial failed", "data": {"kind": "unreachable", "process_created": false},
+            }))).context("terminal.run");
+            let outcome = launch_outcome_within(
+                &this.core,
+                &unreachable,
+                Err(error),
+                std::time::Duration::from_millis(20),
+                std::time::Duration::from_millis(5),
+            );
+            let (ok, payload, notice) = this.complete_launch(
+                unreachable,
+                this.core_generation,
+                this.navigation_revision,
+                outcome,
+                window,
+                cx,
+            );
+            assert!(!ok);
+            assert!(notice.is_none());
+            assert!(payload["error"].as_str().unwrap().contains("remote machine unreachable (terminal not started)"));
+            assert!(!payload["error"].as_str().unwrap().contains("cannot confirm"));
+            assert_eq!(payload["coreRequestResult"], "failed");
+            assert_eq!(payload["appObservation"], "none");
+            assert_eq!(payload["state"], "failed");
+            assert!(payload.get("terminal").is_none());
+
+            let unknown = this.prepare_space("unknown", None, None, None, None, None, true, window);
+            let error = anyhow::Error::new(crate::hc::RpcError(json!({
+                "message": "timed out", "data": {"kind": "timeout"},
+            }))).context("terminal.run");
+            let outcome = launch_outcome_within(
+                &this.core,
+                &unknown,
+                Err(error),
+                std::time::Duration::from_millis(20),
+                std::time::Duration::from_millis(5),
+            );
+            assert!(matches!(&outcome, LaunchRunResult::Unknown { core_result: crate::hc::CoreRequestResult::Timeout, .. }));
+            let (ok, payload, notice) = this.complete_launch(
+                unknown,
+                this.core_generation,
+                this.navigation_revision,
+                outcome,
+                window,
+                cx,
+            );
+            assert!(!ok);
+            assert!(notice.is_none());
+            assert!(payload["error"].as_str().unwrap().contains("cannot confirm"));
+            assert!(!payload["error"].as_str().unwrap().contains("remote machine unreachable"));
+            assert_eq!(payload["coreRequestResult"], "timeout");
+            assert_eq!(payload["appObservation"], "none");
+            assert_eq!(payload["state"], "request_unknown");
+        });
+    }
+
+    #[test]
+    fn view_switch_keeps_a_launch_unfocused() {
+        in_own_process("view_switch_launch_unfocused");
+    }
+
+    #[gpui::test]
+    fn view_switch_launch_unfocused(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        if !running_alone("view_switch_launch_unfocused") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let kills = std::sync::Arc::new(AtomicUsize::new(0));
+        let killed = kills.clone();
+        let core = crate::hc::with_test_rpc(move |request| match request["method"].as_str() {
+            Some("terminal.run") => Some(Ok(json!({"address":"t-view"}))),
+            Some("terminal.kill") => { killed.fetch_add(1, Ordering::SeqCst); Some(Ok(json!({}))) }
+            _ => Some(Ok(json!({}))),
+        });
+        view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "ta"));
+            this.model.add_space("s2", "two", "", crate::model::Tab::new("b", "b", "pb", "tb"));
+            assert_eq!(this.run_as("space.select", json!({"id":"s1"}), false, window, cx), json!({"ok":true}));
+            assert!(this.model.focus_pane("pa"));
+            this.track_launch_view();
+            let revision = this.navigation_revision;
+            let launch = this.prepare_split(Some("pa".into()), Axis::Row, Some(vec!["sleep".into()]), None, window).unwrap();
+            this.pending_launches.insert(launch.attempt.clone());
+            assert_eq!(this.run_as("space.select", json!({"id":"s2"}), false, window, cx), json!({"ok":true}));
+            assert!(this.model.focus_pane("pb"));
+            this.track_launch_view();
+            let (ok, payload, notice) = this.complete_launch(
+                launch,
+                this.core_generation,
+                revision,
+                super::LaunchRunResult::Found {
+                    core_result: crate::hc::CoreRequestResult::Launched,
+                    address: "t-view".into(),
+                    cwd: "/tmp/view".into(),
+                    cwd_from_core: true,
+                },
+                window,
+                cx,
+            );
+            assert!(ok);
+            assert!(notice.is_none());
+            assert_eq!(payload["terminal"], "t-view");
+            assert_eq!(this.model.active.as_deref(), Some("s2"));
+            assert_eq!(this.model.focused_pane().as_deref(), Some("pb"));
+            assert_eq!(this.model.tab("a").unwrap().root.panes().len(), 2);
+            assert!(this.model.pane_of("t-view").is_some());
+        });
+        assert_eq!(kills.load(Ordering::SeqCst), 0, "view changes never kill a launched terminal");
+    }
+
+    #[test]
     fn launch_attempt_fsm_preserves_core_result_across_all_transitions() {
         use crate::hc::CoreRequestResult;
         use super::{AppObservation, LaunchEvent, LaunchRecord, LaunchState};
