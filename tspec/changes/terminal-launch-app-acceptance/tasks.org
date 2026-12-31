@@ -113,11 +113,12 @@ Verified on 4d48e55 (includes 7894d33): src/window.rs now adds started_terminal_
 :END:
 Accepted by independent-verifier after independent verification.
 
-* TODO 运行隔离真实 Core 的启动故障矩阵集成测试
+* DONE 运行隔离真实 Core 的启动故障矩阵集成测试
 :PROPERTIES:
 :ID: a0d335ec-6545-40a1-80eb-6f15cd7a6283
 :DEPENDS_ON: 1f9e9a41-a43a-4a22-af48-3175225868a8, 08119d05-9aa6-49d3-9cc4-84f47c2c264d
 :HANDLE: core
+:DRIVER: orca
 :END:
 启动真实隔离 Core 进程与可控延迟/故障夹具，在临时卷/模拟挂载点（不触碰真实外盘）与合成 Space 上跑全部超时、迟到 spawn、目标关闭、EINTR/目录/程序失败矩阵，检查 Core 进程存活与窗口 cwds/布局一致性。
 ** Criteria
@@ -132,6 +133,25 @@ Scenario: right 与 down 分栏落在发起时的目标 pane 而非完成时焦�
 :RECORDED_AT: 2026-12-31T03:17:14.683Z
 :END:
 Verified tests/fixtures/launch-fault-core/proxy.py and 4 ignored real-Core tests in src/window.rs on 8b4ee23 (real_core_late_spawn_reconciles_once, real_core_view_switch_keeps_the_launch_unfocused, real_core_closed_target_keeps_the_terminal_alive, real_core_launch_failure_rules). Coordinator-reported Cargo pass (not re-run in this docs-only pass): 4/4 with HC_TEST_CORE=$HOME/.local/bin/hc and mods::render_tests 46/46, 0 failed. Kept TODO because the 4 real-Core tests do not yet cover: (1) direction=down split (only direction=right is tested in real_core_view_switch); (2) split keeping the target pane machine boundary; (3) missing document/metadata preserving a started terminal against the real isolated Core (only in-process missing_document_launch covers it); (4) holder timeout without directory retry and real-Core request_unknown vs remote_unreachable side-by-side (only in-process launch_diagnostics_split covers request_unknown).
+*** [PASS] 2026-12-31T03:33:13.538Z Verified on f30ebbf: all 8 real-Core fault-matrix scenarios covered; Cargo reported 8/8
+:PROPERTIES:
+:ID: 6aea69b6-e0bd-412e-ba5d-f66eae48bdad
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: c2037d86eef0ed8b8c37bcef8eaf44677cd25e964199532221bb8dc3b84f396e
+:RECORDED_AT: 2026-12-31T03:33:13.538Z
+:END:
+Verified on f30ebbf (includes e4069e6): all 8 Criteria scenarios are now exercised against the isolated real herdr-core proxy harness (tests/fixtures/launch-fault-core/proxy.py) in src/window.rs: real_core_late_spawn_reconciles_once, real_core_view_switch_keeps_the_launch_unfocused (direction=right), real_core_down_split_reconciles_once (direction=down, Axis::Column), real_core_split_keeps_the_target_machine_boundary (on=remote), real_core_closed_target_keeps_the_terminal_alive, real_core_missing_document_keeps_the_terminal_alive (documents.remove), real_core_request_unknown_and_remote_unreachable_stay_distinct (side-by-side Unknown vs Failed), and real_core_launch_failure_rules (explicit missing folder, inherited single home fallback, missing program, EINTR, remote unreachable, and holder timeout without cwd retry; kills=0 throughout). Coordinator-reported Cargo pass (not re-run in this docs-only pass): 8/8 ignored real-Core tests passed with HC_TEST_CORE=$HOME/.local/bin/hc, 0 failed. All Criteria met; final installed-app acceptance remains on downstream leaf 6ef785db (222-app).
+*** [PASS] 2026-12-31T03:33:16.066Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 28064b14-1478-4a5a-8496-f9f8297b668b
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: c2037d86eef0ed8b8c37bcef8eaf44677cd25e964199532221bb8dc3b84f396e
+:RECORDED_AT: 2026-12-31T03:33:16.066Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 * TODO 在最终目标安装版实跑完成 222 App 侧验收
 :PROPERTIES:
 :ID: 6ef785db-4ed3-4cdd-970e-1add1155d2ad
