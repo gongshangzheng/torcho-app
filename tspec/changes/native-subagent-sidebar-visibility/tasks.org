@@ -185,11 +185,12 @@ Verified on 4d48e55 (includes 4560cf1): scripts/sheet-side-roles.test.ts now inc
 :END:
 Accepted by independent-verifier after independent verification.
 
-* TODO 修复全量 terminals() 旁路消费并回归 peek 结束行为
+* DONE 修复全量 terminals() 旁路消费并回归 peek 结束行为
 :PROPERTIES:
 :ID: 4b3dd3ba-3682-4aac-b70c-df419aab20b8
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, d1b5bf4d-4efd-48ca-80a1-87598df31837, 85980e5c-5934-4f44-bbfd-5d054d598e84
 :HANDLE: terminals-peek
+:DRIVER: orca
 :END:
 修改 defaults/mods/menu/main.js 使 Send back 父查找仅匹配 live 父记录；修改 defaults/mods/win98/dialog.js About 与任务计数仅计入 live 终端；修改 defaults/mods/peek/main.js 在目标进入 Exited（finished）时自动关闭并阻止 attach/keep；为非默认 agents/sheet-side 树补不回归测试。
 ** Criteria
@@ -207,6 +208,25 @@ Accepted by independent-verifier after independent verification.
 :SLUG: verification-pass-on-cccb0c8-js-bypass-tests-pass-awaits-d1b5bf4
 :END:
 Fresh bun test scripts/sheet-side-roles.test.ts passed 23/23 verifying peek auto-close on finished without keep/focus, pane context menu omitting Send back when parent is finished, Win98 About/tasks counting only live terminals, and non-default agents/sheet-side hiding exited helpers. Kept TODO because prerequisite tasks d1b5bf4d and 85980e5c remain TODO.
+*** [PASS] 2026-12-31T03:17:14.685Z Verified on 8b4ee23: 1adedff covers peek races, menu states, live-only trees; bun 109/109 pass
+:PROPERTIES:
+:ID: 48128e96-96c2-415c-bd9e-453f0a184861
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 20860e6808308082e5991e96343799812d0ae56553d94a9906f502ce199d943d
+:RECORDED_AT: 2026-12-31T03:17:14.685Z
+:END:
+Verified on 8b4ee23 (includes 1adedff): scripts/sheet-side-roles.test.ts covers peek live-to-finished close, click guard blocking terminal.keep, click guard blocking pane.focus (go to) on paned target finish race, and already-finished init close with stale agents(); pane context menu omits Send back for finished, empty, null, and undefined parent state while keeping the other 6 items and keeping Send back for live; non-default agents and sheet-side hide finished+working, finished+blocked, empty-state+blocked, and missing-state+blocked without triggering blocked section; Win98 About and tasks count only live terminals. Fresh bun test scripts/sheet-side-roles.test.ts scripts/agents.test.ts scripts/permission-roles.test.ts scripts/picker.test.ts scripts/worktree.test.ts passed 109/109 (1294 expect() calls). Prerequisites 3411c4bd, d1b5bf4d, and 85980e5c are DONE. Coordinator-reported Cargo pass (not re-run in this docs-only pass): mods::render_tests 46/46, 0 failed. All Criteria met.
+*** [PASS] 2026-12-31T03:17:18.237Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: a06e3b93-c0dc-419f-aff8-2fb7558f5366
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 20860e6808308082e5991e96343799812d0ae56553d94a9906f502ce199d943d
+:RECORDED_AT: 2026-12-31T03:17:18.237Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 * TODO 执行隔离真实 GUI 与最终安装版侧栏验收
 :PROPERTIES:
