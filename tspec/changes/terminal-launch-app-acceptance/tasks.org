@@ -67,11 +67,12 @@ Verified on eabab5a (includes 7c87076): src/hc.rs is_timeout and no_reply classi
 :END:
 Accepted by independent-verifier after independent verification.
 
-* TODO 重构 start_launch/commit_launch 为单次 complete_launch 并保护未落位进程
+* DONE 重构 start_launch/commit_launch 为单次 complete_launch 并保护未落位进程
 :PROPERTIES:
 :ID: 08119d05-9aa6-49d3-9cc4-84f47c2c264d
 :DEPENDS_ON: 031cf769-ed2e-41fc-8fa9-d5bd128f7c1c
 :HANDLE: start-launch-commit-launch-complete-launch
+:DRIVER: orca
 :END:
 实现准备期目标 pane/machine/space/cwd 意图固定、显式 pane/place 参数按裁决处理、唯一 complete_launch 路径，统一 same_view 不抢焦点、连接代际变化/draining 处理以及已启动未落位进程绝不 kill；按 launch-attempt FSM 使用 ObservedPlaced/ObservedUnplaced/RequestUnknown 观测状态并在 UI/返回值同时呈现原 Core 请求终态（timeout 不改写）与后续观测事实；删除与注释矛盾的 kill 分支，重写 run_following_folder 的严格目录回退条件。
 ** Criteria
@@ -92,6 +93,25 @@ On cccb0c8, src/window.rs contains complete_launch and launch_attempt_fsm_preser
 :RECORDED_AT: 2026-12-31T02:21:00.796Z
 :END:
 Verified on eabab5a (includes 7c87076): complete_launch now preserves coreRequestResult, appObservation, state, terminal, attempt, and optional cwd across generation/draining, pre-spawn failure, StartedButTargetUnavailable, and ObservationUnplaceable without killing started terminals. Coordinator-reported Cargo pass (not re-run in this docs-only pass): hc::tests 17/17 (1 ignored), window::tests 165/165, mods::tests 35/35 (217/217, 0 failed). Kept TODO because: (1) no window::tests test exercises require_document returning Err inside complete_launch (Scenario metadata or document temporarily missing preserves started terminal); (2) no window::tests test asserts complete_launch separates remote-unreachable from request-unknown diagnostics or view-switch non-focus-stealing; (3) isolated real Core matrix assertions remain pending (downstream a0d335ec).
+*** [PASS] 2026-12-31T02:47:17.755Z Verified on 4d48e55: 3 new complete_launch window tests close all gaps; Cargo reported 3/3
+:PROPERTIES:
+:ID: bd7f10e2-77f5-4816-aa85-4ecd5ef6748b
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 80c57a44e441ae59121d9965375dc5ef76f56ff013019d5ec2fd8544d030ef3c
+:RECORDED_AT: 2026-12-31T02:47:17.755Z
+:END:
+Verified on 4d48e55 (includes 7894d33): src/window.rs now adds started_terminal_survives_a_missing_document (missing_document_launch verifies Err require_document preserves launched unplaced terminal t-doc with coreRequestResult=launched and appObservation=unplaced), remote_unreachable_and_request_unknown_stay_distinct (launch_diagnostics_split verifies remote unreachable stays failed without terminal while timeout stays request_unknown without unreachable phrasing), and view_switch_keeps_a_launch_unfocused (view_switch_launch_unfocused verifies switching space and focus keeps t-view placed in s1/a without stealing focus from s2/pb and kills=0). Together with delayed_terminal_launch, launch_reconnect, launch_attempt_fsm_preserves_core_result_across_all_transitions, and terminal_folders_retry_only_structured_pre_spawn_cwd_failures_in_home, all Criteria are met (note: full real Core subprocess matrix belongs to downstream a0d335ec). Coordinator-reported Cargo pass (not re-run in this docs-only pass): 3 new complete_launch window tests 3/3, api_lock 2/2 (2 ignored), mods::render_tests 46/46, 0 failed.
+*** [PASS] 2026-12-31T02:47:21.445Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 084fdb70-d4d9-4837-840c-4cccc94b15cc
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 80c57a44e441ae59121d9965375dc5ef76f56ff013019d5ec2fd8544d030ef3c
+:RECORDED_AT: 2026-12-31T02:47:21.445Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 * TODO 运行隔离真实 Core 的启动故障矩阵集成测试
 :PROPERTIES:

@@ -98,11 +98,12 @@ Verified on eabab5a (includes accb4ed): src/window.rs now asserts empty state (t
 Accepted by independent-verifier after independent verification.
 
 
-* TODO 在 sheet-side-roles 渲染结束 helper 并修正残留 status 聚合漏判
+* DONE 在 sheet-side-roles 渲染结束 helper 并修正残留 status 聚合漏判
 :PROPERTIES:
 :ID: 85980e5c-5934-4f44-bbfd-5d054d598e84
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, d1b5bf4d-4efd-48ca-80a1-87598df31837
 :HANDLE: sheet-side-roles-helper-status
+:DRIVER: orca
 :END:
 更新 defaults/mods/sheet-side-roles/agent-status.js、agents.js 与 row-menu.js，对齐统一单状态生命周期（Working/Idle/Blocked/Exited/[*]）：Exited helper 暗色显示 Exited、左键不 focus/peek、右键开只读菜单（仅复制 ID）；summarize 将 exited 成员从 aggregate 与 below.worst 同时排除，忽略残留旧 status；同步 defaults/AGENTS.md、src/SKILL.md 和 defaults/herdr.d.ts 注释。
 ** Criteria
@@ -120,13 +121,33 @@ Accepted by independent-verifier after independent verification.
 :SLUG: verification-pass-on-cccb0c8-bun-sheet-side-roles-23-23-pass-awa
 :END:
 Fresh bun test scripts/sheet-side-roles.test.ts passed 23/23 covering single-state exited helper rendering, stale working/blocked status exclusion from aggregate and below.worst, and idle parent staying idle/parkable. defaults/AGENTS.md and src/SKILL.md document exited sub-agents; defaults/herdr.d.ts terminals() comment does not yet mention finished/exited records, and dependency d1b5bf4d remains TODO.
+*** [PASS] 2026-12-31T02:47:01.595Z Verified on 4d48e55: herdr.d.ts terminals() comment synced, bun 76/76 pass, Cargo reported
+:PROPERTIES:
+:ID: 811ad8f3-b1fb-40b7-be9a-dcb9eebeeefd
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: fef79648a54c54b92d46cbb94bee335131ea10a5fddb9559f2dda72f812af0ec
+:RECORDED_AT: 2026-12-31T02:47:01.595Z
+:END:
+Verified on 4d48e55 (includes 4560cf1): defaults/herdr.d.ts terminals() now documents live and retained finished records (removed, missed, last status/report retained, attach/peek/kill/links live-only). Fresh bun test scripts/sheet-side-roles.test.ts scripts/agents.test.ts scripts/permission-roles.test.ts scripts/docs.test.ts passed 76/76 (905 expect() calls), covering exited helper dimming and read-only menu in priority and grouped sorts, stale working/blocked exclusion from aggregate and below.worst, and idle parent staying idle and parkable. Prerequisite d1b5bf4d is DONE. Coordinator-reported Cargo pass (not re-run in this docs-only pass): api_lock 2/2 (2 ignored), mods::render_tests 46/46. All Criteria met.
+*** [PASS] 2026-12-31T02:47:04.971Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: a56cad13-7b5d-4495-922a-5f64564803e8
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: fef79648a54c54b92d46cbb94bee335131ea10a5fddb9559f2dda72f812af0ec
+:RECORDED_AT: 2026-12-31T02:47:04.971Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 
-* TODO 补齐无父、普通终端、缺失父与多级结束树关系验证
+* DONE 补齐无父、普通终端、缺失父与多级结束树关系验证
 :PROPERTIES:
 :ID: 6e6d0bcc-568c-463b-8ed3-b2f5abf80ddb
 :DEPENDS_ON: 3411c4bd-91b4-42a0-a77b-55c0dd82ce3d, d1b5bf4d-4efd-48ca-80a1-87598df31837
 :HANDLE: 6e6d0bcc-568c-463b-8ed3-b2f5abf80ddb
+:DRIVER: orca
 :END:
 覆盖无 parent finished、父为未显示普通终端、父记录已被 Core removed 但子仍在（漏父中间态）、多级 finished 中间节点下的后代与循环 parent 引用防护，确认不生成顶层 agent 行、不虚构父节点且 UI 不死循环。
 ** Criteria
@@ -144,6 +165,25 @@ Fresh bun test scripts/sheet-side-roles.test.ts passed 23/23 covering single-sta
 :SLUG: verification-pass-on-cccb0c8-missing-explicit-removed-parent-orp
 :END:
 Fresh bun test scripts/sheet-side-roles.test.ts passed 23/23 covering parentless exited, ordinary terminal child, exited parent/intermediate helper, multi-level descendants, cycle handling, and non-default agents/sheet-side live-only filtering. No test fixture explicitly covers a child whose parent was removed from all while the child remains; also depends on d1b5bf4d. Kept TODO.
+*** [PASS] 2026-12-31T02:47:05.737Z Verified on 4d48e55: removed-parent orphan hierarchy test added, bun 76/76 pass
+:PROPERTIES:
+:ID: c68b1603-05b9-4a69-920c-5b071c7c13d4
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: b6b0701c7880fc933220308dcb96a32164ec976e02b78733cb94607200f61f29
+:RECORDED_AT: 2026-12-31T02:47:05.737Z
+:END:
+Verified on 4d48e55 (includes 4560cf1): scripts/sheet-side-roles.test.ts now includes removed-parent orphans, parentless finished, ordinary children, multi-level trees, and cycles render safely without fake parents, explicitly testing parent t-removed absent from both list and all while children briefly remain, plus no top-level promotion, no fake parent, no descendants under finished intermediate helper, cycle termination, and non-default agents/sheet-side live-only filtering. Fresh bun test scripts/sheet-side-roles.test.ts scripts/agents.test.ts scripts/permission-roles.test.ts scripts/docs.test.ts passed 76/76 (905 expect() calls). Prerequisite d1b5bf4d is DONE. All Criteria met.
+*** [PASS] 2026-12-31T02:47:09.194Z Accepted by independent-verifier
+:PROPERTIES:
+:ID: 6a25938e-9ecb-4804-974e-87f04943855f
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: b6b0701c7880fc933220308dcb96a32164ec976e02b78733cb94607200f61f29
+:RECORDED_AT: 2026-12-31T02:47:09.194Z
+:RECORDER: independent-verifier
+:END:
+Accepted by independent-verifier after independent verification.
 
 * TODO 修复全量 terminals() 旁路消费并回归 peek 结束行为
 :PROPERTIES:
