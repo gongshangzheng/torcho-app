@@ -12722,7 +12722,7 @@ export default class Probe extends View { render() { return div().child("probe")
             assert!(this.model.focus_pane("pa"));
             this.track_launch_view();
             let revision = this.navigation_revision;
-            let launch = this.prepare_split(Some("pa".into()), Axis::Row, Some(vec!["sleep".into()]), None, window).unwrap();
+            let launch = this.prepare_split(Some("pa".into()), crate::window::Axis::Row, Some(vec!["sleep".into()]), None, window).unwrap();
             this.pending_launches.insert(launch.attempt.clone());
             assert_eq!(this.run_as("space.select", json!({"id":"s2"}), false, window, cx), json!({"ok":true}));
             assert!(this.model.focus_pane("pb"));
