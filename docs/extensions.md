@@ -14,9 +14,10 @@ control UI. Its behavior is defined by the `torcho-bot-architect` project.
 
 ## Task graph view
 
-The task graph view is a separate GPUI diagram panel (phase 3 of the roadmap)
-that draws the finite state machine states, lanes and waves of a task set. It
-reads the `tspec graph` snapshot JSON contract: tspec is the only producer
-of that document, and torcho-core, torcho-app and spec-viz are consumers.
+The task graph view uses `SlotKind::WebViewWindow` and opens in an embedded
+WebView panel (on macOS; phase 3 of the roadmap) that draws the finite state
+machine states, lanes and waves of a task set. It reads the `tspec graph`
+snapshot JSON contract: tspec is the only producer of that document, and
+torcho-core, torcho-app and spec-viz are consumers.
 
 [Back to Torcho](../README.md)
