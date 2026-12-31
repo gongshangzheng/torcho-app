@@ -105,17 +105,20 @@ try:
             if method == "terminal.run":
                 plan = plans[run_index] if run_index < len(plans) else {}
                 run_index += 1
+                params = request.get("params") or {}
                 log_request({
                     "method": method,
+                    "on": params.get("on"),
                     "forward": plan.get("forward", True),
                     "error": "error" in plan,
+                    "result": "result" in plan,
                 })
-                if "error" in plan:
-                    reply = {
-                        "jsonrpc": "2.0",
-                        "id": request.get("id"),
-                        "error": plan["error"],
-                    }
+                if "error" in plan or "result" in plan:
+                    reply = {"jsonrpc": "2.0", "id": request.get("id")}
+                    if "error" in plan:
+                        reply["error"] = plan["error"]
+                    else:
+                        reply["result"] = plan["result"]
                     with output:
                         app_out.write(encode_frame(0, 0, (json.dumps(reply) + "\n").encode()))
                         app_out.flush()

@@ -13093,6 +13093,60 @@ export default class Probe extends View { render() { return div().child("probe")
     #[cfg(unix)]
     #[test]
     #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
+    fn real_core_down_split_reconciles_once() {
+        real_core_in_own_process("real_core_down_split");
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn real_core_down_split(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("real_core_down_split") { return; }
+        let fixture = FaultCore::start(json!([
+            {
+                "error": {"message": "fault fixture: terminal.run reply withheld", "data": {"kind": "timeout", "outcome": "timeout"}},
+                "delay_ms": 300,
+                "forward": true
+            }
+        ]));
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let result = view.update_in(cx, |this, window, cx| {
+            this.core = fixture.core.clone();
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "ta"));
+            this.model.add_space("s2", "two", "", crate::model::Tab::new("b", "b", "pb", "tb"));
+            assert_eq!(this.run_as("space.select", json!({"id":"s1"}), false, window, cx), json!({"ok":true}));
+            assert!(this.model.focus_pane("pa"));
+            this.track_launch_view();
+            let (reply, result) = std::sync::mpsc::channel();
+            this.handle(super::Request::Control {
+                cmd: json!({"do":"pane.split","args":{"pane":"pa","direction":"down","argv":["sleep","30"]}}),
+                reply,
+            }, window, cx);
+            assert_eq!(this.run_as("space.select", json!({"id":"s2"}), false, window, cx), json!({"ok":true}));
+            this.track_launch_view();
+            assert!(this.model.focus_pane("pb"));
+            result
+        });
+        let reply = wait_launch(&result, cx, std::time::Duration::from_secs(20));
+        let address = reply["terminal"].as_str().expect("the down split has an address").to_owned();
+        assert_eq!(reply["coreRequestResult"], "timeout");
+        assert_eq!(reply["appObservation"], "placed");
+        assert_eq!(fixture.runs(), 1, "the app sent terminal.run once");
+        assert_eq!(fixture.kills(), 0, "a down split never kills a launched terminal");
+        assert_eq!(fixture.record(&address)["state"], "live");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.model.active.as_deref(), Some("s2"));
+            assert_eq!(this.model.focused_pane().as_deref(), Some("pb"));
+            let root = &this.model.tab("a").unwrap().root;
+            assert_eq!(root.parent_of(&address).and_then(|parent| parent.axis()), Some(crate::layout::Axis::Column));
+            assert!(this.model.pane_of(&address).is_some(), "the down split landed under its target");
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
     fn real_core_closed_target_keeps_the_terminal_alive() {
         real_core_in_own_process("real_core_closed_target");
     }
@@ -13141,6 +13195,171 @@ export default class Probe extends View { render() { return div().child("probe")
     #[cfg(unix)]
     #[test]
     #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
+    fn real_core_missing_document_keeps_the_terminal_alive() {
+        real_core_in_own_process("real_core_missing_document");
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn real_core_missing_document(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("real_core_missing_document") { return; }
+        let fixture = FaultCore::start(json!([
+            {
+                "error": {"message": "fault fixture: terminal.run reply withheld", "data": {"kind": "timeout", "outcome": "timeout"}},
+                "delay_ms": 300,
+                "forward": true
+            }
+        ]));
+        let folder = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let result = view.update_in(cx, |this, window, cx| {
+            this.core = fixture.core.clone();
+            this.documents.entry(String::new()).or_default().available = true;
+            let (reply, result) = std::sync::mpsc::channel();
+            this.handle(super::Request::Control {
+                cmd: json!({"do":"space.new","args":{"name":"missing","folder":folder.clone(),"argv":["sleep","30"],"focus":true}}),
+                reply,
+            }, window, cx);
+            this.documents.remove("");
+            result
+        });
+        let reply = wait_launch(&result, cx, std::time::Duration::from_secs(20));
+        let address = reply["terminal"].as_str().expect("the started terminal has an address").to_owned();
+        let error = reply["error"].as_str().expect("the missing document blocked placement");
+        assert!(error.contains("This machine's layout is unavailable"), "{error}");
+        assert!(error.contains(&format!("terminal {address} is still running")), "{error}");
+        assert_eq!(reply["coreRequestResult"], "timeout");
+        assert_eq!(reply["appObservation"], "unplaced");
+        assert_eq!(reply["state"], "observed_unplaced");
+        assert_eq!(fixture.runs(), 1, "the app sent terminal.run once");
+        assert_eq!(fixture.kills(), 0, "a missing document never kills a started terminal");
+        assert_eq!(fixture.record(&address)["state"], "live");
+        assert!(view.read_with(cx, |this, _| this.model.pane_of(&address).is_none()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
+    fn real_core_split_keeps_the_target_machine_boundary() {
+        real_core_in_own_process("real_core_machine_boundary");
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn real_core_machine_boundary(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("real_core_machine_boundary") { return; }
+        let fixture = FaultCore::start(json!([
+            {"result": {"address": "remote/t1"}, "forward": false}
+        ]));
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let result = view.update_in(cx, |this, window, cx| {
+            this.core = fixture.core.clone();
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "remote/ta"));
+            this.model.space_mut("s1").unwrap().machine = Some("remote".into());
+            this.documents.entry("remote".into()).or_default().available = true;
+            assert_eq!(this.run_as("space.select", json!({"id":"s1"}), false, window, cx), json!({"ok":true}));
+            assert!(this.model.focus_pane("pa"));
+            let (reply, result) = std::sync::mpsc::channel();
+            this.handle(super::Request::Control {
+                cmd: json!({"do":"pane.split","args":{"pane":"pa","direction":"right","argv":["sleep","30"]}}),
+                reply,
+            }, window, cx);
+            result
+        });
+        let payload = wait_launch(&result, cx, std::time::Duration::from_secs(20));
+        assert_eq!(payload["terminal"], "remote/t1");
+        let run = fixture.requests().into_iter().find(|request| request["method"] == "terminal.run").expect("the app sent terminal.run");
+        assert_eq!(run["on"], "remote", "the split stayed on its target pane's machine");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.model.space("s1").unwrap().machine.as_deref(), Some("remote"));
+            assert!(this.model.pane_of("remote/t1").is_some());
+            assert_eq!(this.model.address_of("pa").as_deref(), Some("remote/ta"));
+        });
+        assert_eq!(fixture.kills(), 0, "the machine-boundary placement never kills");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
+    fn real_core_request_unknown_and_remote_unreachable_stay_distinct() {
+        real_core_in_own_process("real_core_request_unknown_and_unreachable");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_core_request_unknown_and_unreachable() {
+        if !running_alone("real_core_request_unknown_and_unreachable") { return; }
+        use serde_json::json;
+        let fixture = FaultCore::start(json!([
+            {"error": {"message": "fault fixture: timeout", "data": {"kind": "timeout", "outcome": "timeout"}}, "forward": false},
+            {"error": {"message": "fault fixture: remote unreachable", "data": {"kind": "unreachable", "process_created": false}}, "forward": false}
+        ]));
+        let core = fixture.core.clone();
+        let home = crate::mods::home().to_string_lossy().into_owned();
+        std::fs::create_dir_all(&home).unwrap();
+        let launch = |name: &str, attempt: &str| super::TerminalLaunch {
+            target: super::LaunchTarget::Space { name: name.into(), tab_name: String::new() },
+            machine: None,
+            space: "sp".into(),
+            tab: "tb".into(),
+            pane: "p".into(),
+            attempt: attempt.into(),
+            focus: true,
+            argv: Some(vec!["sleep".into()]),
+            cwd: home.clone(),
+            follow: false,
+            size: None,
+        };
+        let run = |launch: &super::TerminalLaunch| core.run(
+            launch.argv.clone().unwrap(),
+            Some(launch.cwd.clone()),
+            json!({"herdr.launch": launch.attempt}),
+            None,
+            None,
+            json!({}),
+        );
+
+        let unknown = launch("unknown", "attempt-unknown");
+        let error = run(&unknown).expect_err("the fixture withholds the timeout reply");
+        match super::launch_outcome_within(
+            &core,
+            &unknown,
+            Err(error),
+            std::time::Duration::from_millis(300),
+            std::time::Duration::from_millis(20),
+        ) {
+            super::LaunchRunResult::Unknown { core_result, error, .. } => {
+                assert_eq!(core_result.as_str(), "timeout");
+                assert!(error.contains("cannot confirm"), "{error}");
+                assert!(!error.contains("remote machine unreachable"), "{error}");
+            }
+            other => panic!("a withheld request stayed known-failed: {other:?}"),
+        }
+
+        let unreachable = launch("unreachable", "attempt-unreachable");
+        let error = run(&unreachable).expect_err("the fixture reports an unreachable machine");
+        match super::launch_outcome_within(
+            &core,
+            &unreachable,
+            Err(error),
+            std::time::Duration::from_millis(300),
+            std::time::Duration::from_millis(20),
+        ) {
+            super::LaunchRunResult::Failed { error } => {
+                assert!(error.contains("remote machine unreachable (terminal not started)"), "{error}");
+                assert!(!error.contains("cannot confirm"), "{error}");
+            }
+            other => panic!("an unreachable machine entered reconciliation: {other:?}"),
+        }
+        assert_eq!(fixture.runs(), 2, "both diagnostics ran terminal.run once");
+        assert_eq!(fixture.kills(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires an installed herdr-core and an isolated HC_SESSION/XDG_STATE_HOME"]
     fn real_core_launch_failure_rules() {
         real_core_in_own_process("real_core_launch_failure_matrix");
     }
@@ -13156,7 +13375,8 @@ export default class Probe extends View { render() { return div().child("probe")
             {"forward": true},
             {"error": {"message": "fault fixture: program missing", "data": {"kind": "spawn_failed", "failure_stage": "program"}}, "forward": false},
             {"error": {"message": "fault fixture: interrupted", "data": {"kind": "interrupted", "os_error": 4}}, "forward": false},
-            {"error": {"message": "fault fixture: remote unreachable", "data": {"kind": "unreachable", "process_created": false}}, "forward": false}
+            {"error": {"message": "fault fixture: remote unreachable", "data": {"kind": "unreachable", "process_created": false}}, "forward": false},
+            {"error": {"message": "the holder did not answer", "data": {"kind": "spawn_failed"}}, "forward": false}
         ]));
         let home = crate::mods::home().to_string_lossy().into_owned();
         std::fs::create_dir_all(&home).unwrap();
@@ -13188,10 +13408,15 @@ export default class Probe extends View { render() { return div().child("probe")
         assert!(super::format_launch_error(&error).contains("interrupted while starting terminal (no directory retry)"), "{error:#}");
         assert_eq!(fixture.runs(), 5, "EINTR is not retried in another directory");
 
-        let error = super::run_following_folder(home, true, None, |cwd| run(cwd, &["sleep", "30"]))
+        let error = super::run_following_folder(home.clone(), true, None, |cwd| run(cwd, &["sleep", "30"]))
             .expect_err("an unreachable machine is reported");
         assert!(super::format_launch_error(&error).contains("remote machine unreachable (terminal not started)"), "{error:#}");
         assert_eq!(fixture.runs(), 6, "an unreachable machine is not retried in another directory");
+
+        let error = super::run_following_folder(home, true, None, |cwd| run(cwd, &["sleep", "30"]))
+            .expect_err("a holder timeout is reported");
+        assert!(error.to_string().contains("the holder did not answer"), "{error:#}");
+        assert_eq!(fixture.runs(), 7, "a holder timeout is not retried in another directory");
         assert_eq!(fixture.kills(), 0);
     }
 }
