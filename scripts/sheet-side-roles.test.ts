@@ -1060,47 +1060,88 @@ test("exited RowMenu without terminal ID renders read-only label with no mutatin
 });
 
 test("peek auto-closes when target exits and prevents keep or focus actions", () => {
-  let current = [{ address: "t3", state: "live", status: "working", name: "worker", parent: "t1" }];
-  const closed: string[] = [];
-  const ran: unknown[] = [];
-  const globals = {
-    View: class {}, div: () => element(), image: (s: string) => element(s), svg: (s: string) => element(s), h_flex: () => element(),
-    agents: () => [],
-    terminals: () => current,
-    panes: () => [],
-    spaces: () => [{ id: "s1", active: true, machine: null, tabs: [] }],
-    run: (...args: unknown[]) => ran.push(args),
-    theme: () => theme,
-    props: () => ({ terminal: "t3", overlay: "peek-1" }),
-    closeOverlay: (id: string) => closed.push(id),
+  const mountPeek = (initialTerminals: any[], initialPanes: any[] = [], overlay = "peek-1", initialAgents: any[] = []) => {
+    let current = initialTerminals;
+    const closed: string[] = [];
+    const ran: unknown[] = [];
+    const globals = {
+      View: class {}, div: () => element(), image: (s: string) => element(s), svg: (s: string) => element(s), h_flex: () => element(),
+      agents: () => initialAgents,
+      terminals: () => current,
+      panes: () => initialPanes,
+      spaces: () => [{ id: "s1", active: true, machine: null, tabs: [] }],
+      run: (...args: unknown[]) => ran.push(args),
+      theme: () => theme,
+      props: () => ({ terminal: "t3", overlay }),
+      closeOverlay: (id: string) => closed.push(id),
+    };
+    const Peek = new Function(...Object.keys(globals), `${peekSource}; return Peek;`)(...Object.values(globals));
+    const peek = new Peek();
+    peek.init({}, {});
+    return { peek, closed, ran, setTerminals: (next: any[]) => { current = next; } };
   };
-  const Peek = new Function(...Object.keys(globals), `${peekSource}; return Peek;`)(...Object.values(globals));
-  const peek = new Peek();
-  peek.init({}, {});
-  expect(closed).toEqual([]);
-  const liveTree = peek.render().node as Node;
+
+  // Live -> finished before render closes once and removes keep button.
+  const first = mountPeek([{ address: "t3", state: "live", status: "working", name: "worker", parent: "t1" }]);
+  expect(first.closed).toEqual([]);
+  const liveTree = first.peek.render().node as Node;
   const keepBtn = findById(liveTree, "keep")!;
-  expect(keepBtn).not.toBeNull();
+  expect(textOf(keepBtn)).toBe("↗ keep");
 
-  current = [{ address: "t3", state: "finished", status: "working", name: "worker", parent: "t1" }];
-  const exitedTree = peek.render().node as Node;
-  expect(closed).toEqual(["peek-1"]);
+  first.setTerminals([{ address: "t3", state: "finished", status: "working", name: "worker", parent: "t1" }]);
+  const exitedTree = first.peek.render().node as Node;
+  expect(first.closed).toEqual(["peek-1"]);
   expect(findById(exitedTree, "keep")).toBeNull();
-
-  peek.render();
-  expect(closed).toEqual(["peek-1"]);
+  first.peek.render();
+  expect(first.closed).toEqual(["peek-1"]);
   keepBtn.click!();
-  expect(ran).toEqual([]);
+  expect(first.ran).toEqual([]);
+
+  // Click guard blocks terminal.keep when target finishes before re-render.
+  const keepRace = mountPeek([{ address: "t3", state: "live", status: "working", name: "worker", parent: "t1" }], [], "peek-2");
+  const keepRaceBtn = findById(keepRace.peek.render().node as Node, "keep")!;
+  keepRace.setTerminals([{ address: "t3", state: "finished", status: "working", name: "worker", parent: "t1" }]);
+  keepRaceBtn.click!();
+  expect(keepRace.closed).toEqual(["peek-2"]);
+  expect(keepRace.ran).toEqual([]);
+
+  // Click guard blocks pane.focus ("go to") when a paned target finishes before re-render.
+  const gotoRace = mountPeek(
+    [{ address: "t3", state: "live", status: "working", name: "worker", parent: "t1" }],
+    [{ pane: "p3", terminal: "t3", tab: "tab-3" }],
+    "peek-3",
+  );
+  const gotoBtn = findById(gotoRace.peek.render().node as Node, "keep")!;
+  expect(textOf(gotoBtn)).toBe("↗ go to");
+  gotoRace.setTerminals([{ address: "t3", state: "finished", status: "working", name: "worker", parent: "t1" }]);
+  gotoBtn.click!();
+  expect(gotoRace.closed).toEqual(["peek-3"]);
+  expect(gotoRace.ran).toEqual([]);
+
+  // Opening peek on an already finished terminal auto-closes in init even if agents() is stale.
+  const alreadyExited = mountPeek(
+    [{ address: "t3", state: "finished", status: "working", name: "worker", parent: "t1" }],
+    [],
+    "peek-4",
+    [{ address: "t3", status: "working" }],
+  );
+  expect(alreadyExited.closed).toEqual(["peek-4"]);
+  expect(findById(alreadyExited.peek.render().node as Node, "keep")).toBeNull();
+  expect(alreadyExited.closed).toEqual(["peek-4"]);
+  expect(alreadyExited.ran).toEqual([]);
 });
 
 test("pane context menu omits Send back when parent is exited", () => {
-  const buildMenuItems = (parentState: string) => {
+  const buildMenuItems = (parentState: string | null | undefined) => {
+    const parent = parentState === undefined
+      ? { address: "t1", name: "parent", labels: {} }
+      : { address: "t1", state: parentState, name: "parent", labels: {} };
     const globals = {
       View: class {}, div: () => element(), svg: (s: string) => element(s), v_flex: () => element(), h_flex: () => element(),
       run: () => {}, props: () => ({}), closeOverlay: () => {}, openOverlay: () => {},
       theme: () => theme, keys: () => [], window: () => ({ platform: "macos" }),
       terminals: () => [
-        { address: "t1", state: parentState, name: "parent", labels: {} },
+        parent,
         { address: "t2", state: "live", parent: "t1", name: "child", labels: {} },
       ],
       spaces: () => [],
@@ -1110,7 +1151,14 @@ test("pane context menu omits Send back when parent is exited", () => {
     const items = new Function(...Object.keys(globals), `${menuSource}; return items;`)(...Object.values(globals));
     return items({ tab: "pane", target: { pane: "p2", terminal: "t2" } }, null);
   };
-  expect(buildMenuItems("finished").some((it: any[]) => String(it[0]).startsWith("Send back to"))).toBe(false);
+  for (const nonLive of ["finished", "", null, undefined]) {
+    const menuItems = buildMenuItems(nonLive);
+    const labels = menuItems.map((it: any[]) => String(it[0]));
+    expect(labels.some((label) => label.startsWith("Send back to"))).toBe(false);
+    for (const kept of ["Rename", "Split right", "Split down", "Zoom", "Send right-clicks to pane", "Close pane"]) {
+      expect(labels).toContain(kept);
+    }
+  }
   expect(buildMenuItems("live").some((it: any[]) => String(it[0]).startsWith("Send back to"))).toBe(true);
 });
 
@@ -1159,15 +1207,18 @@ test("non-default agents and sheet-side layouts keep hiding exited helpers", () 
   const Agents = new Function("View", `${nonDefaultAgentsSource}; return Agents;`)(class {});
   const a = new Agents();
   const all = [
-    { address: "t1", state: "live", status: "working", parent: null, labels: {} },
+    { address: "t1", state: "live", status: "idle", parent: null, labels: {} },
     { address: "t2", state: "live", status: "working", parent: "t1", labels: {} },
     { address: "t3", state: "finished", status: "working", parent: "t1", labels: {} },
+    { address: "t4", state: "finished", status: "blocked", parent: "t1", labels: {} },
+    { address: "t5", state: "", status: "blocked", parent: "t1", labels: {} },
+    { address: "t6", status: "blocked", parent: "t1", labels: {} },
   ];
   expect(a.tree(all, "t1").map((row: any) => row.t.address)).toEqual(["t2"]);
 
   const globals = {
     div: () => element(), image: (s: string) => element(s), svg: (s: string) => element(s), h_flex: () => element(), v_flex: () => element(),
-    agents: () => [liveAgent("t1")],
+    agents: () => [liveAgent("t1", { status: "idle" })],
     terminals: () => all,
     panes: () => [],
     focused: () => null,
@@ -1188,7 +1239,10 @@ test("non-default agents and sheet-side layouts keep hiding exited helpers", () 
   const view = new AgentList({ timer: { every() {}, after() {} }, spawn() {} }, false);
   const ids = view.rows(theme, false).flatMap((item: any) => collectIds(item.node as Node));
   expect(ids).toContain("helper-t1-t2");
-  expect(ids).not.toContain("helper-t1-t3");
+  for (const hidden of ["helper-t1-t3", "helper-t1-t4", "helper-t1-t5", "helper-t1-t6"]) {
+    expect(ids).not.toContain(hidden);
+  }
+  expect(ids).not.toContain("agent-section-status-blocked");
 });
 
 // --- Sidebar agent states & guarded row Kill coverage ---
