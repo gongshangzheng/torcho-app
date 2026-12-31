@@ -8871,11 +8871,14 @@ mod tests {
     fn real_core_in_own_process(name: &str) {
         let bin = fault_core_bin();
         let pid = std::process::id();
-        let root = crate::test_tmp().join(format!("herdr-real-core-{name}-{pid}"));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let run_id = format!("{pid}-{seq}");
+        let root = std::path::PathBuf::from(format!("/tmp/hcrc-{run_id}"));
         let state = root.join("state");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&state).unwrap();
-        let session = format!("test-encantado-{name}-{pid}");
+        let session = format!("f{run_id}");
         let bin_env = bin.to_string_lossy().into_owned();
         let state_env = state.to_string_lossy().into_owned();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
