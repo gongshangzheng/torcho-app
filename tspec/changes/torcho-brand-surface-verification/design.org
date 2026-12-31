@@ -39,6 +39,7 @@
 
 - Owner 已于 2026-12-30 批准最小品牌 allowlist：精确上下文中的迁移说明文案与上游 Apache-2.0 归属可保留 herdr 字样，其余用户可见品牌必须为 Torcho。
 - Core bundle 路径的唯一基线为 ~$HOME/.local/share/torcho-core/current~。
+- 交叉引用（owner 决定 4A，2026-12-31，见 ~torcho-windows-install-lifecycle~ 任务 ~0c54b3c0-47ff-4010-97a2-b5cc94638957~）：~HERDR_APP_RELEASE~ 保留为白名单技术环境变量名，并裁决直接指向 ~https://github.com/gongshangzheng/torcho-app~（~src/update.rs:74~ 中 ~releases()~ 默认值已指向该地址）；本 docs-only 提交暂不改动 ~scripts/package~、~README.md:106~ 与 ~scripts/brand-audit.test.ts:131~。
 
 * Risks & Boundaries
 

@@ -40,6 +40,6 @@
 
 * Open Questions
 
-- 正式包是否启用 ~HERDR_APP_RELEASE~ 应用内自动更新通道，还是 219 仅交付安装器脚本升级并明确关闭/改写 README 自动更新描述？该二选一由下游路线任务执行；两条路线都必须满足无回滚、无备份与无历史兼容目录约束。
+- 已裁决（owner 决定 4A，2026-12-31，关联任务 ~0c54b3c0-47ff-4010-97a2-b5cc94638957~）：选择启用应用内更新路线 A，~HERDR_APP_RELEASE~ 直接指向 ~https://github.com/gongshangzheng/torcho-app~（~src/update.rs:74~ 中 ~releases()~ 默认值已指向该地址，~option_env!("HERDR_APP_RELEASE").is_some()~ 作为编译期开关）。本 docs-only 提交暂不改动 ~scripts/package~、~README.md:106~ 与 ~scripts/brand-audit.test.ts:131~；后续实现仍须满足无回滚、无备份与无历史兼容目录约束。
 - Owner settled the lifecycle policy on 2026-12-30: zero rollback, zero backup, and zero legacy-compatibility cleanup. A missing uninstall script or registration failure fails installation before replacing a valid prior root; no restore path is required.
 - Current staging directories carry explicit ownership metadata. Historical unmarked ~$name.old~ and ~$name.new~ directories are not recognized, cleaned, or treated as install artifacts.

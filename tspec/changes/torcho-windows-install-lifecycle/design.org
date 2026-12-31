@@ -40,7 +40,7 @@
 - ~HERDR_APP_UPDATE_EXPECTED~ 单次重启保护（~apply_on_startup~，~src/update.rs:673~）启动时先读出并立即从环境移除，因此后续 App 拉起的 Core 与终端子进程不会继承该 guard；重启动版本不匹配时只记警告不再自动重试，防止无限重启循环。
 - ~register_windows_install~（~src/update.rs:~762 附近）在 ~$LOCALAPPDATA\\Programs\\torcho-app~ 下运行安装内 ~uninstall.ps1 -RegisterVersion <CARGO_PKG_VERSION>~ 更新 Installed Apps 的版本号；验收时核对升级后控制面板显示版本与新 exe 的 ~--version~ 一致。
 
-发布通道外部条件：由于 ~scripts/package~ 明确注释更新与遥测在 Torcho 发布通道就绪前保持关闭（~shortcut:~ 注释），当前正式归档不满足 ~README.md~ 描述的应用内更新。本 Change 把“发布通道与 ~HERDR_APP_RELEASE~ 决策”列为独立任务：若 owner 决定启用，需在 ~scripts/package~ 或发布流水线构建前设置与发布基础设施一致的 ~HERDR_APP_RELEASE~ 值并部署匹配的 ~app/latest.json~ 索引；若决定 219 只交付安装器升级而不启用应用内更新，则必须修改 README 和安装器顶部注释以准确说明“运行中的旧版保持运行直到退出；通过重跑安装脚本升级”，并让 ~README.md~ 的 Updates 章节与真实渠道状态一致。两种路线都通过同一套显式安装器验收，只有第一条路线额外跑应用内自动更新实机验收（第二条路线验证默认应用内更新关闭且不产生半下载文件）。
+发布通道裁决（owner 决定 4A，2026-12-31，关联任务 ~0c54b3c0-47ff-4010-97a2-b5cc94638957~）：选择路线 A，~HERDR_APP_RELEASE~ 直接指向 ~https://github.com/gongshangzheng/torcho-app~。源码核对确认 ~src/update.rs:74~ 的 ~releases()~ 默认值已是 ~https://github.com/gongshangzheng/torcho-app~，而 ~checks_app()~ / ~checks_core()~（~src/update.rs:108-115~）以 ~option_env!("HERDR_APP_RELEASE").is_some()~ 作为编译期开关。本 docs-only 提交保留 ~scripts/package~、~README.md:106~ 与 ~scripts/brand-audit.test.ts:131~ 不变；下游实现任务需在 ~scripts/package~ 或发布流水线构建前设置 ~HERDR_APP_RELEASE=https://github.com/gongshangzheng/torcho-app~、同步 ~README.md~ 与 ~scripts/brand-audit.test.ts~、部署匹配的 ~app/latest.json~ 索引，并跑应用内自动更新实机验收。
 
 ** 会话与数据保护跨全流程不变量
 
@@ -71,6 +71,6 @@ Windows 实机验收要求（本阶段只设计）：
 
 ** 开放问题与已裁决约束
 
-- 发布通道与 ~HERDR_APP_RELEASE~ 启用路线仍由下游任务执行；两条路线都必须使用无回滚、无备份替换。
+- Owner 已于 2026-12-31 裁决发布通道（决定 4A，~0c54b3c0-47ff-4010-97a2-b5cc94638957~）：路线 A，~HERDR_APP_RELEASE~ 直接指向 ~https://github.com/gongshangzheng/torcho-app~；本 docs-only 提交未修改 ~scripts/package~、~README.md:106~ 与 ~scripts/brand-audit.test.ts:131~，实现与实机验收由下游任务执行，且必须使用无回滚、无备份替换。
 - Installed Apps 注册失败或归档缺 ~uninstall.ps1~ 时安装脚本在替换有效旧根前整体失败，不警告后继续。
 - Owner 已关闭历史目录兼容问题：只清理带当前安装归属标记的暂存目录；历史无标记 ~.old~/~.new~ 目录保留原样，不由本生命周期识别或删除。

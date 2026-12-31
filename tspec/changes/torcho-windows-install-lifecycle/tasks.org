@@ -94,9 +94,16 @@ Scenario: 同名前缀诱饵目录与外部同名进程不受损 中 torcho-app.
 :DEPENDS_ON: 801c92e3-6bab-45d8-8587-331abf169e75, 8f1a6ad5-2a05-4d04-a098-64c970951f74
 :HANDLE: owner-herdr-app-release
 :END:
-依据 owner 裁决执行二选一：路线 A 在 scripts/package 或发布流水线设置与发布源一致的 HERDR_APP_RELEASE 并发布匹配的 app/latest.json（url/sha256），保留 checks_app 通道验证；路线 B 保持正式包应用内更新关闭并同步修改 README.md Updates 章节与 install.ps1/scripts/package 注释，明确脚本升级语义。两条路线都使用无备份、无 .old 回滚替换。核对当前 receipt 与暂存 --version 一致性、替换失败显式错误或残余报告、子终端 cd 锁安装目录时不死循环、leave_install_folder、HERDR_APP_UPDATE_EXPECTED 启动即移除不传给子终端、register_windows_install 更新 DisplayVersion。
+依据 owner 决定 4A（2026-12-31）：已选定路线 A，HERDR_APP_RELEASE 直接指向 https://github.com/gongshangzheng/torcho-app（src/update.rs 的 releases() 默认值已是该 URL，checks_app()/checks_core() 以 option_env!("HERDR_APP_RELEASE").is_some() 作编译期开关）。后续实现须在 scripts/package 或发布流水线设置 HERDR_APP_RELEASE、部署匹配的 app/latest.json（url/sha256）、同步 README.md:106 与 scripts/brand-audit.test.ts:131，并保留无备份、无 .old 回滚替换。核对当前 receipt 与暂存 --version 一致性、替换失败显式错误或残余报告、子终端 cd 锁安装目录时不死循环、leave_install_folder、HERDR_APP_UPDATE_EXPECTED 启动即移除不传给子终端、register_windows_install 更新 DisplayVersion。
 ** Criteria
 Scenario: 通道未启用时文档如实描述脚本升级 与 Scenario: 启用通道后的暂存回执校验与单次重启替换 中对应已选路线场景全部通过（路线 B 验证后台不自动下载交换且无当前归属暂存半包）；替换流程无备份和 .old 回滚；README 与脚本注释无“每小时自动更新”虚假承诺。
+** Evidences
+*** Owner decision 4A recorded: HERDR_APP_RELEASE points to gongshangzheng/torcho-app
+:PROPERTIES:
+:ID: 7e2a8c41-9d0b-4f3c-9a51-4a0c54b3c001
+:SLUG: owner-decision-4a-herdr-app-release
+:END:
+On 2026-12-31, owner selected Route A (decision 4A) for task 0c54b3c0-47ff-4010-97a2-b5cc94638957: HERDR_APP_RELEASE points directly to https://github.com/gongshangzheng/torcho-app. src/update.rs:74 already defaults releases() to https://github.com/gongshangzheng/torcho-app while checks_app()/checks_core() gate on option_env!("HERDR_APP_RELEASE").is_some(). This docs-only commit leaves scripts/package, README.md:106, and scripts/brand-audit.test.ts:131 unchanged pending implementation and channel verification; task stays TODO.
 * TODO 在隔离 Windows x64 VM 对正式安装版执行全流程验收（仅设计）
 :PROPERTIES:
 :ID: 4273881a-ed00-4551-9aac-aeaa0dcfb185
