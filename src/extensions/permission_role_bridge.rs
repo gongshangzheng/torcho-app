@@ -134,6 +134,163 @@ fn error_envelope(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    struct IsolatedCore {
+        bin: std::path::PathBuf,
+        root: std::path::PathBuf,
+        session: String,
+    }
+
+    #[cfg(unix)]
+    impl IsolatedCore {
+        fn start() -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+
+            let bin = std::env::var_os("HC_TEST_CORE")
+                .filter(|value| !value.is_empty())
+                .map(std::path::PathBuf::from)
+                .or_else(|| crate::core_bin::find(None).ok().flatten())
+                .expect("set HC_TEST_CORE=$HOME/.local/bin/hc or install herdr-core");
+            assert!(crate::core_bin::version(&bin).is_some(), "{} is not herdr-core", bin.display());
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+            let pid = std::process::id();
+            let root = std::path::PathBuf::from(format!("/tmp/hcrc-{pid}-{seq}"));
+            let _ = std::fs::remove_dir_all(&root);
+            for dir in ["home", "config", "state", "run"] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+            }
+            let core = Self { bin, root, session: format!("f{pid}{seq}") };
+            let started = core.command(&["server", "start"]).output().unwrap();
+            assert!(
+                started.status.success(),
+                "isolated core failed: {}{}",
+                String::from_utf8_lossy(&started.stdout),
+                String::from_utf8_lossy(&started.stderr)
+            );
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !core.socket().exists() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "isolated core never created {}",
+                    core.socket().display()
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            core
+        }
+
+        fn command(&self, args: &[&str]) -> std::process::Command {
+            use std::process::Stdio;
+
+            let mut command = crate::spawn::command(&self.bin);
+            command
+                .args(args)
+                .env_remove("HC_SOCKET")
+                .env("HOME", self.root.join("home"))
+                .env("XDG_CONFIG_HOME", self.root.join("config"))
+                .env("XDG_STATE_HOME", self.root.join("state"))
+                .env("XDG_RUNTIME_DIR", self.root.join("run"))
+                .env("HC_SESSION", &self.session)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            command
+        }
+
+        fn socket(&self) -> std::path::PathBuf {
+            self.root.join("run/herdr-core").join(format!("{}.sock", self.session))
+        }
+
+        fn client(&self) -> std::process::Child {
+            use std::process::Stdio;
+
+            self.command(&["connect"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("start an ordinary hc connect subprocess")
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for IsolatedCore {
+        fn drop(&mut self) {
+            use std::process::Stdio;
+
+            let _ = self
+                .command(&["server", "stop"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[cfg(unix)]
+    fn call_core(
+        input: &mut impl std::io::Write,
+        output: &mut impl std::io::BufRead,
+        id: u64,
+        method: &str,
+        params: Value,
+    ) -> Value {
+        let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
+        input.write_all(&0u32.to_le_bytes()).unwrap();
+        input.write_all(&[crate::hc::DATA]).unwrap();
+        input.write_all(&(request.len() as u32).to_le_bytes()).unwrap();
+        input.write_all(request.as_bytes()).unwrap();
+        let mut header = [0u8; 9];
+        output.read_exact(&mut header).unwrap();
+        assert_eq!(u32::from_le_bytes(header[0..4].try_into().unwrap()), 0);
+        assert_eq!(header[4], crate::hc::DATA);
+        let mut body = vec![0; u32::from_le_bytes(header[5..9].try_into().unwrap()) as usize];
+        output.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires HC_TEST_CORE=$HOME/.local/bin/hc"]
+    fn real_core_subprocess_role_switch_is_denied() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let core = IsolatedCore::start();
+        let mut child = core.client();
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        input
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"framed\":true}}\n")
+            .unwrap();
+        let mut hello_line = String::new();
+        output.read_line(&mut hello_line).unwrap();
+        let hello: Value = serde_json::from_str(&hello_line).unwrap();
+        assert_eq!(hello["result"]["framed"], json!(true), "core hello: {hello}");
+
+        let listed = call_core(&mut input, &mut output, 1, "terminal.list", json!({"all": true}));
+        assert!(listed.get("result").is_some(), "ordinary subprocess socket is live: {listed}");
+
+        let refused = call_core(
+            &mut input,
+            &mut output,
+            2,
+            ROLE_SWITCH_METHOD,
+            json!({"target": {"terminal": "t1"}, "role_name": "Verifier"}),
+        );
+        let error = refused.get("error").unwrap_or_else(|| panic!("ordinary subprocess switched a role: {refused}"));
+        let kind = error["data"]["kind"].as_str().unwrap_or_default();
+        assert!(
+            matches!(
+                kind,
+                "unknown_method" | "role_denied" | "permission_denied" | "host_identity_denied" | "host_identity_unconfigured"
+            ),
+            "expected a structured denial, got {refused}"
+        );
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
     #[test]
     fn validates_exact_terminal_or_agent_target_and_rejects_extra_fields() {
         assert_eq!(
