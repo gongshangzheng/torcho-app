@@ -1893,6 +1893,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn write_workspace_uses_only_torcho_app_config_dir() {
+        let root = std::env::temp_dir().join(format!(
+            "torcho-app-config-write-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let torcho_home = root.join("torcho-home");
+        let herdr_config = root.join("herdr-config");
+        let herdr_home = root.join("herdr-home");
+        let login_home = root.join("login-home");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mods::tests::write_workspace_uses_only_torcho_app_config_dir_in_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("TORCHO_TEST_CONFIG_WRITE_CHILD", "1")
+            .env("TORCHO_APP_CONFIG_DIR", &torcho_home)
+            .env("HERDR_APP_CONFIG_DIR", &herdr_config)
+            .env("HERDR_APP_HOME", &herdr_home)
+            .env("HOME", &login_home)
+            .output()
+            .unwrap();
+        let log = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success() && log.contains("1 passed"), "{log}");
+        assert!(torcho_home.join("AGENTS.md").is_file());
+        assert!(torcho_home.join("herdr.d.ts").is_file());
+        assert!(torcho_home.join("mods/sheet-side-roles/main.js").is_file());
+        assert!(torcho_home.join("frame/welcome/torcho.png").is_file());
+        for path in [&herdr_config, &herdr_home, &login_home] {
+            assert!(!path.exists(), "write_workspace created {}", path.display());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn write_workspace_uses_only_torcho_app_config_dir_in_child() {
+        if std::env::var_os("TORCHO_TEST_CONFIG_WRITE_CHILD").is_none() {
+            return;
+        }
+        write_workspace().unwrap();
+    }
+
+    #[test]
     fn wsl_host_exec_preserves_explicit_cwd_and_guest_output_bytes() {
         let cwd = Path::new(r"C:\Users\Alice Smith\repo");
         let command = wsl_host_command(&["-e".into(), "pwd".into()], Some(cwd.to_str().unwrap())).unwrap();
