@@ -8861,7 +8861,7 @@ mod tests {
         let bin = std::env::var_os("HC_TEST_CORE")
             .filter(|value| !value.is_empty())
             .map(std::path::PathBuf::from)
-            .or_else(|| crate::core_bin::find(None))
+            .or_else(|| crate::core_bin::find(None).ok().flatten())
             .expect("set HC_TEST_CORE or install herdr-core before running the real-core launch matrix");
         assert!(crate::core_bin::version(&bin).is_some(), "{} is not herdr-core", bin.display());
         bin
