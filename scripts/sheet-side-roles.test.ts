@@ -905,22 +905,102 @@ test("default sidebar renders exited helper dimmed with read-only right-click me
     { address: "t2", state: "live", status: "working", parent: "t1", name: "live-worker", labels: {} },
     { address: "t3", state: "finished", status: "working", parent: "t1", name: "done-worker", labels: {} },
   ];
-  const { nodes, writes, overlays } = buildRows([liveAgent("t1")], all, "t1", "priority");
-  const exitedRow = nodes.get("helper-t1-t3")!;
-  expect(exitedRow).toBeDefined();
-  expect(exitedRow.tooltip).toContain("Exited (finished)");
-  expect(textOf(exitedRow)).toContain("done-worker");
-  const svgs: string[] = [];
-  walk(exitedRow, node => { if (node.src) svgs.push(node.src); });
-  expect(svgs).toContain("mods/workspace-chrome/square.svg");
-  exitedRow.click!();
-  expect(writes).toEqual([]);
-  exitedRow.mouseDown!.right({}, { stop_propagation() {} });
-  expect(overlays).toHaveLength(1);
-  expect(overlays[0].props).toMatchObject({ roles: true, helper: true, exited: true, address: "t3", terminalId: "t3" });
+  for (const sort of ["priority", "grouped"]) {
+    const { nodes, writes, overlays } = buildRows([liveAgent("t1")], all, "t1", sort);
+    const ids = [...nodes.keys()];
+    expect(ids.indexOf("agent-t1")).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf("helper-t1-t2")).toBeGreaterThan(ids.indexOf("agent-t1"));
+    expect(ids.indexOf("helper-t1-t3")).toBeGreaterThan(ids.indexOf("helper-t1-t2"));
 
-  nodes.get("helper-t1-t2")!.click!();
-  expect(writes).toEqual([["terminal.peek", { terminal: "t2" }]]);
+    const exitedRow = nodes.get("helper-t1-t3")!;
+    expect(exitedRow).toBeDefined();
+    expect(exitedRow.tooltip).toContain("Exited (finished)");
+    expect(textOf(exitedRow)).toContain("done-worker");
+    let labelColor: string | undefined;
+    let squareColor: string | undefined;
+    walk(exitedRow, node => {
+      if (textOf(node) === "done-worker" && node.textColor) labelColor = node.textColor;
+      if (node.src === "mods/workspace-chrome/square.svg") squareColor = node.textColor;
+    });
+    expect(labelColor).toBe(theme.dim);
+    expect(squareColor).toBe(theme.dim);
+    expect(exitedRow.cursor).toBeUndefined();
+    exitedRow.click!();
+    expect(writes).toEqual([]);
+    exitedRow.mouseDown!.right({}, { stop_propagation() {} });
+    expect(overlays).toHaveLength(1);
+    expect(overlays[0].props).toMatchObject({ roles: true, helper: true, exited: true, address: "t3", terminalId: "t3" });
+
+    nodes.get("helper-t1-t2")!.click!();
+    expect(writes).toEqual([["terminal.peek", { terminal: "t2" }]]);
+  }
+});
+
+test("removed-parent orphans, parentless finished, ordinary children, multi-level trees, and cycles render safely without fake parents", () => {
+  const { buildAgentModel } = model();
+  const parent = { address: "t1", status: "idle" };
+  const orphanAgent = { address: "t-orphan-agent", status: "idle" };
+  const all = [
+    { address: "t1", state: "live", status: "idle", parent: null, labels: {} },
+    { address: "t0", state: "live", status: null, parent: null, labels: {} },
+    { address: "t5", state: "finished", status: null, parent: "t0", name: "ordinary-child", labels: {} },
+    { address: "t9", state: "finished", status: "working", parent: null, name: "parentless-done", labels: {} },
+    // Parent "t-removed" is absent from both list and all while children briefly remain.
+    { address: "t-orphan-finished", state: "finished", status: "working", parent: "t-removed", name: "orphan-done", labels: {} },
+    { address: "t-orphan-live", state: "live", status: "working", parent: "t-removed", name: "orphan-live", labels: {} },
+    { address: "t-orphan-agent", state: "live", status: "idle", parent: "t-removed", name: "orphan-agent", labels: {} },
+    // Multi-level live helper -> finished descendant under live ancestor t1.
+    { address: "t2", state: "live", status: "idle", parent: "t1", name: "mid-live", labels: {} },
+    { address: "t3", state: "finished", status: "working", parent: "t2", name: "leaf-done", labels: {} },
+    // Multi-level finished intermediate helper must stay a leaf without rendering descendants.
+    { address: "t6", state: "finished", status: "working", parent: "t1", name: "mid-done", labels: {} },
+    { address: "t7", state: "finished", status: "working", parent: "t6", name: "under-mid-done", labels: {} },
+    { address: "t8", state: "live", status: "working", parent: "t7", name: "under-mid-done-live", labels: {} },
+    // Cycle among live helper records must terminate cleanly.
+    { address: "c1", state: "live", status: "idle", parent: "c2", name: "cycle-1", labels: {} },
+    { address: "c2", state: "live", status: "idle", parent: "c1", name: "cycle-2", labels: {} },
+  ];
+  const parentOf = new Map(all.map(t => [t.address, t.parent]));
+  const built = buildAgentModel([parent, orphanAgent], all, parentOf);
+  expect(built.helpers.has("t-removed")).toBe(false);
+  expect(built.childOf.has("t-removed")).toBe(false);
+  expect(built.helpers.get("t1").map((k: any) => ({ addr: k.terminal.address, lines: k.lines, exited: k.exited }))).toEqual([
+    { addr: "t2", lines: ["├"], exited: false },
+    { addr: "t3", lines: ["│", "└"], exited: true },
+    { addr: "t6", lines: ["└"], exited: true },
+  ]);
+  expect(built.hiddenUnderExited.has("t7")).toBe(true);
+  for (const dropped of ["t5", "t9", "t-orphan-finished", "t-orphan-live", "t7", "t8", "c1", "c2"]) {
+    expect(built.nested.has(dropped)).toBe(false);
+  }
+
+  const rendered = buildRows(
+    [liveAgent("t1", { status: "idle" }), liveAgent("t-orphan-agent", { status: "idle" })],
+    all,
+    "t1",
+    "priority",
+    false,
+  );
+  // Expand the Idle section so t-orphan-agent is also checked when visible.
+  rendered.nodes.get("agent-section-status-idle")!.click!(null, { notify() {} });
+  const expanded = new Map<string, Node>();
+  rendered.view.rows(theme, false, 268).forEach((item: any) => walk(item.node, node => { if (node.id) expanded.set(node.id, node); }));
+  const ids = [...expanded.keys()];
+  expect(ids.indexOf("agent-t1")).toBeGreaterThanOrEqual(0);
+  expect(ids.indexOf("helper-t1-t2")).toBeGreaterThan(ids.indexOf("agent-t1"));
+  expect(ids.indexOf("helper-t1-t3")).toBeGreaterThan(ids.indexOf("helper-t1-t2"));
+  expect(ids.indexOf("helper-t1-t6")).toBeGreaterThan(ids.indexOf("helper-t1-t3"));
+  // No top-level promotion, no fake parent, no finished/exited section, no descendants under finished intermediate node.
+  for (const absent of [
+    "agent-t-removed", "agent-t0", "agent-t2", "agent-t3", "agent-t5", "agent-t6", "agent-t7", "agent-t8", "agent-t9",
+    "agent-t-orphan-finished", "agent-t-orphan-live", "agent-c1", "agent-c2",
+    "helper-t1-t5", "helper-t1-t9", "helper-t1-t-orphan-finished", "helper-t1-t-orphan-live",
+    "helper-t1-t7", "helper-t1-t8",
+    "agent-section-status-exited", "agent-section-status-finished",
+  ]) {
+    expect(expanded.has(absent)).toBe(false);
+  }
+  expect(expanded.has("agent-t-orphan-agent")).toBe(true);
 });
 
 test("default sidebar excludes exited parent agents and children pointing to exited parents in wide, grouped, and rail modes", () => {

@@ -268,13 +268,17 @@ export function panes(): PaneInfo[];
  *  Without a supplied order, navigation uses model order. */
 export function setAgentOrder(addresses: string[]): null;
 
-/** Every core terminal as `hc ls --json` describes it (address, argv, name, template, parent,
- *  labels, state, ...), with `status` as a plain word, the agent's report in `report`, and
- *  `program` (see Program). Parent addresses use the same machine names as `address`;
- *  parents on this computer use bare terminal IDs. Parents that cannot be mapped
- *  stay as the core reported them. View-local selection uses TerminalCell positions;
- *  selection is null when absent or without an attached view. Updates when selection changes,
- *  not on cursor motion or output. Start at the cursor with terminal.select and read selection.end. Live. */
+/** Every core terminal the event stream still describes (live and retained finished
+ *  records until core emits `removed` or replaces them on `missed`), with `address`,
+ *  `argv`, `name`, `template`, `parent`, `labels`, `state`, and related fields, plus
+ *  `status` as a plain word, the agent's report in `report`, and `program` (see Program).
+ *  Retained `finished` records keep their last `status`/`report` for history display,
+ *  while attach/peek/kill and terminal links accept only `state === "live"`. Parent
+ *  addresses use the same machine names as `address`; parents on this computer use bare
+ *  terminal IDs. Parents that cannot be mapped stay as the core reported them. View-local
+ *  selection uses TerminalCell positions; selection is null when absent or without an
+ *  attached view. Updates when selection changes, not on cursor motion or output. Start
+ *  at the cursor with terminal.select and read selection.end. Live. */
 export function terminals(): (Record<string, any> & TerminalSelectionState)[];
 
 /** Reads up to 128 rows from an attached terminal view, or returns null without a view.
