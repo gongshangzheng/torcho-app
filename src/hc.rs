@@ -316,6 +316,9 @@ impl std::error::Error for ReplyDisconnected {}
 
 pub fn is_timeout(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| cause.downcast_ref::<ReplyTimeout>().is_some())
+        || error.downcast_ref::<RpcError>().is_some_and(|rpc| {
+            rpc.outcome().or_else(|| rpc.kind()) == Some("timeout")
+        })
 }
 
 pub fn no_reply(error: &anyhow::Error) -> bool {
@@ -323,6 +326,8 @@ pub fn no_reply(error: &anyhow::Error) -> bool {
         cause.downcast_ref::<NoReply>().is_some()
             || cause.downcast_ref::<ReplyTimeout>().is_some()
             || cause.downcast_ref::<ReplyDisconnected>().is_some()
+    }) || error.downcast_ref::<RpcError>().is_some_and(|rpc| {
+        matches!(rpc.outcome().or_else(|| rpc.kind()), Some("timeout" | "unknown"))
     })
 }
 
@@ -768,7 +773,10 @@ impl Core {
     /// label: a `terminal.run` whose reply timed out or was lost may still have
     /// started a terminal, including one that exited immediately.
     pub fn find_launch(&self, attempt: &str, on: Option<&str>) -> anyhow::Result<LaunchLookup> {
-        let params = json!({"labels": {"herdr.launch": attempt}, "on": on});
+        let mut params = json!({"all": true, "labels": {"herdr.launch": attempt}});
+        if let Some(on) = on {
+            params["on"] = json!(on);
+        }
         let listed = self.call_timeout("terminal.list", params, Duration::from_secs(10))?;
         let records = listed["terminals"]
             .as_array()
@@ -1410,6 +1418,8 @@ mod tests {
                 return Some(Err(json!({"message": "unexpected mutation"})));
             }
             assert_eq!(request["params"]["labels"]["herdr.launch"], "p1-a1");
+            assert_eq!(request["params"]["all"], true, "finished records need a full listing");
+            assert_eq!(request["params"].get("on"), None);
             let terminals = match *which.lock().unwrap() {
                 0 => json!([
                     {"address":"t-live","state":"live","cwd":"/real","labels":{"herdr.launch":"p1-a1"}},
@@ -1460,6 +1470,9 @@ mod tests {
         assert_eq!(core_request_result(&rpc(json!({"message":"no reply from core","data":{"kind":"unavailable"}}))), CoreRequestResult::Failed);
         assert_eq!(core_request_result(&rpc(json!({"message":"timed out","data":{"kind":"timeout"}}))), CoreRequestResult::Timeout);
         assert_eq!(core_request_result(&rpc(json!({"message":"unknown","data":{"outcome":"unknown"}}))), CoreRequestResult::Unknown);
+        assert!(is_timeout(&rpc(json!({"message":"timed out","data":{"kind":"timeout"}}))));
+        assert!(no_reply(&rpc(json!({"message":"unknown","data":{"outcome":"unknown"}}))));
+        assert!(!no_reply(&rpc(json!({"message":"no reply from core","data":{"kind":"unavailable"}}))));
         assert!(is_interrupted(&rpc(json!({"message":"EINTR","data":{"kind":"spawn_failed","os_error":4}}))));
         assert!(is_remote_unreachable(&rpc(json!({"message":"dial failed","data":{"kind":"unreachable","process_created":false}}))));
         assert!(!is_remote_unreachable(&rpc(json!({"message":"maybe started","data":{"kind":"unreachable","process_created":true}}))));
