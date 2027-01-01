@@ -822,6 +822,8 @@ pub struct AppWindow {
     update_status: String,
     /// The embedded task graph / frozen Wiki host panel state machine and session.
     task_graph: crate::extensions::task_graph_host::TaskGraphPanel,
+    /// Per-worktree registry and non-recursive `notify` watchers for `task-graph` mod blocks.
+    task_graph_blocks: RefCell<crate::extensions::task_graph_block::TaskGraphBlockManager>,
     session_pages: SessionPageRegistry,
     session_worktree_access: WorktreeAccessSet,
     active_session_page: Option<String>,
@@ -949,6 +951,9 @@ impl AppWindow {
             update_status: String::new(),
             task_graph: crate::extensions::task_graph_host::TaskGraphPanel::new(
                 crate::core_bin::pinned_task_graph_core(),
+            ),
+            task_graph_blocks: RefCell::new(
+                crate::extensions::task_graph_block::TaskGraphBlockManager::default(),
             ),
             session_pages: SessionPageRegistry::new(),
             session_worktree_access: WorktreeAccessSet::default(),
@@ -1872,15 +1877,43 @@ impl AppWindow {
         }
     }
 
-    fn remove_copy(&mut self, slot: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(copy) = self.copies.remove(slot)
-            && let (Some(runtime), Some(root)) = (&self.runtime, copy.root)
+    fn register_task_graph_copy(&self, slot: &str, copy: &Copy) {
+        if copy.inst.name != crate::extensions::task_graph_block::TASK_GRAPH_MOD_NAME
+            || copy.root.is_none()
         {
-            runtime.close(&root, std::time::Instant::now() + Duration::from_millis(250), window, cx).detach();
+            return;
+        }
+        if let Err(error) = self.task_graph_blocks.borrow_mut().open_view(
+            slot,
+            copy.id,
+            &copy.inst.props,
+            crate::extensions::task_graph_block::current_platform(),
+            true,
+        ) {
+            tracing::warn!(
+                "task-graph block {slot} (copy {}) was not registered: {error}",
+                copy.id
+            );
+        }
+    }
+
+    fn unregister_task_graph_copy(&self, slot: &str, copy_id: u64) {
+        self.task_graph_blocks.borrow_mut().close_view(slot, copy_id);
+    }
+
+    fn remove_copy(&mut self, slot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(copy) = self.copies.remove(slot) {
+            if copy.inst.name == crate::extensions::task_graph_block::TASK_GRAPH_MOD_NAME {
+                self.unregister_task_graph_copy(slot, copy.id);
+            }
+            if let (Some(runtime), Some(root)) = (&self.runtime, copy.root) {
+                runtime.close(&root, std::time::Instant::now() + Duration::from_millis(250), window, cx).detach();
+            }
         }
     }
 
     pub(crate) fn close_mods_now(&self, deadline: std::time::Instant, window: &mut Window, cx: &mut Context<Self>) {
+        self.task_graph_blocks.borrow_mut().close_all();
         let Some(runtime) = &self.runtime else { return };
         mods::final_cleanup(self.core.clone(), deadline, || {
             for root in self.copies.values().filter_map(|copy| copy.root.as_ref()) {
@@ -2117,6 +2150,7 @@ impl AppWindow {
                 {
                     root.update(cx, |r, cx| r.set_fit_content(true, cx));
                 }
+                self.register_task_graph_copy(&slot, &copy);
                 self.copies.insert(slot, copy);
             }
         }
@@ -5062,6 +5096,7 @@ impl AppWindow {
             {
                 root.update(cx, |r, cx| r.set_fit_content(true, cx));
             }
+            self.register_task_graph_copy(&slot, &copy);
             self.copies.insert(slot.clone(), copy);
         }
         let first_term = layout.as_ref().and_then(|l| l.visible_blocks().into_iter().find(|n| matches!(n.content(), Some(Content::Terminal { .. }))).map(|n| n.id.clone()));
@@ -5214,6 +5249,11 @@ impl AppWindow {
                     let response = crate::extensions::permission_role_bridge::switch_permission_role(&core, params);
                     let _ = reply.send_blocking(response);
                 }).detach();
+            }
+            Request::TaskGraphWatchNext { incarnation, props, dir, reply } => {
+                self.task_graph_blocks
+                    .borrow()
+                    .watch_next(incarnation, &props, &dir, reply);
             }
             Request::Refresh => self.refresh_mods(cx),
             Request::Changed => self.refresh_snapshot_mods(cx),
@@ -5513,6 +5553,7 @@ impl AppWindow {
             {
                 root.update(cx, |r, cx| r.set_fit_content(true, cx));
             }
+            self.register_task_graph_copy(&slot, &copy);
             self.copies.insert(slot, copy);
         }
         self.sync(window, cx);
