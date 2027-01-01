@@ -19,7 +19,13 @@ const externalReferenceRules = [
   [/\bXMLHttpRequest\b/i, "network API"],
   [/\bWebSocket\b/i, "network API"],
   [/\bEventSource\b/i, "network API"],
+  [/\bimportScripts\s*\(/i, "network API"],
+  [/\bnavigator\.sendBeacon\s*\(/i, "network API"],
 ];
+
+function comparePaths(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -146,7 +152,7 @@ export async function buildTaskGraphAssets(outDir, options = {}) {
     { path: provenance.compute.output, source: join(repository, provenance.compute.source) },
     { path: "LICENSE", source: join(repository, "LICENSE") },
     { path: "THIRD-PARTY-NOTICES-task-graph.txt", source: join(source, "SPEC-VIZ-NOTICE.txt") },
-  ].sort((left, right) => left.path.localeCompare(right.path));
+  ].sort((left, right) => comparePaths(left.path, right.path));
   const assets = [];
   const contents = new Map();
   for (const input of inputs) {
@@ -260,7 +266,7 @@ function validateManifest(value) {
 async function walkFiles(root, current = "") {
   const files = [];
   const entries = await readdir(join(root, current), { withFileTypes: true });
-  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+  for (const entry of entries.sort((left, right) => comparePaths(left.name, right.name))) {
     const child = current ? `${current}/${entry.name}` : entry.name;
     assertSafeRelative(child, "package path");
     const path = join(root, child);

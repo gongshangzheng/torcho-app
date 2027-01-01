@@ -36,7 +36,9 @@ class MockElement {
           : (...args: any[]) => {
               if (key === "child") target.nodes.push(args[0]);
               else if (key === "children") target.nodes.push(...args[0]);
-              else target.calls[key] = args;
+              else if (key === "when") {
+                if (args[0]) args[1](proxy);
+              } else target.calls[key] = args;
               return proxy;
             },
     });
@@ -77,6 +79,7 @@ async function loadTaskGraphView(rawProps: Record<string, unknown>, onRun: (name
     "props",
     "run",
     "theme",
+    "window",
     "WIKI_TOOLBAR_GUIDANCE",
     "resolveTaskGraphProps",
     `${body}\nreturn TaskGraph;`,
@@ -96,6 +99,7 @@ async function loadTaskGraphView(rawProps: Record<string, unknown>, onRun: (name
       dim: "#888",
       blocked: "#f55",
     }),
+    () => ({ platform: "macos" }),
     WIKI_TOOLBAR_GUIDANCE,
     resolveTaskGraphProps,
   );
@@ -139,6 +143,23 @@ test("explicit props validation rejects missing or traversing values", () => {
   expect(resolveTaskGraphProps({ root: "/repo" }).ok).toBe(false);
   expect(resolveTaskGraphProps({ change: "demo" }).ok).toBe(false);
   expect(resolveTaskGraphProps({ root: "/repo", change: "../escape" }).ok).toBe(false);
+  expect(resolveTaskGraphProps({ root: "/repo", change: "demo\0bad" }, "linux")).toMatchObject({
+    ok: false,
+    code: "nul_byte",
+  });
+  expect(resolveTaskGraphProps({ root: "/repo", change: "demo." }, "win32")).toMatchObject({
+    ok: false,
+    code: "windows_trailing_space_or_dot",
+  });
+  expect(resolveTaskGraphProps({ root: "/repo", change: "demo " }, "win32")).toMatchObject({
+    ok: false,
+    code: "windows_trailing_space_or_dot",
+  });
+  expect(resolveTaskGraphProps({ root: "/repo", change: "demo." }, "linux")).toEqual({
+    ok: true,
+    root: "/repo",
+    change: "demo.",
+  });
 });
 
 test("compute response validation covers ready, empty, error, and unsupported version", () => {
@@ -407,10 +428,10 @@ test("offline assets pin SpecViz and compute provenance with exact manifest hash
       `sha256:${manifest.assets.find((asset: { path: string }) => asset.path === "compute.js").sha256}`,
     );
     expect(manifest.assets.map((asset: { path: string }) => asset.path)).toEqual([
-      "compute.js",
-      "index.html",
       "LICENSE",
       "THIRD-PARTY-NOTICES-task-graph.txt",
+      "compute.js",
+      "index.html",
       "viewer.css",
       "viewer.js",
     ]);
@@ -421,6 +442,8 @@ test("offline assets pin SpecViz and compute provenance with exact manifest hash
     expect(html).toContain('src="./viewer.js"');
     expect(viewer).toContain('from "./compute.js"');
     expect(viewer).toContain("globalThis.torchoTaskGraph");
+    expect(viewer).toContain("validateComputeResponseV1");
+    expect(viewer).toContain('type: "response"');
     expect(viewer).not.toMatch(/\bfetch\s*\(|\brequire\s*\(|\bnode:|\bprocess\./);
     const bundled = await import(pathToFileURL(join(out, "compute.js")).href);
     expect(bundled.COMPUTE_API_VERSION).toBe(1);
@@ -503,6 +526,199 @@ test("package verification rejects runtime binaries and runs before signing", as
     expect(buildCall).toBeGreaterThan(0);
     expect(buildCall).toBeLessThan(signCall);
     expect(signCall).toBeLessThan(postSignVerify);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("task-graph mod ignores decisions.yaml watch changes and marks refresh errors stale", async () => {
+  const source = await readFile(new URL("../defaults/mods/task-graph/main.js", import.meta.url), "utf8");
+  const body = source
+    .replace(/^import .*;\n/gm, "")
+    .replace("export default class TaskGraph", "class TaskGraph");
+  const element = () => new MockElement();
+  const TaskGraph = new Function(
+    "View",
+    "div",
+    "v_flex",
+    "h_flex",
+    "props",
+    "run",
+    "theme",
+    "window",
+    "WIKI_TOOLBAR_GUIDANCE",
+    "resolveTaskGraphProps",
+    `${body}\nreturn { TaskGraph, hasRelevantWatchChange };`,
+  )(
+    class {},
+    element,
+    element,
+    element,
+    () => ({ root: "/repo", change: "demo" }),
+    () => {},
+    () => ({
+      background: "#000",
+      surface: "#111",
+      border: "#222",
+      foreground: "#fff",
+      muted: "#aaa",
+      dim: "#888",
+      blocked: "#f55",
+    }),
+    () => ({ platform: "macos" }),
+    WIKI_TOOLBAR_GUIDANCE,
+    resolveTaskGraphProps,
+  );
+  expect(TaskGraph.hasRelevantWatchChange(["/repo/tspec/changes/demo/decisions.yaml"])).toBe(false);
+  expect(TaskGraph.hasRelevantWatchChange(["/repo/tspec/changes/demo/tasks.org"])).toBe(true);
+  expect(
+    TaskGraph.hasRelevantWatchChange([
+      "/repo/tspec/changes/demo/decisions.yaml",
+      "/repo/tspec/changes/demo/tasks.org",
+    ]),
+  ).toBe(true);
+
+  const view = new TaskGraph.TaskGraph();
+  view.response = {
+    apiVersion: 1,
+    status: "ready",
+    snapshot: {
+      change: { id: "demo", title: "Demo", revision: "rev1" },
+      nodes: [],
+      edges: [],
+    },
+    layout: {},
+    diagnostics: [],
+  };
+  view.phase = "error";
+  view.error = { code: "read_failed", message: "disk removed" };
+  expect(view.phaseLabel()).toBe("stale");
+  const rendered = view.render();
+  expect(containsText(rendered, "Previous snapshot is stale.")).toBe(true);
+  expect(containsText(rendered, "read_failed")).toBe(true);
+});
+
+test("viewer bridge v1 enforces envelope identity, generation order, and response shape", async () => {
+  const root = await mkdtemp(join(tmpdir(), "torcho-task-graph-viewer-"));
+  const previousDocument = (globalThis as any).document;
+  const previousWebkit = (globalThis as any).webkit;
+  const previousBridge = (globalThis as any).torchoTaskGraph;
+  try {
+    const out = join(root, "assets");
+    await buildTaskGraphAssets(out);
+    const makeNode = (tag = "div") => ({
+      tag,
+      className: "",
+      textContent: "",
+      dataset: {} as Record<string, string>,
+      children: [] as any[],
+      append(...items: any[]) {
+        this.children.push(...items);
+      },
+      replaceChildren(...items: any[]) {
+        this.children = [...items];
+      },
+    });
+    const nodes = new Map<string, ReturnType<typeof makeNode>>([
+      ["#task-graph", makeNode("main")],
+      ["#title", makeNode("h1")],
+      ["#status", makeNode("p")],
+      ["#tasks", makeNode("ul")],
+      ["#dependencies", makeNode("ul")],
+      ["#diagnostics", makeNode("ul")],
+    ]);
+    const posted: any[] = [];
+    (globalThis as any).document = {
+      querySelector: (selector: string) => nodes.get(selector) ?? null,
+      createElement: (tag: string) => makeNode(tag),
+    };
+    (globalThis as any).webkit = {
+      messageHandlers: {
+        taskGraph: {
+          postMessage: (message: unknown) => posted.push(message),
+        },
+      },
+    };
+    const viewer = await import(`${pathToFileURL(join(out, "viewer.js")).href}?t=${Date.now()}`);
+    expect(posted).toEqual([{ version: 1, type: "ready" }]);
+
+    const badVersion = await viewer.receive({
+      version: 2,
+      type: "compute",
+      blockId: "p1",
+      incarnation: 1,
+      generation: 1,
+      request: { apiVersion: 1, changeId: "demo", orgText: "", platform: "darwin" },
+    });
+    expect(badVersion).toEqual({ accepted: false, reason: "unsupported_bridge_version" });
+
+    const first = await viewer.receive({
+      version: 1,
+      type: "compute",
+      blockId: "p1",
+      incarnation: 1,
+      generation: 1,
+      request: {
+        apiVersion: 1,
+        changeId: "demo",
+        orgText: "* TODO Parent\n:PROPERTIES:\n:ID: p\n:END:\n** TODO Child\n:PROPERTIES:\n:ID: c\n:END:\n",
+        platform: "darwin",
+      },
+    });
+    expect(first.accepted).toBe(true);
+    expect(posted).toHaveLength(2);
+    expect(posted[1]).toMatchObject({
+      version: 1,
+      type: "response",
+      blockId: "p1",
+      incarnation: 1,
+      generation: 1,
+      response: { status: "ready", apiVersion: 1 },
+    });
+    expect(nodes.get("#tasks")!.children[1].children[2].textContent).toBe("c · parent p");
+
+    const foreign = await viewer.receive({
+      version: 1,
+      type: "compute",
+      blockId: "p2",
+      incarnation: 1,
+      generation: 2,
+      request: { apiVersion: 1, changeId: "demo", orgText: "", platform: "darwin" },
+    });
+    expect(foreign).toEqual({ accepted: false, reason: "foreign_block" });
+
+    const stale = await viewer.receive({
+      version: 1,
+      type: "compute",
+      blockId: "p1",
+      incarnation: 1,
+      generation: 1,
+      request: { apiVersion: 1, changeId: "demo", orgText: "", platform: "darwin" },
+    });
+    expect(stale).toEqual({ accepted: false, reason: "stale_generation" });
+    expect(posted).toHaveLength(2);
+  } finally {
+    (globalThis as any).document = previousDocument;
+    (globalThis as any).webkit = previousWebkit;
+    (globalThis as any).torchoTaskGraph = previousBridge;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("asset builder rejects importScripts and navigator.sendBeacon", async () => {
+  const root = await mkdtemp(join(tmpdir(), "torcho-task-graph-netapi-"));
+  try {
+    const source = join(root, "source");
+    await cp(join(repoRoot, "assets/task-graph"), source, { recursive: true });
+    const base = await readFile(join(source, "viewer.js"), "utf8");
+    await writeFile(join(source, "viewer.js"), `${base}\nnavigator.sendBeacon("/x");\n`);
+    await expect(buildTaskGraphAssets(join(root, "out-beacon"), { sourceDir: source })).rejects.toThrow(
+      "network API",
+    );
+    await writeFile(join(source, "viewer.js"), `${base}\nimportScripts("./extra.js");\n`);
+    await expect(buildTaskGraphAssets(join(root, "out-import"), { sourceDir: source })).rejects.toThrow(
+      "network API",
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
