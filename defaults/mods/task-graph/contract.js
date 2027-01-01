@@ -61,10 +61,11 @@ export function validateRelativePath(path, platform) {
   return { ok: true };
 }
 
-export function resolveTaskGraphProps(rawProps) {
+export function resolveTaskGraphProps(rawProps, platform = "linux") {
   const props = rawProps && typeof rawProps === "object" ? rawProps : {};
   const root = typeof props.root === "string" ? props.root.trim() : "";
-  const change = typeof props.change === "string" ? props.change.trim() : "";
+  const rawChange = typeof props.change === "string" ? props.change : "";
+  const change = rawChange.trim();
   if (!root) {
     return { ok: false, code: "missing_root", message: "Select a local planning root (props.root)." };
   }
@@ -73,6 +74,10 @@ export function resolveTaskGraphProps(rawProps) {
   }
   if (change === "." || change === ".." || change.includes("/") || change.includes("\\")) {
     return { ok: false, code: "invalid_change", message: `Invalid change id: ${change}` };
+  }
+  const pathCheck = validateRelativePath(rawChange, platform);
+  if (!pathCheck.ok) {
+    return { ok: false, code: pathCheck.code, message: pathCheck.message };
   }
   return { ok: true, root, change };
 }

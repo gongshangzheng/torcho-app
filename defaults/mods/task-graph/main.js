@@ -23,6 +23,15 @@ function parentDir(path) {
   return at < 0 ? path : path.slice(0, at);
 }
 
+function baseName(path) {
+  const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return at < 0 ? path : path.slice(at + 1);
+}
+
+function hasRelevantWatchChange(paths) {
+  return paths.some((path) => typeof path === "string" && path.length > 0 && baseName(path) !== "decisions.yaml");
+}
+
 function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -34,7 +43,8 @@ export default class TaskGraph extends View {
     this.error = null;
     this.phase = "opening";
     this.sourcePath = null;
-    const resolved = resolveTaskGraphProps(props());
+    const platform = changePlatform();
+    const resolved = resolveTaskGraphProps(props(), platform);
     if (!resolved.ok) {
       this.propsError = resolved;
       this.phase = "error";
@@ -43,7 +53,7 @@ export default class TaskGraph extends View {
     this.context = {
       root: resolved.root,
       change: resolved.change,
-      platform: changePlatform(),
+      platform,
       generation: 0,
       watch: null,
     };
@@ -119,7 +129,7 @@ export default class TaskGraph extends View {
         try {
           const paths = await watch.pending;
           if (this.context !== context || context.watch !== watch || this.closed) return;
-          if (paths.length > 0) await this.reload(cx);
+          if (hasRelevantWatchChange(paths)) await this.reload(cx);
         } catch {
           if (context.watch === watch) context.watch = null;
           return;
@@ -146,15 +156,19 @@ export default class TaskGraph extends View {
   phaseLabel() {
     if (this.phase === "opening") return "reading";
     if (this.phase === "refreshing") return "refreshing";
-    if (this.phase === "error") return "error";
+    if (this.phase === "error") return this.response?.status === "ready" ? "stale" : "error";
     return "ready";
   }
 
   errorPanel(t, cx, error) {
+    const stale = this.response?.status === "ready";
     return v_flex()
       .gap(6)
       .child(div().text_size(13).font_semibold().text_color(t.blocked).child(error.code))
       .child(div().text_size(12).text_color(t.muted).child(error.message))
+      .when(stale, (el) =>
+        el.child(div().text_size(11).text_color(t.dim).child("Previous snapshot is stale.")),
+      )
       .child(
         div()
           .id("task-graph-reload")
@@ -202,7 +216,7 @@ export default class TaskGraph extends View {
     const t = theme();
     const resolved = this.context
       ? { ok: true, root: this.context.root, change: this.context.change }
-      : this.propsError ?? resolveTaskGraphProps(props());
+      : this.propsError ?? resolveTaskGraphProps(props(), changePlatform());
     const location = resolved.ok ? { root: resolved.root, change: resolved.change } : null;
     let body = null;
     if (!resolved.ok) body = this.errorPanel(t, cx, resolved);
