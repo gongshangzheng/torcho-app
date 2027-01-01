@@ -894,6 +894,15 @@ impl TaskGraphPanel {
     }
 }
 
+impl Drop for TaskGraphPanel {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        self.drop_session_reaped();
+    }
+}
+
 pub fn open(
     cwd: &Path,
     change: &str,
@@ -957,6 +966,12 @@ impl TaskGraphHost {
             return Err(WikiHostFailure::new(
                 WikiHostFailureKind::InvalidChange,
                 "change id is empty",
+            ));
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Err(WikiHostFailure::new(
+                WikiHostFailureKind::Cancelled,
+                "tspec graph startup was cancelled",
             ));
         }
         let tspec = resolve_tspec()
@@ -1752,6 +1767,119 @@ exit 3
         let failure = died.expect("expected child death to be observed and reaped");
         assert_eq!(failure.kind, WikiHostFailureKind::ProcessDied);
         assert!(host.stop_and_reap());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn panel_cancel_and_retry_keep_pinned_core_and_reap_late_host() {
+        const MARKER: &str = "TORCHO_TEST_WIKI_PANEL_LIFECYCLE";
+        if run_in_isolated_process("panel_cancel_and_retry_keep_pinned_core_and_reap_late_host", MARKER) {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("torcho-wiki-panel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cwd = root.join("work");
+        let core_dir = root.join("core-a");
+        let core_bin = fake_core(&core_dir, "0.1.1", None);
+        let path = std::env::join_paths([
+            core_dir.clone(),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+        ])
+        .unwrap();
+        let _ = install_task_graph_env(&root, &cwd, &path);
+        let core = crate::core_bin::TaskGraphCore::Ready(core_bin.canonicalize().unwrap());
+
+        let mut panel = TaskGraphPanel::new(core.clone());
+        let (gen1, cancel1) = panel
+            .begin_open(&cwd, "demo".to_owned(), WikiEntrySource::WorkspaceBlock)
+            .unwrap();
+        assert_eq!(panel.state(), WikiHostState::Starting);
+        assert!(panel.close());
+        assert!(cancel1.load(Ordering::Acquire));
+        assert_eq!(panel.state(), WikiHostState::Closing);
+        assert!(
+            panel
+                .begin_open(&cwd, "demo".to_owned(), WikiEntrySource::MultiView)
+                .is_err()
+        );
+
+        let never_cancel = AtomicBool::new(false);
+        let late_host = TaskGraphHost::start_with_core_options(
+            &cwd,
+            "demo",
+            &core,
+            Duration::from_secs(2),
+            &never_cancel,
+        )
+        .expect("late fake tspec host should start");
+        assert!(panel.finish_spawn_ok(
+            gen1,
+            late_host,
+            cwd.clone(),
+            "demo".to_owned(),
+            WikiEntrySource::WorkspaceBlock,
+            Err(anyhow!("wiki session start cancelled")),
+        ));
+        assert_eq!(panel.state(), WikiHostState::Idle);
+        assert!(panel.session.is_none());
+        assert_eq!(panel.status_json()["open"], json!(false));
+
+        let (gen2, _cancel2) = panel
+            .begin_open(&cwd, "demo".to_owned(), WikiEntrySource::MultiView)
+            .unwrap();
+        assert_eq!(gen2, gen1 + 1);
+        assert!(!panel.finish_spawn_err(
+            gen1,
+            WikiHostFailure::new(WikiHostFailureKind::StartTimeout, "stale timeout"),
+        ));
+        assert_eq!(panel.state(), WikiHostState::Starting);
+        assert!(panel.finish_spawn_err(
+            gen2,
+            WikiHostFailure::new(WikiHostFailureKind::StartTimeout, "timed out"),
+        ));
+        assert_eq!(panel.state(), WikiHostState::HostError);
+        assert_eq!(panel.status_json()["failure"]["code"], json!("start_timeout"));
+
+        let (gen3, retry_cwd, retry_change, retry_source, _cancel3) = panel.begin_retry().unwrap();
+        assert_eq!(gen3, gen2 + 1);
+        assert_eq!(retry_cwd, cwd.canonicalize().unwrap());
+        assert_eq!(retry_change, "demo");
+        assert_eq!(retry_source, WikiEntrySource::MultiView);
+        assert_eq!(panel.fsm.pinned_core(), &core);
+
+        let host_webview_err = TaskGraphHost::start_with_core_options(
+            &cwd,
+            "demo",
+            &core,
+            Duration::from_secs(2),
+            &never_cancel,
+        )
+        .expect("fake tspec host should start for webview failure");
+        assert!(panel.finish_spawn_ok(
+            gen3,
+            host_webview_err,
+            cwd.clone(),
+            "demo".to_owned(),
+            WikiEntrySource::MultiView,
+            Err(anyhow!("embedded WebView is only available on macOS")),
+        ));
+        assert_eq!(panel.state(), WikiHostState::HostError);
+        assert!(panel.session.is_none());
+        assert_eq!(
+            panel.status_json()["failure"]["code"],
+            json!("webview_unsupported")
+        );
+
+        let (gen4, cancel4) = panel
+            .begin_open(&cwd, "demo".to_owned(), WikiEntrySource::AppMenu)
+            .unwrap();
+        assert_eq!(gen4, gen3 + 1);
+        assert_eq!(panel.state(), WikiHostState::Starting);
+        drop(panel);
+        assert!(cancel4.load(Ordering::Acquire));
 
         std::fs::remove_dir_all(root).unwrap();
     }

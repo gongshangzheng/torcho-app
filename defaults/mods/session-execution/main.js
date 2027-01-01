@@ -125,6 +125,7 @@ export default class SessionExecution extends View {
       `viewer-${this.page.identity.pageId}`,
     );
     if (navigation.ok) run(navigation.command, navigation.args);
+    else this.error = navigation;
   }
 
   returnViewer() {
@@ -140,6 +141,7 @@ export default class SessionExecution extends View {
       `return-${this.page.identity.pageId}`,
     );
     if (navigation.ok) run(navigation.command, navigation.args);
+    else this.error = navigation;
   }
 
   navigateCrossWorktree(request) {
