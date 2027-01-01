@@ -135,3 +135,21 @@ Verified on 5f884d3 against src/extensions/permission_role_bridge.rs: real_core_
 :RECORDED_AT: 2027-01-01T12:56:56.138Z
 :END:
 Refreshed partial evidence on 6ee72b9b (includes dd7d99e merged at ebeec50). src/extensions/permission_role_bridge.rs removes unknown_method from real_core_subprocess_role_switch_is_denied (now requires role_denied, permission_denied, host_identity_denied, or host_identity_unconfigured), verifies torcho.permission_role stays Executor and hc read output is unchanged before and after the refused call, adds normalizes_top_level_wait_owner_and_timeout_errors, and marks the live-Core test #[ignore = "requires HC_TEST_CORE implementing host-only authority.role_switch_managed (not 0.1.23)"]. defaults/mods/sheet-side-roles/row-menu.js reports missing terminal address immediately as catalog error, guards selectRole on catalogState ready, disables switching whenever state is not idle, renders permission-role-applied, and adds permission-role-dismiss across applied, delivery_warning, and failed banners. Fresh bun test scripts/permission-roles.test.ts scripts/sheet-side-roles.test.ts passed 47/47 (640 expect() calls, 0 fail). Cargo tests were not re-run in this docs-only pass. Kept TODO pending a torcho-core build implementing authority.role_switch_managed, positive host-bridge and isolated Core-socket plus HOME e2e verification (badge refresh, switched_delivery_failed, pending_authority resume), and isolated target-installed GUI acceptance.
+*** [PARTIAL] 2027-01-01T15:49:02.862Z Installed Core 0.1.23 (baed48ce) rejects the role-switch capability probe
+:PROPERTIES:
+:ID: 9a7afa81-1f19-4d2a-84e4-f5844153a516
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: c22f4c2896e6fd896cf376d21d7c0366de9d6631fe7c449268dd288c9294f150
+:RECORDED_AT: 2027-01-01T15:49:02.862Z
+:END:
+On App 73f0564 (includes dd7d99e), the permission-roles and sheet-side-roles Bun suites passed 47/47 as part of the 77-test focused run. Tested the installed ~/.local/share/torcho-core/current/Contents/MacOS/herdr-core, version 0.1.23, provenance baed48ce303be5cc6102940395ac8d17ae28f02c, with isolated HOME, XDG config/state/runtime, and HC_SESSION. Public hc connect terminal.list succeeded; authority.role_switch_managed with {target:{terminal:"t1"},role_name:"Verifier"} returned JSON-RPC -32601, kind unknown_method. The v1 private Unix host socket returned host_identity_unconfigured (“This core has no configured Torcho.app signing identity”) before accepting any request. At baed48ce, Core crates/herdr-core/src/platform/macos_host.rs leaves HOST_IDENTITY unset, and crates/herdr-core/src/server.rs also returns role_switch_unavailable if authentication succeeds. Stopped the isolated Core and verified both sockets were removed. The App bridge at 73f0564 uses the shared hc connect transport via Core::call_timeout and has no private endpoint client. A working Core role switch, App wiring to the private endpoint, the paired real-target denial, approval and labels/notification integration, and installed GUI acceptance remain pending.
+*** [PARTIAL] 2027-01-01T16:01:47.716Z Cargo bridge 3/3 and render 46/46; live-Core test skipped
+:PROPERTIES:
+:ID: d87bcebb-f1ef-48df-b97d-f09b6dc6dbc7
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: c22f4c2896e6fd896cf376d21d7c0366de9d6631fe7c449268dd288c9294f150
+:RECORDED_AT: 2027-01-01T16:01:47.716Z
+:END:
+Fresh locked Cargo verification at App 73f0564 (includes dd7d99e) passed permission_role_bridge 3/3, mods::render_tests 46/46 and commands::tests 5/5. The fourth permission_role_bridge test, real_core_subprocess_role_switch_is_denied, was ignored as declared: it requires a Core with host-only managed role switching. The isolated capability probe above confirmed the installed Core lacks working managed switching. The paired transport authorization and installed sidebar criteria remain pending.

@@ -95,6 +95,15 @@ Verified code wiring on 0fe19f5: src/commands.rs adds wiki.open, src/macos.rs ad
 :RECORDED_AT: 2027-01-01T12:56:55.871Z
 :END:
 Refreshed partial evidence on 6ee72b9b (includes 4297574 merged at 69bbb7c). Supersedes stale record-1 note claiming zero torcho-viewer callers: src/window.rs:6442 now routes torcho_viewer.open and torcho_viewer.return for Change and FrozenWiki through open_wiki_command(..., WikiEntrySource::MultiView) before mutating viewer state, closing the overlay, or setting correlationId, so open failures preserve existing viewer state. defaults/mods/session-execution/main.js surfaces invalid open/return navigation errors via this.error, and scripts/session-execution.test.ts adds test coverage for frozen_wiki return routing and viewer_target_mismatch rejection. Fresh bun test scripts/session-execution.test.ts scripts/task-graph.test.ts passed 30/30 (274 expect() calls, 0 fail). Cargo tests were not re-run in this docs-only pass. Kept TODO pending isolated live WKWebView GUI verification of both Criteria scenarios and filter/zoom/theme retention (aed4a267).
+*** [PARTIAL] 2027-01-01T16:01:47.236Z Fresh 73f0564 Cargo and Bun verification; live Wiki routing pending
+:PROPERTIES:
+:ID: 299fcb53-5290-40bf-830e-d75d7565b7b3
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 4c235f7200181b02db59165c8d24fc43131414210a362c9ae99677b8f4e5a477
+:RECORDED_AT: 2027-01-01T16:01:47.236Z
+:END:
+At App 73f0564 (includes 4297574), cargo test --locked --offline -j 1 --bin torcho-app under the machine Cargo lock with a clean env and serial tests passed task_graph_host 12/12, webview 1/1, commands::tests 5/5, macos::tests 4/4 and mods::render_tests 46/46. The session-execution and task-graph Bun suites passed 30/30. This covers host lifecycle and pinned invocation, loopback URL policy, menu command registration and mod routing. Both Wiki routing criteria still require live WKWebView, including filter, zoom, and theme retention.
 * TODO 实现宿主层只读保护、会话失败面板与无残留回收
 :PROPERTIES:
 :ID: ad776ff2-f9a9-48a4-bf42-1d177f777e23
@@ -123,6 +132,15 @@ Verified code on 0fe19f5: src/extensions/task_graph_host.rs enforces START_TIMEO
 :RECORDED_AT: 2027-01-01T12:56:56.005Z
 :END:
 Refreshed partial evidence on 6ee72b9b (includes 4297574 merged at 69bbb7c). src/extensions/task_graph_host.rs adds Drop on TaskGraphPanel, TaskGraphHost lifecycle guards, and unit test panel_cancel_and_retry_keep_pinned_core_and_reap_late_host; src/window.rs ignores the open_wiki_command return value only at the direct wiki.open call site while guarding torcho_viewer_command state mutation on success. Fresh bun test scripts/session-execution.test.ts scripts/task-graph.test.ts passed 30/30 (274 expect() calls, 0 fail). Cargo tests were not re-run in this docs-only pass. Kept TODO pending live WKWebView GUI verification of non-editable/no-offline-copy after restart and frozen unavailable/version-mismatch rendering (aed4a267).
+*** [PARTIAL] 2027-01-01T16:01:47.478Z Wiki host 12/12 and loopback policy 1/1; live page criteria pending
+:PROPERTIES:
+:ID: a8de5b5d-d114-4585-970a-27a2fc07e31d
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 4b830eb0586b35df7476aaa56ef60d8e8e735b465381565bbca669f6d8d15667
+:RECORDED_AT: 2027-01-01T16:01:47.478Z
+:END:
+Fresh locked Cargo verification at App 73f0564 (includes 4297574) passed task_graph_host 12/12 and webview 1/1. panel_cancel_and_retry_keep_pinned_core_and_reap_late_host passed, covering process-fixture cancellation, a late completion, retry with the same pinned Core, and drop cancellation. host_reports_missing_tspec_timeout_early_exit_cancel_and_process_death passed. Live WKWebView still needs to verify the rendered host error and removed old page, no editable controls or offline body after restart, and the unchanged frozen unavailable/version-mismatch states.
 * TODO 在隔离 WKWebView 中执行三入口 GUI 与失败矩阵验收
 :PROPERTIES:
 :ID: aed4a267-4dd6-49f0-a10f-bde0e94a8a09

@@ -104,6 +104,15 @@ The task-graph mod now opens from pane.split or tab.new props {root, change}, re
 :RECORDED_AT: 2026-12-30T21:21:23.078Z
 :END:
 Fresh bun test scripts/task-graph.test.ts passed 12/12 (60 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): task_graph_contract 9/9 and task_graph_block 6/6. Code covers TaskGraphBlockSession, GraphBlockFsm, WorktreeGraphRegistry, and defaults/mods/task-graph/. Kept TODO because Criteria requires isolated real Torcho GUI verification of Create graph block, Two graph blocks beside a terminal, Switch tabs and spaces, Close one of two graphs, Hidden block destruction, Delayed reply after replacement, Page reload and ready, and Foreign block message.
+*** [PARTIAL] 2027-01-01T16:01:47.958Z Fresh Cargo task graph block 14/14 and contract 9/9; GUI criteria pending
+:PROPERTIES:
+:ID: 4f37d44c-8428-4611-8f1d-c3670055ca86
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: cad74093edb9783548c58ae232ea53383f4a9ca6f07b81fd036bcd9e41bf0ca6
+:RECORDED_AT: 2027-01-01T16:01:47.958Z
+:END:
+On 73f0564 (contains ae55638), the locked serial Cargo run passed task_graph_block 14/14 and task_graph_contract 9/9, and the task-graph Bun suite passed 18/18. The Rust file fixtures exercised root and change allowlisting, no-follow rejection, real notify delivery after atomic replacement, cross-worktree event isolation, watcher sharing and release, stale read recovery, and bridge generation checks. This advances the host-side verification for the block and its dependent worktree and file-update leaves. Live block rendering, visible refresh and tab/Space lifecycle criteria remain pending.
 * TODO 实现每 worktree 隔离会话与最后一个视图回收
 :PROPERTIES:
 :ID: 561fd52d-4b18-48ef-a8ad-69936a5a74d1
@@ -113,6 +122,16 @@ Fresh bun test scripts/task-graph.test.ts passed 12/12 (60 expect() calls). Coor
 按 canonical worktree 根建立注册表、视图引用计数、授权上下文与实例句柄；第一个视图按需打开，最后一个视图（含隐藏 tab/Space 关闭）释放 watcher、缓存、WebView 以及所选架构下的子进程和端口。实现跨 worktree 授权过滤。
 ** Criteria
 进程与端口枚举及 watcher 计数证明回收；覆盖 Scenario: 同 worktree 多视图共享、Scenario: 最后一个视图关闭回收、Scenario: 跨 worktree 不串话、Scenario: 未授权来源不渲染、Scenario: Close tab or Space。
+** Evidences
+*** [PARTIAL] 2027-01-01T16:02:08.255Z Real notify fixture confirms watcher sharing, isolation, and release
+:PROPERTIES:
+:ID: 4ea141f2-5a6c-4599-bef6-f64f7abc23da
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 236d6e558c6809ba5498a092886b403424f8c35c44b678c07cc5095c23a1e499
+:RECORDED_AT: 2027-01-01T16:02:08.255Z
+:END:
+At 73f0564, block_manager_shares_worktree_watcher_isolates_worktrees_and_releases_on_last_close passed in task_graph_block 14/14. The fixture opened two views in one real temp worktree and one in a second, verified two watchers, rejected a cross-worktree watch and stale close, observed a real atomic-rename event only in the second worktree, and checked zero watcher and view entries after closing both worktrees. The prerequisite block GUI leaf and live pane/tab/Space disposal and callback checks remain pending.
 * TODO 实现受限根读取、文件监听与真实更新桥
 :PROPERTIES:
 :ID: d6490ca8-39a2-4ceb-87f5-b3eb98be8c60
@@ -122,6 +141,16 @@ Fresh bun test scripts/task-graph.test.ts passed 12/12 (60 expect() calls). Coor
 实现 canonical root 校验、目录相对 no-follow 读取、符号链接/穿越拒绝、文件身份前后核对、父目录 notify 监听与 generation 取消；失败显示错误或 stale 标记，绝不越权读取。
 ** Criteria
 真实临时文件夹具覆盖 Scenario: Referenced input outside the root、Scenario: Invalid task input、Scenario: Atomic replace、Scenario: Symlink escape，并覆盖 Scenario: 真实任务文件更新验收。
+** Evidences
+*** [PARTIAL] 2027-01-01T16:02:08.514Z Scoped read, symlink rejection, re-read, and recomputation fixtures pass
+:PROPERTIES:
+:ID: 158f02fa-00e5-4866-84cf-e328acacbe19
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 50a62180abbc594ed5230c12612a9d0d29f3cf8b42be2e20b6243293b6a492d0
+:RECORDED_AT: 2027-01-01T16:02:08.514Z
+:END:
+At 73f0564, task_graph_block 14/14 and task-graph Bun 18/18 passed. The scoped read fixtures reject cross-root, cross-change, remote, and symlink paths; the host fixtures re-read real tasks.org after rename and recover from stale read errors; the compute fixture uses real tasks.org content and confirms the changed title and A-to-B dependency. The prerequisite block GUI leaf and the end-to-end native block display, including a displayed update and revision, remain pending.
 * TODO 交付离线版本锁定页面资产与签名前清单
 :PROPERTIES:
 :ID: 742224a0-b409-43f7-96a5-374f5816e609
@@ -141,6 +170,15 @@ Fresh bun test scripts/task-graph.test.ts passed 12/12 (60 expect() calls). Coor
 :RECORDED_AT: 2026-12-30T21:53:06.044Z
 :END:
 Verified on d8cb3fc: assets/task-graph/provenance.json pins spec-viz 0.1.0 (173f2f4e27f3cd681efddf8d1a4c6d7a0e8f311e), compute apiVersion 1, snapshotSchemaVersion 1, and licenses; scripts/task-graph-assets.mjs generates manifest.json (with bun.lock SHA-256, build tool/version, per-file SHA-256 and byte length) and rejects missing, extra, duplicate, escaping, external, tampered files and Node/Bun binaries; scripts/package runs build, verify, and verify-package before scripts/mac-sign and re-runs verify-package after signing; .github/workflows/release.yml and docs/signing.md are updated. Fresh bun test scripts/task-graph.test.ts scripts/docs.test.ts passed 19/19 (110 expect() calls) and python3 -m unittest scripts.test_distribution passed 19/19 (29.826s). Kept TODO because Scenario Signed offline bundle (real signed bundle verified and opened offline) and Scenario Open without Node or Bun (isolated Torcho installation with Node and Bun unavailable opening a local graph) have not been executed.
+*** [PARTIAL] 2027-01-01T15:52:28.320Z Six offline assets built and verified from committed 73f0564 files
+:PROPERTIES:
+:ID: 32f9d864-a08d-4393-8f29-de62130de289
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: b0d77e5eb769a4bf0edff8cbb19e1b849dc25a3186efbc69972470fd816d5c9f
+:RECORDED_AT: 2027-01-01T15:52:28.320Z
+:END:
+Ran scripts/task-graph-assets.mjs build, verify, and verify-package against a temporary Torcho.app-shaped directory from git archive 73f0564. All six assets passed; manifest build.lockfileSha256 matched the committed bun.lock (185f50e0f60586a5aeca0cf95b8481f5774432b05f8f8103b892cf31f16ccbe4). The working-tree bun.lock was untouched. scripts/task-graph.test.ts passed 18/18, including integrity failures and package rejection of bundled runtimes; scripts/test_distribution.py passed 19/19 including fixture packaging. Scenario: Signed offline bundle and Scenario: Open without Node or Bun still require opening a real signed, isolated App installation. The temporary directory contained no App binary and was not signed or launched.
 * TODO 执行隔离环境 macOS 真实 GUI 集成验收
 :PROPERTIES:
 :ID: 6e1c7e31-5e53-4241-a483-ba780d81a124

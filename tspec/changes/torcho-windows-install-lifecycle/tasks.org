@@ -110,6 +110,15 @@ Scenario: 通道未启用时文档如实描述脚本升级 与 Scenario: 启用�
 :SLUG: owner-decision-4a-herdr-app-release
 :END:
 On 2026-12-31, owner selected Route A (decision 4A) for task 0c54b3c0-47ff-4010-97a2-b5cc94638957: HERDR_APP_RELEASE points directly to https://github.com/gongshangzheng/torcho-app. src/update.rs:74 already defaults releases() to https://github.com/gongshangzheng/torcho-app while checks_app()/checks_core() gate on option_env!("HERDR_APP_RELEASE").is_some(). This docs-only commit leaves scripts/package, README.md:106, and scripts/brand-audit.test.ts:131 unchanged pending implementation and channel verification; task stays TODO.
+*** [PARTIAL] 2027-01-01T15:49:03.386Z Route A packaging is wired; default app/latest.json returns HTTP 404
+:PROPERTIES:
+:ID: 0f64d82e-4be8-4f4f-9dc1-9928ff496386
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: fa1bd9228f9a1d716ad9135047cde48ea36239172e81bfcad31a06ef0fab5f73
+:RECORDED_AT: 2027-01-01T15:49:03.386Z
+:END:
+App 73f0564 includes 9dda830 setting HERDR_APP_RELEASE=https://github.com/gongshangzheng/torcho-app in scripts/package and aligning README.md and the brand-audit test. scripts/brand-audit.test.ts passed 6/6; python3 -B -m unittest scripts.test_distribution passed 19/19. The release workflow builds target url and sha256 entries and uploads app/latest.json to the configured release bucket. The updater default https://github.com/gongshangzheng/torcho-app/app/latest.json returned HTTP 404 on 2027-01-01. The default manifest endpoint, dependent installer acceptance, and the Windows replacement/Installed Apps cases are still open.
 * TODO 在隔离 Windows x64 VM 对正式安装版执行全流程验收（仅设计）
 :PROPERTIES:
 :ID: 4273881a-ed00-4551-9aac-aeaa0dcfb185
