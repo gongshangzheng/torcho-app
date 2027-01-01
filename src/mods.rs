@@ -564,6 +564,13 @@ pub enum Request {
     WithdrawSystemNotification(String),
     /// Requests a Core-managed permission-role switch over the host IPC channel.
     SwitchPermissionRole { params: Value, reply: async_channel::Sender<Value> },
+    /// Waits for the next non-recursive change event on a scoped `task-graph` mod block.
+    TaskGraphWatchNext {
+        incarnation: u64,
+        props: Value,
+        dir: String,
+        reply: async_channel::Sender<Result<Vec<String>, String>>,
+    },
     /// Every copy re-renders.
     Refresh,
     /// Copies whose reads changed re-render (`snapshot_changed`).
@@ -1401,6 +1408,10 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         copies.insert(copy, Rc::downgrade(&reads));
     });
     let props = inst.props.clone();
+    let task_graph = (inst.name == crate::extensions::task_graph_block::TASK_GRAPH_MOD_NAME)
+        .then(|| (copy, props.clone()));
+    let task_graph_read = task_graph.clone();
+    let task_graph_watch = task_graph;
     let feedback_frame = inst.name == "frame-feedback";
     let settings_frame = inst.name == "frame-settings";
     let feedback_from = inst.props.get("from").and_then(Value::as_str).unwrap_or("person").to_owned();
@@ -1419,13 +1430,27 @@ fn module(inst: Instance, copy: u64) -> HostModule {
             if checking() { tracing::warn!("check: mod exec'd `{command}`; the child runs for real"); }
             Ok(exec_future(command, strings(a.get(1)), opt_str(a.get(2), "cwd"), opt_str(a.get(2), "on"), exec_limit(a.get(2))?))
         })
-        .async_function("readTextFile", |a| {
+        .async_function("readTextFile", move |a| {
             let path = a.string(0)?.to_owned();
             let on = opt_str(a.get(1), "on");
-            let read = crate::mod_files::read_with(on, path, |on, path| match on {
-                Some(m) => read_remote(m, path),
-                None => read_local(path),
-            });
+            let read = if let Some((_, props)) = task_graph_read.clone() {
+                let (tx, rx) = async_channel::bounded(1);
+                std::thread::spawn(move || {
+                    let result = crate::extensions::task_graph_block::read_mod_text_file(
+                        &props,
+                        &path,
+                        on.as_deref(),
+                        crate::extensions::task_graph_block::current_platform(),
+                    );
+                    let _ = tx.send_blocking(result);
+                });
+                rx
+            } else {
+                crate::mod_files::read_with(on, path, |on, path| match on {
+                    Some(m) => read_remote(m, path),
+                    None => read_local(path),
+                })
+            };
             Ok(async move {
                 let text = read.recv().await.map_err(|e| HostError::new(e.to_string()))?.map_err(HostError::new)?;
                 Ok(text.map(HostValue::from).unwrap_or(HostValue::Null))
@@ -1691,19 +1716,35 @@ fn module(inst: Instance, copy: u64) -> HostModule {
             set_shared(a.string(0)?.to_owned(), from_host(a.value(1)?));
             Ok(HostValue::Null)
         })
-        .cancellable_async_function("watchFolder", HostValue::Array(vec![]), |a| {
+        .cancellable_async_function("watchFolder", HostValue::Array(vec![]), move |a| {
             let path = a.string(0)?.to_owned();
-            let executor = if crate::wsl::active().is_some() {
+            let scoped_watch = task_graph_watch.clone().map(|(incarnation, props)| {
+                let (tx, rx) = async_channel::bounded(1);
+                request(Request::TaskGraphWatchNext {
+                    incarnation,
+                    props,
+                    dir: path.clone(),
+                    reply: tx,
+                });
+                rx
+            });
+            let executor = if scoped_watch.is_none() && crate::wsl::active().is_some() {
                 Some(herdr_shell::with_current_app(|cx| cx.background_executor().clone())
                     .ok_or_else(|| HostError::new("no app to watch folders"))?)
             } else {
                 None
             };
             Ok(async move {
-                let watch = crate::files::next_change(path);
-                let result = match executor {
-                    Some(executor) => executor.spawn(watch).await,
-                    None => watch.await,
+                let result = if let Some(rx) = scoped_watch {
+                    rx.recv()
+                        .await
+                        .unwrap_or_else(|_| Err("task-graph watcher closed".to_owned()))
+                } else {
+                    let watch = crate::files::next_change(path);
+                    match executor {
+                        Some(executor) => executor.spawn(watch).await,
+                        None => watch.await,
+                    }
                 };
                 result.map(|v| to_host(&json!(v))).map_err(HostError::new)
             })
