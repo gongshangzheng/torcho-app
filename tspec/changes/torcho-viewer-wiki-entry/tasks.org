@@ -86,6 +86,15 @@ Accepted by independent-verifier after independent verification.
 :RECORDED_AT: 2026-12-30T21:21:20.871Z
 :END:
 Verified code wiring on 0fe19f5: src/commands.rs adds wiki.open, src/macos.rs adds Design Principles menu item, defaults/frame/palette/main.js lists wiki.open (source app_menu), defaults/mods/task-graph/main.js routes button click to wiki.open (source workspace_block), src/window.rs routes task_graph.open and wiki.open through TaskGraphPanel and WikiHostFsm, and defaults/AGENTS.md plus src/SKILL.md are updated. Fresh bun test scripts/task-graph.test.ts passed 12/12 (60 expect() calls). Coordinator-reported Cargo pass (not re-run in this docs-only pass): task_graph_host 11/11, webview 1/1, commands 4/4, macos 4/4, mods::render_tests 46/46. Gaps keeping TODO: no torcho-viewer caller exists in src/ or defaults/ (0 matches), and live isolated WKWebView GUI verification of both Criteria scenarios plus filter/zoom/theme retention has not been executed (aed4a267 remains TODO).
+*** [PARTIAL] 2027-01-01T12:56:55.871Z Refreshed on 6ee72b9b: 4297574 wires torcho_viewer.open/return and preserves state on open failure; bun 30/30 pass; WKWebView GUI pending
+:PROPERTIES:
+:ID: f8017c27-5f8a-406a-950d-de283b237e8e
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 4c235f7200181b02db59165c8d24fc43131414210a362c9ae99677b8f4e5a477
+:RECORDED_AT: 2027-01-01T12:56:55.871Z
+:END:
+Refreshed partial evidence on 6ee72b9b (includes 4297574 merged at 69bbb7c). Supersedes stale record-1 note claiming zero torcho-viewer callers: src/window.rs:6442 now routes torcho_viewer.open and torcho_viewer.return for Change and FrozenWiki through open_wiki_command(..., WikiEntrySource::MultiView) before mutating viewer state, closing the overlay, or setting correlationId, so open failures preserve existing viewer state. defaults/mods/session-execution/main.js surfaces invalid open/return navigation errors via this.error, and scripts/session-execution.test.ts adds test coverage for frozen_wiki return routing and viewer_target_mismatch rejection. Fresh bun test scripts/session-execution.test.ts scripts/task-graph.test.ts passed 30/30 (274 expect() calls, 0 fail). Cargo tests were not re-run in this docs-only pass. Kept TODO pending isolated live WKWebView GUI verification of both Criteria scenarios and filter/zoom/theme retention (aed4a267).
 * TODO 实现宿主层只读保护、会话失败面板与无残留回收
 :PROPERTIES:
 :ID: ad776ff2-f9a9-48a4-bf42-1d177f777e23
@@ -105,6 +114,15 @@ Verified code wiring on 0fe19f5: src/commands.rs adds wiki.open, src/macos.rs ad
 :RECORDED_AT: 2026-12-30T21:21:21.460Z
 :END:
 Verified code on 0fe19f5: src/extensions/task_graph_host.rs enforces START_TIMEOUT=10s, 9 WikiHostFailureKind codes with hints, PageReady -> HostError without direct retry, and Closing -> Idle gated on child_reaped; src/window.rs renders native HostError panel with Retry session calling retry_wiki_host; src/extensions/webview.rs enforces loopback http://127.0.0.1:<port> URLs and non-macOS WebViewUnsupported. Coordinator-reported Cargo pass (not re-run in this docs-only pass): task_graph_host 11/11, webview 1/1, commands 4/4, macos 4/4, mods::render_tests 46/46. Gaps keeping TODO: Scenario page non-editable and no offline copy after restart and Scenario frozen page unavailable/version-mismatch unchanged require live WKWebView GUI verification (aed4a267 remains TODO).
+*** [PARTIAL] 2027-01-01T12:56:56.005Z Refreshed on 6ee72b9b: 4297574 adds panel drop and lifecycle guards; bun 30/30 pass; Cargo not re-run; WKWebView GUI pending
+:PROPERTIES:
+:ID: e3d6a38d-f105-4e64-b45b-b4402181161a
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 4b830eb0586b35df7476aaa56ef60d8e8e735b465381565bbca669f6d8d15667
+:RECORDED_AT: 2027-01-01T12:56:56.005Z
+:END:
+Refreshed partial evidence on 6ee72b9b (includes 4297574 merged at 69bbb7c). src/extensions/task_graph_host.rs adds Drop on TaskGraphPanel, TaskGraphHost lifecycle guards, and unit test panel_cancel_and_retry_keep_pinned_core_and_reap_late_host; src/window.rs ignores the open_wiki_command return value only at the direct wiki.open call site while guarding torcho_viewer_command state mutation on success. Fresh bun test scripts/session-execution.test.ts scripts/task-graph.test.ts passed 30/30 (274 expect() calls, 0 fail). Cargo tests were not re-run in this docs-only pass. Kept TODO pending live WKWebView GUI verification of non-editable/no-offline-copy after restart and frozen unavailable/version-mismatch rendering (aed4a267).
 * TODO 在隔离 WKWebView 中执行三入口 GUI 与失败矩阵验收
 :PROPERTIES:
 :ID: aed4a267-4dd6-49f0-a10f-bde0e94a8a09
