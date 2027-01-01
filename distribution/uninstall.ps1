@@ -44,7 +44,7 @@ function Test-TorchoOwnedStaging($Directory, $DestinationPath) {
     $marker = Join-Path $Directory.FullName '.torcho-owned-staging'
     if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { return $false }
     $values = @{}
-    foreach ($line in Get-Content -LiteralPath $marker) {
+    foreach ($line in Get-Content -LiteralPath $marker -Encoding UTF8) {
         $separator = $line.IndexOf('=')
         if ($separator -lt 1) { return $false }
         $values[$line.Substring(0, $separator)] = $line.Substring($separator + 1)

@@ -153,6 +153,7 @@ exit 97''')
 
         self.assertIn("function Test-TorchoOwnedStaging", uninstaller)
         self.assertIn(".torcho-owned-staging", uninstaller)
+        self.assertIn("Get-Content -LiteralPath $marker -Encoding UTF8", uninstaller)
         self.assertIn("torcho-app.replaced-", uninstaller)
         self.assertIn("IsNullOrWhiteSpace($Destination)", uninstaller)
         self.assertIn("[IO.Path]::GetPathRoot($destinationPath)", uninstaller)
