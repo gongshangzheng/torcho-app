@@ -98,6 +98,33 @@ exit 97''')
         self.assertIn('function Fail($why) { throw "torcho: $why" }', powershell)
         self.assertIn("cannot prepare registration", powershell)
         self.assertIn("cannot prepare replacement", powershell)
+        self.assertIn("invalid install destination", powershell)
+        self.assertIn("invalid install destination parent", powershell)
+        self.assertIn("Start menu folder is unavailable", powershell)
+        self.assertIn("USERPROFILE is unavailable", powershell)
+        self.assertIn("LOCALAPPDATA is unavailable", powershell)
+        self.assertIn("SystemRoot is unavailable", powershell)
+        self.assertIn("$relative.Contains(':')", powershell)
+        self.assertIn("New-Object Text.UTF8Encoding($false)", powershell)
+        self.assertNotIn("-Encoding ASCII", powershell)
+        self.assertIn("New-Item -ItemType Directory -Path $installParent -Force", powershell)
+        self.assertLess(
+            powershell.index("if (-not (Test-Path -LiteralPath $staged -PathType Container))"),
+            powershell.index('Test-Path -LiteralPath "$staged\\torcho-app.exe" -PathType Leaf'),
+        )
+        self.assertLess(
+            powershell.index('(Get-Item -LiteralPath $staged -Force).Attributes -band [IO.FileAttributes]::ReparsePoint'),
+            powershell.index('Test-Path -LiteralPath "$staged\\torcho-app.exe" -PathType Leaf'),
+        )
+        self.assertLess(
+            powershell.index("$cleanupFirstInstall = {"),
+            powershell.index("Move-Item -LiteralPath $staged -Destination $dir"),
+        )
+        self.assertIn("cleanup failed (exit $cleanupExit)", powershell)
+        self.assertLess(
+            powershell.index("if ($LASTEXITCODE) {\n                    return $LASTEXITCODE"),
+            powershell.index("Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue"),
+        )
         self.assertIn("residual files remain at $dir", powershell)
         self.assertIn("could not finish registration", powershell)
         self.assertIn("Windows PowerShell is unavailable", powershell)
@@ -109,7 +136,9 @@ exit 97''')
             powershell.index("cannot prepare registration"),
             powershell.index("Rename-Item -LiteralPath $dir"),
         )
-        self.assertIn("previous files remain at ${replaced}: $_", powershell)
+        self.assertIn("previous files remain at ${replaced}: $moveErr", powershell)
+        self.assertIn("previous files remain at ${replaced}: $finishErr", powershell)
+        self.assertIn("-File $uninstaller -Quiet | Out-Null", powershell)
         self.assertNotIn("$replaced: $_", powershell)
         self.assertIn(".torcho-owned-staging", powershell)
         self.assertIn("$dir.replaced-", powershell)

@@ -69,6 +69,12 @@ Fixed two PowerShell parse errors in distribution/install.ps1: the missing closi
 :RECORDED_AT: 2026-12-30T21:21:22.804Z
 :END:
 Fresh verification on 0fe19f5: python3 -m unittest scripts.test_distribution passed 19/19 (41.861s), including test_windows_installer_and_uninstaller_use_no_rollback_or_legacy_staging and test_powershell_scripts_have_balanced_delimiters_and_valid_var_colons. Kept TODO because pwsh is not installed on this macOS host (command -v pwsh: not installed) and Criteria requires execution in isolated PowerShell 5.1 and 7 test fixtures.
+*** Hardened install.ps1 path safety, parent creation, UTF-8 marker, and cleanup exit handling; pwsh/VM pending
+:PROPERTIES:
+:ID: 77c1ff9f-257d-42fd-874f-4f2df6fe18d5
+:SLUG: install-ps1-path-safety-and-cleanup-hardening
+:END:
+Hardened distribution/install.ps1 on top of a669cef: checked LOCALAPPDATA/SystemRoot after AMD64 check, rejected colon-bearing archive entries, verified $staged is a non-reparse directory before probing inner files, checked Programs container and USERPROFILE in pre-commit registration prep, rejected empty/root install destinations and root parents, required an existing prior $dir to be a directory, wrote .torcho-owned-staging as UTF-8 without BOM via [IO.File]::WriteAllText (avoiding ASCII corruption of non-ASCII usernames), created a missing $installParent before Move-Item on first install, moved $cleanupFirstInstall before Move-Item, and preserved residual $dir when uninstall.ps1 -Quiet exits non-zero (piped to Out-Null and preserving outer catch errors). Added matching assertions in scripts/test_distribution.py. Note for old-new/core: distribution/uninstall.ps1 reads .torcho-owned-staging via Get-Content without -Encoding UTF8, which needs alignment for Windows PowerShell 5.1 non-ASCII usernames. Non-Cargo checks passed (test_distribution.py 19/19, brand-audit.test.ts 6/6); pwsh and isolated Windows PowerShell 5.1/7 VM execution remain pending, so status stays TODO.
 
 * TODO 移除旧目录兼容并收紧当前暂存归属
 :PROPERTIES:

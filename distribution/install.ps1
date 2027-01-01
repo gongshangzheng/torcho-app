@@ -18,13 +18,15 @@ function Fail($why) { throw "torcho: $why" }
 
 $releases = if ($env:HERDR_RELEASES_URL) { $env:HERDR_RELEASES_URL.TrimEnd("/") } else { "https://github.com/gongshangzheng/torcho-app" }
 $coreReleases = if ($env:TORCHO_RELEASES_URL) { $env:TORCHO_RELEASES_URL.TrimEnd("/") } else { "https://github.com/gongshangzheng/torcho-core/releases" }
-$dir = Join-Path $env:LOCALAPPDATA "Programs\torcho-app"
 $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 if ($arch -ne "AMD64") { Fail "no build for $arch Windows yet (x64 only)" }
+if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { Fail "LOCALAPPDATA is unavailable" }
+if ([string]::IsNullOrWhiteSpace($env:SystemRoot)) { Fail "SystemRoot is unavailable" }
+$dir = Join-Path $env:LOCALAPPDATA "Programs\torcho-app"
 $target = "windows-x86_64"
 # Windows' own tar: Git Bash's, often first on PATH, takes C:\ for a remote host.
 $tar = Join-Path $env:SystemRoot "System32\tar.exe"
-if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue) -or -not (Test-Path $tar)) {
+if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $tar -PathType Leaf)) {
     Fail "needs curl.exe and tar.exe (Windows 10 1803 or newer)"
 }
 
@@ -60,6 +62,7 @@ try {
     foreach ($entry in $entries) {
         $relative = $entry -replace '\\', '/'
         if ($relative -match '^(?:/|[A-Za-z]:/)' -or
+            $relative.Contains(':') -or
             ($relative -split '/' | Where-Object { $_ -eq '..' }) -or
             -not ($relative -eq "torcho-app" -or $relative.StartsWith("torcho-app/"))) {
             Fail "the download contains an unsafe archive path"
@@ -68,11 +71,14 @@ try {
     & $tar -xzf "$tmp\app.tar.gz" -C $tmp
     if ($LASTEXITCODE) { Fail "cannot unpack the download" }
     $staged = "$tmp\torcho-app"
-    if (-not (Test-Path -LiteralPath "$staged\torcho-app.exe" -PathType Leaf) -or -not (Test-Path -LiteralPath "$staged\uninstall.ps1" -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath $staged -PathType Container)) {
         Fail "the download holds no complete app"
     }
     if ((Get-Item -LiteralPath $staged -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         Fail "the download contains a link or reparse point"
+    }
+    if (-not (Test-Path -LiteralPath "$staged\torcho-app.exe" -PathType Leaf) -or -not (Test-Path -LiteralPath "$staged\uninstall.ps1" -PathType Leaf)) {
+        Fail "the download holds no complete app"
     }
     $stagedRoot = [IO.Path]::GetFullPath($staged).TrimEnd('\', '/')
     foreach ($item in Get-ChildItem -LiteralPath $staged -Recurse -Force) {
@@ -96,7 +102,8 @@ try {
     $uninstallCheck = $null
     try {
         $programs = [Environment]::GetFolderPath("Programs")
-        if ([string]::IsNullOrWhiteSpace($programs)) { throw "Start menu folder is unavailable" }
+        if ([string]::IsNullOrWhiteSpace($programs) -or -not (Test-Path -LiteralPath $programs -PathType Container)) { throw "Start menu folder is unavailable" }
+        if ([string]::IsNullOrWhiteSpace($env:USERPROFILE)) { throw "USERPROFILE is unavailable" }
         $menu = Join-Path $programs "Torcho.lnk"
         $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
         $envCheck = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
@@ -115,13 +122,23 @@ try {
     $installId = [Guid]::NewGuid().ToString("N")
     $replaced = "$dir.replaced-$installId"
     $installRoot = [IO.Path]::GetFullPath($dir).TrimEnd('\', '/')
+    $pathRoot = [IO.Path]::GetPathRoot($installRoot).TrimEnd('\', '/')
+    if (-not $installRoot -or $installRoot -eq $pathRoot) { Fail "invalid install destination: $dir" }
+    $installParent = Split-Path -Path $installRoot -Parent
+    if (-not $installParent -or $installParent.TrimEnd('\', '/') -eq $pathRoot) { Fail "invalid install destination parent: $dir" }
     $hadPrior = Test-Path -LiteralPath $dir
     if ($hadPrior) {
-        $marker = Join-Path $dir ".torcho-owned-staging"
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+            Fail "cannot prepare replacement: $dir is not a directory"
+        }
+        $marker = Join-Path $installRoot ".torcho-owned-staging"
         $wroteMarker = $false
         try {
-            "product=torcho-app`ninstall_root=$installRoot`nstaging_id=$installId" |
-                Set-Content -LiteralPath $marker -NoNewline -Encoding ASCII
+            [IO.File]::WriteAllText(
+                $marker,
+                "product=torcho-app`ninstall_root=$installRoot`nstaging_id=$installId",
+                (New-Object Text.UTF8Encoding($false))
+            )
             $wroteMarker = $true
             Rename-Item -LiteralPath $dir -NewName (Split-Path $replaced -Leaf)
         } catch {
@@ -130,29 +147,44 @@ try {
             }
             Fail "cannot prepare replacement: $_"
         }
-    }
-    try {
-        Move-Item -LiteralPath $staged -Destination $dir
-    } catch {
-        if ($hadPrior) { Fail "cannot replace installation; previous files remain at ${replaced}: $_" }
-        Fail "cannot replace installation: $_"
+    } elseif (-not (Test-Path -LiteralPath $installParent -PathType Container)) {
+        try {
+            New-Item -ItemType Directory -Path $installParent -Force | Out-Null
+        } catch {
+            Fail "cannot prepare install directory: $_"
+        }
     }
     $uninstaller = Join-Path $dir "uninstall.ps1"
     $cleanupFirstInstall = {
         if (-not $hadPrior -and (Test-Path -LiteralPath $dir)) {
             if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
-                & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -Quiet
+                & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -Quiet | Out-Null
+                if ($LASTEXITCODE) {
+                    return $LASTEXITCODE
+                }
             }
             Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
         }
+        return 0
+    }
+    try {
+        Move-Item -LiteralPath $staged -Destination $dir
+    } catch {
+        $moveErr = $_
+        if ($hadPrior) { Fail "cannot replace installation; previous files remain at ${replaced}: $moveErr" }
+        $cleanupExit = & $cleanupFirstInstall
+        if ($cleanupExit) { Fail "cannot replace installation; cleanup failed (exit $cleanupExit); residual files remain at ${dir}: $moveErr" }
+        if (Test-Path -LiteralPath $dir) { Fail "cannot replace installation; residual files remain at ${dir}: $moveErr" }
+        Fail "cannot replace installation: $moveErr"
     }
     & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -RegisterVersion $m.version
     if ($LASTEXITCODE) {
         $registerExit = $LASTEXITCODE
         # A failed first install returns to Absent. An existing install keeps
         # its retry entry: there is no rollback and no backup.
-        & $cleanupFirstInstall
+        $cleanupExit = & $cleanupFirstInstall
         if ($hadPrior) { Fail "could not register the installation (exit $registerExit); previous files remain at $replaced" }
+        if ($cleanupExit) { Fail "could not register the installation (exit $registerExit); cleanup failed (exit $cleanupExit); residual files remain at $dir" }
         if (Test-Path -LiteralPath $dir) { Fail "could not register the installation (exit $registerExit); residual files remain at $dir" }
         Fail "could not register the installation (exit $registerExit)"
     }
@@ -184,10 +216,12 @@ try {
             [Environment]::SetEnvironmentVariable("HERDR_INSTALLING", $null, "User")
         }
     } catch {
-        & $cleanupFirstInstall
-        if ($hadPrior) { Fail "could not finish registration; previous files remain at ${replaced}: $_" }
-        if (Test-Path -LiteralPath $dir) { Fail "could not finish registration; residual files remain at ${dir}: $_" }
-        Fail "could not finish registration: $_"
+        $finishErr = $_
+        $cleanupExit = & $cleanupFirstInstall
+        if ($hadPrior) { Fail "could not finish registration; previous files remain at ${replaced}: $finishErr" }
+        if ($cleanupExit) { Fail "could not finish registration; cleanup failed (exit $cleanupExit); residual files remain at ${dir}: $finishErr" }
+        if (Test-Path -LiteralPath $dir) { Fail "could not finish registration; residual files remain at ${dir}: $finishErr" }
+        Fail "could not finish registration: $finishErr"
     } finally {
         if ($key) { $key.Close() }
     }
