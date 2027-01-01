@@ -974,3 +974,38 @@ test("session-execution mod preserves host view root and stale state", async () 
   expect(findById(tree, "session-breadcrumb-c1")).toBeDefined();
   expect(text).toContain("projection_unavailable");
 });
+
+test("session-execution mod routes frozen_wiki return and surfaces invalid return targets", async () => {
+  const wikiCalls: Array<{ name: string; args: unknown }> = [];
+  const wikiView = await loadSessionExecutionView(
+    {
+      ...identity(),
+      snapshot: sampleRaw(),
+      viewerTarget: { view: "frozen_wiki", changeId: "demo" },
+    },
+    (name, args) => wikiCalls.push({ name, args }),
+  );
+  findById(wikiView.render(), "session-return-viewer").calls.on_click[0]();
+  expect(wikiCalls).toEqual([
+    {
+      name: "torcho_viewer.return",
+      args: {
+        target: { view: "frozen_wiki", changeId: "demo" },
+        correlationId: "return-page-1",
+      },
+    },
+  ]);
+
+  const invalidCalls: Array<{ name: string; args: unknown }> = [];
+  const invalidView = await loadSessionExecutionView(
+    {
+      ...identity(),
+      snapshot: sampleRaw(),
+      viewerTarget: { view: "session_execution", pageId: "page-1" },
+    },
+    (name, args) => invalidCalls.push({ name, args }),
+  );
+  findById(invalidView.render(), "session-return-viewer").calls.on_click[0]();
+  expect(invalidCalls).toEqual([]);
+  expect(textOf(invalidView.render())).toContain("viewer_target_mismatch");
+});

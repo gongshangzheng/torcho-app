@@ -4661,7 +4661,7 @@ impl AppWindow {
                 return;
             }
             "task_graph.open" => {
-                self.open_wiki_command(
+                let _ = self.open_wiki_command(
                     a,
                     crate::extensions::task_graph_host::WikiEntrySource::TaskGraphOverlay,
                     window,
@@ -4676,7 +4676,7 @@ impl AppWindow {
                     },
                     None => crate::extensions::task_graph_host::WikiEntrySource::AppMenu,
                 };
-                self.open_wiki_command(a, source, window, cx);
+                let _ = self.open_wiki_command(a, source, window, cx);
             }
             "torcho_viewer.open" | "torcho_viewer.return" => {
                 self.torcho_viewer_command(name == "torcho_viewer.return", a, window, cx);
@@ -6441,21 +6441,26 @@ impl AppWindow {
         match &target {
             TorchoViewerTarget::Change { change_id }
             | TorchoViewerTarget::FrozenWiki { change_id } => {
+                if !self.open_wiki_command(
+                    &json!({ "change": change_id }),
+                    crate::extensions::task_graph_host::WikiEntrySource::MultiView,
+                    window,
+                    cx,
+                ) {
+                    return;
+                }
                 if let Err(error) = self.enter_viewer_target(&target) {
                     return self.fail_session(error);
                 }
                 self.viewer_return_target = Some(target.clone());
+                if let Some(reply) = self.reply.as_mut() {
+                    reply["correlationId"] = json!(correlation_id);
+                }
                 if return_only
                     && let Some(page_id) = self.active_session_page.take()
                 {
                     self.close_overlay(&format!("session-execution-{page_id}"), window, cx);
                 }
-                self.open_wiki_command(
-                    &json!({ "change": change_id }),
-                    crate::extensions::task_graph_host::WikiEntrySource::MultiView,
-                    window,
-                    cx,
-                );
                 return;
             }
             TorchoViewerTarget::SessionExecution { page_id } => {
@@ -6708,7 +6713,7 @@ impl AppWindow {
         source: crate::extensions::task_graph_host::WikiEntrySource,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let cwd = Self::owned(a, "cwd")
             .or_else(|| {
                 self.model
@@ -6723,9 +6728,10 @@ impl AppWindow {
             .filter(|value| !value.trim().is_empty())
             .or_else(|| crate::extensions::task_graph_host::discover_change(&cwd));
         let Some(change) = change else {
-            return self.fail(
+            self.fail(
                 "wiki entry needs change (no change found under .torcho/tspec/changes or tspec/changes)",
             );
+            return false;
         };
         let _ = self.task_graph.poll_liveness();
         let key = self.task_graph.session_key_for(&cwd);
@@ -6743,20 +6749,22 @@ impl AppWindow {
                         "guidance": crate::extensions::task_graph_host::WIKI_TOOLBAR_GUIDANCE,
                     })));
                     cx.notify();
+                    return true;
                 }
                 Err(error) => {
                     self.fail(format!("cannot refresh task graph session: {error}"));
                     cx.notify();
+                    return false;
                 }
             }
-            return;
         }
         if matches!(
             self.task_graph.state(),
             crate::extensions::task_graph_host::WikiHostState::Starting
                 | crate::extensions::task_graph_host::WikiHostState::Closing
         ) {
-            return self.fail("wiki session is starting or closing; wait for cleanup before reopening");
+            self.fail("wiki session is starting or closing; wait for cleanup before reopening");
+            return false;
         }
         match self.task_graph.begin_open(&cwd, change.clone(), source) {
             Ok((generation, cancel)) => {
@@ -6772,8 +6780,12 @@ impl AppWindow {
                     "guidance": crate::extensions::task_graph_host::WIKI_TOOLBAR_GUIDANCE,
                 })));
                 cx.notify();
+                true
             }
-            Err(error) => self.fail(format!("cannot open task graph: {error}")),
+            Err(error) => {
+                self.fail(format!("cannot open task graph: {error}"));
+                false
+            }
         }
     }
 
