@@ -79,12 +79,11 @@ pub fn normalize_core_result(result: Result<Value, &anyhow::Error>) -> Value {
                     .and_then(|d| d.get("hint"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let wait_owner = data.and_then(|d| {
-                    d.get("wait_owner")
-                        .or_else(|| d.get("waitOwner"))
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.trim().is_empty())
-                });
+                let wait_owner = data
+                    .and_then(|d| d.get("wait_owner").or_else(|| d.get("waitOwner")))
+                    .or_else(|| rpc.0.get("wait_owner").or_else(|| rpc.0.get("waitOwner")))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty());
                 return error_envelope(kind, code, message, hint, wait_owner);
             }
             if crate::hc::is_timeout(error) || crate::hc::no_reply(error) {
@@ -251,7 +250,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[ignore = "requires HC_TEST_CORE=$HOME/.local/bin/hc"]
+    #[ignore = "requires HC_TEST_CORE implementing host-only authority.role_switch_managed (not 0.1.23)"]
     fn real_core_subprocess_role_switch_is_denied() {
         use std::io::{BufRead, BufReader, Write};
 
@@ -267,26 +266,81 @@ mod tests {
         let hello: Value = serde_json::from_str(&hello_line).unwrap();
         assert_eq!(hello["result"]["framed"], json!(true), "core hello: {hello}");
 
-        let listed = call_core(&mut input, &mut output, 1, "terminal.list", json!({"all": true}));
-        assert!(listed.get("result").is_some(), "ordinary subprocess socket is live: {listed}");
+        let spawned = call_core(
+            &mut input,
+            &mut output,
+            1,
+            "terminal.run",
+            json!({
+                "argv": ["/bin/sh", "-c", "sleep 60"],
+                "labels": { "torcho.permission_role": "Executor" },
+                "keep": true,
+            }),
+        );
+        let target = spawned["result"]["address"]
+            .as_str()
+            .filter(|addr| !addr.trim().is_empty())
+            .unwrap_or_else(|| panic!("terminal.run returned no address: {spawned}"))
+            .to_owned();
+
+        let listed = call_core(&mut input, &mut output, 2, "terminal.list", json!({"all": true}));
+        let before_target = listed["result"]["terminals"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["address"].as_str() == Some(target.as_str())))
+            .unwrap_or_else(|| panic!("ordinary subprocess socket did not list target {target}: {listed}"));
+        assert_eq!(before_target["labels"]["torcho.permission_role"], json!("Executor"));
+
+        let read_before = core.command(&["read", target.as_str()]).output().unwrap();
+        assert!(
+            read_before.status.success(),
+            "hc read before failed: {}{}",
+            String::from_utf8_lossy(&read_before.stdout),
+            String::from_utf8_lossy(&read_before.stderr)
+        );
+        let before_output = String::from_utf8_lossy(&read_before.stdout).into_owned();
 
         let refused = call_core(
             &mut input,
             &mut output,
-            2,
+            3,
             ROLE_SWITCH_METHOD,
-            json!({"target": {"terminal": "t1"}, "role_name": "Verifier"}),
+            json!({"target": {"terminal": target.as_str()}, "role_name": "Verifier"}),
         );
         let error = refused.get("error").unwrap_or_else(|| panic!("ordinary subprocess switched a role: {refused}"));
         let kind = error["data"]["kind"].as_str().unwrap_or_default();
         assert!(
             matches!(
                 kind,
-                "unknown_method" | "role_denied" | "permission_denied" | "host_identity_denied" | "host_identity_unconfigured"
+                "role_denied" | "permission_denied" | "host_identity_denied" | "host_identity_unconfigured"
             ),
-            "expected a structured denial, got {refused}"
+            "expected an authority denial (not unknown_method), got {refused}"
         );
 
+        let after_list = call_core(&mut input, &mut output, 4, "terminal.list", json!({"all": true}));
+        let after_target = after_list["result"]["terminals"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["address"].as_str() == Some(target.as_str())))
+            .unwrap_or_else(|| panic!("target {target} disappeared after denied switch: {after_list}"));
+        assert_eq!(
+            after_target["labels"]["torcho.permission_role"],
+            json!("Executor"),
+            "denied subprocess call mutated permission role label: {after_target}"
+        );
+
+        let read_after = core.command(&["read", target.as_str()]).output().unwrap();
+        assert!(
+            read_after.status.success(),
+            "hc read after failed: {}{}",
+            String::from_utf8_lossy(&read_after.stdout),
+            String::from_utf8_lossy(&read_after.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&read_after.stdout).as_ref(),
+            before_output.as_str(),
+            "denied subprocess call delivered output to target terminal {target}"
+        );
+
+        let _ = call_core(&mut input, &mut output, 5, "terminal.kill", json!({"terminal": target.as_str()}));
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -307,6 +361,8 @@ mod tests {
             json!({ "target": {}, "role_name": "Verifier" }),
             json!({ "target": { "terminal": "   " }, "role_name": "Verifier" }),
             json!({ "target": { "agent": 42 }, "role_name": "Verifier" }),
+            json!({ "target": "t7", "role_name": "Verifier" }),
+            json!({ "target": { "terminal": "t7" }, "role_name": 123 }),
             json!({ "target": { "terminal": "t7" }, "role_name": "  " }),
             json!({ "target": { "terminal": "t7" }, "role_name": "Verifier", "coordinator.token": "secret" }),
             json!({ "target": { "terminal": "t7" }, "role_name": "Verifier", "actor": "agent" }),
@@ -378,5 +434,25 @@ mod tests {
             normalize_core_result(Err(&generic))["error"]["kind"],
             json!("bridge_unavailable")
         );
+    }
+
+    #[test]
+    fn normalizes_top_level_wait_owner_and_timeout_errors() {
+        let top_level_wait = anyhow::Error::new(crate::hc::RpcError(json!({
+            "code": -32001,
+            "message": "approval needed",
+            "waitOwner": "planner",
+            "data": { "kind": "needs_authority" }
+        })));
+        let normalized = normalize_core_result(Err(&top_level_wait));
+        assert_eq!(normalized["ok"], json!(false));
+        assert_eq!(normalized["error"]["kind"], json!("needs_authority"));
+        assert_eq!(normalized["error"]["wait_owner"], json!("planner"));
+
+        let timed_out = anyhow::Error::new(crate::hc::ReplyTimeout);
+        assert_eq!(normalize_core_result(Err(&timed_out))["error"]["kind"], json!("bridge_timeout"));
+
+        let disconnected = anyhow::Error::new(crate::hc::ReplyDisconnected);
+        assert_eq!(normalize_core_result(Err(&disconnected))["error"]["kind"], json!("bridge_timeout"));
     }
 }

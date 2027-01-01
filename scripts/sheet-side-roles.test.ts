@@ -1724,9 +1724,48 @@ printf '{"checkout":"/repo","roles":[{"name":"Architect"},{"name":"DocReviewer"}
     liveLabels = { "torcho.permission_role": "DocReviewer" };
     tree = permMenu.render(theme).node as Node;
     expect(textOf(findById(tree, "permission-role-badge")!)).toBe("DocReviewer");
+    expect(findById(tree, "permission-role-applied")).not.toBeNull();
+    // Clicking another role before dismissing sends zero extra bridge calls.
+    findById(tree, "permission-role-Architect")!.click!(null, menuCx);
+    expect(bridgeCalls).toHaveLength(1);
+    findById(tree, "permission-role-dismiss")!.click!(null, menuCx);
+    tree = permMenu.render(theme).node as Node;
+    expect(permMenu.controller.snapshot().state).toBe("idle");
 
-    // Reset via dismissNotice, then verify needs_authority renders pending without retry and Escape releases projection.
-    permMenu.controller.dismissNotice();
+    // Delivery failure renders warning banner (never applied) and blocks retry until dismissed.
+    nextBridgeResponse = {
+      ok: true,
+      role_name: "Architect",
+      notification_delivered: false,
+      notification_error: "target terminal detached",
+      labels: { "torcho.permission_role": "Architect" },
+    };
+    findById(tree, "permission-role-Architect")!.click!(null, menuCx);
+    while (pending.length) await pending.shift();
+    tree = permMenu.render(theme).node as Node;
+    expect(findById(tree, "permission-role-applied")).toBeNull();
+    expect(textOf(findById(tree, "permission-role-warning")!)).toContain("target terminal detached");
+    expect(notices.at(-1)).toMatchObject({ level: "warning" });
+    findById(tree, "permission-role-dismiss")!.click!(null, menuCx);
+    tree = permMenu.render(theme).node as Node;
+    expect(permMenu.controller.snapshot().state).toBe("idle");
+
+    // Ambiguous grant refusal renders failure banner, leaves badge unchanged, and dismisses cleanly.
+    nextBridgeResponse = {
+      ok: false,
+      error: { kind: "ambiguous_target_grant", message: "two grants match", hint: "inspect grants" },
+    };
+    findById(tree, "permission-role-Architect")!.click!(null, menuCx);
+    while (pending.length) await pending.shift();
+    tree = permMenu.render(theme).node as Node;
+    expect(textOf(findById(tree, "permission-role-failure")!)).toContain("two grants match");
+    expect(textOf(findById(tree, "permission-role-badge")!)).toBe("DocReviewer");
+    expect(notices.at(-1)).toMatchObject({ level: "error", title: "Role switch refused: ambiguous grants" });
+    findById(tree, "permission-role-dismiss")!.click!(null, menuCx);
+    tree = permMenu.render(theme).node as Node;
+    expect(permMenu.controller.snapshot().state).toBe("idle");
+
+    // Verify needs_authority renders pending without dismiss or retry and Escape releases projection.
     nextBridgeResponse = {
       ok: false,
       error: { kind: "needs_authority", message: "owner approval needed", hint: "", wait_owner: "owner" },
@@ -1735,12 +1774,32 @@ printf '{"checkout":"/repo","roles":[{"name":"Architect"},{"name":"DocReviewer"}
     while (pending.length) await pending.shift();
     tree = permMenu.render(theme).node as Node;
     expect(textOf(findById(tree, "permission-role-pending")!)).toContain("owner");
+    expect(findById(tree, "permission-role-dismiss")).toBeNull();
     expect(textOf(findById(tree, "permission-role-badge")!)).toBe("DocReviewer");
-    expect(bridgeCalls).toHaveLength(2);
+    findById(tree, "permission-role-Architect")!.click!(null, menuCx);
+    expect(bridgeCalls).toHaveLength(4);
 
     tree.keyDown!({ key: "escape" }, menuCx);
     expect(closed).toEqual(["perm-overlay"]);
     expect(permMenu.controller.snapshot().state).toBe("disposed");
+
+    // Missing address fails fast instead of staying in loading state.
+    const missingAddrMenu = new PermissionRoleMenu({ address: "  " }, menuCx);
+    const missingTree = missingAddrMenu.render(theme).node as Node;
+    expect(textOf(findById(missingTree, "permission-role-error")!)).toContain("Missing terminal address.");
+
+    // Real non-zero torcho catalog subprocess renders JSON error envelope.
+    await writeFile(torchoPath, `#!/bin/sh
+printf '{"error":{"kind":"invalid_role_profile","message":"bad role","hint":"fix roles.json"}}' >&2
+exit 1
+`);
+    await chmod(torchoPath, 0o755);
+    const errorCatalogMenu = new PermissionRoleMenu({ address: "t1", terminalId: "t1" }, menuCx);
+    while (pending.length) await pending.shift();
+    const errTree = errorCatalogMenu.render(theme).node as Node;
+    expect(textOf(findById(errTree, "permission-role-error")!)).toContain("invalid_role_profile");
+    expect(textOf(findById(errTree, "permission-role-error")!)).toContain("fix roles.json");
+    expect(notices.at(-1)).toMatchObject({ level: "error" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
