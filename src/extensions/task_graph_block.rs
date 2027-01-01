@@ -144,12 +144,19 @@ impl TaskGraphSource {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         use std::os::unix::io::{AsRawFd, FromRawFd};
 
+        let is_symlink_error = |path: &Path, error: &io::Error| {
+            error.raw_os_error() == Some(libc::ELOOP)
+                // macOS returns ENOTDIR instead of ELOOP for O_DIRECTORY | O_NOFOLLOW on a symlink.
+                || (error.raw_os_error() == Some(libc::ENOTDIR)
+                    && fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()))
+        };
+
         let mut dir = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(&self.root)
             .map_err(|error| {
-                if error.raw_os_error() == Some(libc::ELOOP) {
+                if is_symlink_error(&self.root, &error) {
                     SourceError::SymlinkComponent(self.root.clone())
                 } else {
                     SourceError::ReadFailed(self.root.clone(), error.to_string())
@@ -189,10 +196,12 @@ impl TaskGraphSource {
             let fd = unsafe { libc::openat(dir.as_raw_fd(), c_name.as_ptr(), flags) };
             if fd < 0 {
                 let error = io::Error::last_os_error();
-                return Err(match error.raw_os_error() {
-                    Some(libc::ELOOP) => SourceError::SymlinkComponent(current),
-                    Some(libc::ENOENT) => SourceError::MissingTasks(self.tasks.clone()),
-                    _ => SourceError::ReadFailed(current, error.to_string()),
+                return Err(if is_symlink_error(&current, &error) {
+                    SourceError::SymlinkComponent(current)
+                } else if error.raw_os_error() == Some(libc::ENOENT) {
+                    SourceError::MissingTasks(self.tasks.clone())
+                } else {
+                    SourceError::ReadFailed(current, error.to_string())
                 });
             }
             let file = unsafe { fs::File::from_raw_fd(fd) };
