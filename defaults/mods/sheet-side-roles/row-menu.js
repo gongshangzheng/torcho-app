@@ -424,7 +424,12 @@ export class PermissionRoleMenu {
     this.controller = createPermissionSwitchController({ initialLabels: labels });
     this.focus = cx.focus_handle();
     this.focus.focus();
-    if (this.address && typeof cx?.spawn === "function") {
+    if (!this.address) {
+      this.catalogState = "error";
+      this.catalogError = { kind: "invalid_request", message: "Missing terminal address.", hint: "" };
+      return;
+    }
+    if (typeof cx?.spawn === "function") {
       cx.spawn(async cx => {
         const result = await loadPermissionRoles({ run: (command, args, opts) => exec(command, args, opts) });
         if (this.controller.snapshot().state === "disposed") return;
@@ -454,7 +459,7 @@ export class PermissionRoleMenu {
   }
 
   selectRole(roleName, cx) {
-    if (!this.address) return;
+    if (!this.address || this.catalogState !== "ready") return;
     if (this.controller.snapshot().state !== "idle") return;
     if (typeof cx?.spawn !== "function") return;
     cx.spawn(async cx => {
@@ -472,6 +477,16 @@ export class PermissionRoleMenu {
   render(t) {
     this.controller.applyCoreLabels(this.currentLabels());
     const snap = this.controller.snapshot();
+    const dismissButton = h_flex().id("permission-role-dismiss").h(22).px(7).flex_none()
+      .items_center().justify_center().rounded(4).cursor_pointer()
+      .bg(t.hover).text_color(t.foreground).text_size(11)
+      .on_click((_e, cx) => {
+        this.controller.dismissNotice();
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child("Dismiss");
+    const busy = snap.state !== "idle";
     const body = this.catalogState === "loading"
       ? div().id("permission-role-loading").px(8).py(6).text_size(12).text_color(t.muted).child("Loading permission roles…")
       : this.catalogState === "error"
@@ -482,7 +497,6 @@ export class PermissionRoleMenu {
         : v_flex().id("permission-role-list").gap(2)
           .children(this.roles.map(role => {
             const active = snap.badge.roleName === role.name;
-            const busy = snap.state === "in_flight" || snap.state === "pending_authority";
             return h_flex().id(`permission-role-${role.name}`).h(30).px(8).rounded(6).items_center().justify_between()
               .when(active, el => el.bg(t.selected))
               .when(!busy, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
@@ -507,20 +521,31 @@ export class PermissionRoleMenu {
         .child(div().font_semibold().child("Permission role"))
         .child(div().id("permission-role-badge").text_size(11)
           .text_color(snap.badge.isSet ? t.accent : t.dim).child(snap.badge.text)))
+      .when(snap.state === "applied", el => el.child(
+        h_flex().id("permission-role-applied").px(8).py(5).gap(6).rounded(6).bg(t.surface ?? t.hover)
+          .items_center().justify_between()
+          .text_size(11.5).text_color(t.done ?? t.accent)
+          .child(div().flex_1().min_w(0).child(snap.notice?.title ?? "Role switched"))
+          .child(dismissButton),
+      ))
       .when(snap.state === "pending_authority", el => el.child(
         div().id("permission-role-pending").px(8).py(5).rounded(6).bg(t.surface ?? t.hover)
           .text_size(11.5).text_color(t.working ?? t.muted)
           .child(snap.waitOwner ? `Waiting for ${snap.waitOwner} to approve.` : "Waiting for authority approval."),
       ))
       .when(snap.state === "delivery_warning", el => el.child(
-        div().id("permission-role-warning").px(8).py(5).rounded(6).bg(t.surface ?? t.hover)
+        h_flex().id("permission-role-warning").px(8).py(5).gap(6).rounded(6).bg(t.surface ?? t.hover)
+          .items_center().justify_between()
           .text_size(11.5).text_color(t.working ?? t.muted)
-          .child(`Notification not delivered: ${snap.deliveryError ?? "unknown error"}`),
+          .child(div().flex_1().min_w(0).child(`Notification not delivered: ${snap.deliveryError ?? "unknown error"}`))
+          .child(dismissButton),
       ))
       .when(snap.state === "failed" && Boolean(snap.error), el => el.child(
-        div().id("permission-role-failure").px(8).py(5).rounded(6).bg(t.surface ?? t.hover)
+        h_flex().id("permission-role-failure").px(8).py(5).gap(6).rounded(6).bg(t.surface ?? t.hover)
+          .items_center().justify_between()
           .text_size(11.5).text_color(t.blocked)
-          .child(snap.error.message ?? snap.error.kind),
+          .child(div().flex_1().min_w(0).child(snap.error.message ?? snap.error.kind))
+          .child(dismissButton),
       ))
       .child(body);
   }
