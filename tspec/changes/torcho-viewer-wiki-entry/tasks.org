@@ -30,6 +30,18 @@ decisions.yaml records approve for 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a (decided
 :RECORDED_AT: 2026-12-30T13:44:37.000Z
 :END:
 decisions.yaml records approve for 4669e03d-f8a1-4cb7-ae90-00acc3f45a2a: proceed with native gpui-native-diagram-panel in torcho-app and update frozen acceptance expectations to match the native panel. Downstream tasks remain TODO.
+*** [PARTIAL] 2027-01-01T16:30:07.694Z Owner decision confirmed; frozen upstream tasks remain open
+:PROPERTIES:
+:ID: 06802555-3c22-4adc-9a52-6e9e72923ba3
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 17ba834029e7c75ed893e1d6fdee63829081cf8006031ea43fccd34b90151b4d
+:RECORDED_AT: 2027-01-01T16:30:07.694Z
+:STAGE: independent
+:RECORDER: siren-independent-3ecf7290
+:VERIFICATION_MODE: manual
+:END:
+At App origin/master 8adb2ff7, decisions.yaml records approval for the native diagram panel. At torcho-spec e39a4acd, upstream 8a61232c, e7fdd66f and c67bc4de each have TODO headings. The existing DONE heading records the decision; the upstream completion condition in Criteria remains open.
 * DONE 让 App 会话启动链统一消费冻结的启动期 active core 结果
 :PROPERTIES:
 :ID: fce621cc-4e40-46fd-bdac-49868e9f1557
@@ -66,6 +78,18 @@ Verified on cccb0c8: src/main.rs pins active core once at startup via core_bin::
 :RECORDER: independent-verifier
 :END:
 Accepted by independent-verifier after independent verification.
+*** [PASS] 2027-01-01T16:30:07.805Z Independent startup pinning fixtures passed
+:PROPERTIES:
+:ID: ceaa67cf-27bb-4097-aa3d-991b5d71c69b
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: a82959b1f718aecbf2798beba8059083a561b41b8a1eff5b87254909e756f398
+:RECORDED_AT: 2027-01-01T16:30:07.805Z
+:STAGE: independent
+:RECORDER: siren-independent-3ecf7290
+:VERIFICATION_MODE: manual
+:END:
+App origin/master 8adb2ff7: locked cargo test --locked --offline -j 1 --bin torcho-app -- --test-threads=1 core_bin passed 33/33; task_graph_host passed 12/12 in the focused Cargo run. The child fixtures exercise Ready versus failure arguments and repeat opens with a pinned Core. Logs: /var/tmp/siren-accept.TDvMFU/app-cargo-core-bin.log and app-cargo-default.log.
 
 * TODO 实现多视图与 React Flow/菜单入口到冻结 Wiki 承载页的可达路由
 :PROPERTIES:
@@ -104,6 +128,18 @@ Refreshed partial evidence on 6ee72b9b (includes 4297574 merged at 69bbb7c). Sup
 :RECORDED_AT: 2027-01-01T16:01:47.236Z
 :END:
 At App 73f0564 (includes 4297574), cargo test --locked --offline -j 1 --bin torcho-app under the machine Cargo lock with a clean env and serial tests passed task_graph_host 12/12, webview 1/1, commands::tests 5/5, macos::tests 4/4 and mods::render_tests 46/46. The session-execution and task-graph Bun suites passed 30/30. This covers host lifecycle and pinned invocation, loopback URL policy, menu command registration and mod routing. Both Wiki routing criteria still require live WKWebView, including filter, zoom, and theme retention.
+*** [PARTIAL] 2027-01-01T16:30:07.920Z Routing fixtures passed; live Wiki navigation remains open
+:PROPERTIES:
+:ID: 414405d0-6243-4145-abae-6a44b4e23359
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 4c235f7200181b02db59165c8d24fc43131414210a362c9ae99677b8f4e5a477
+:RECORDED_AT: 2027-01-01T16:30:07.920Z
+:STAGE: independent
+:RECORDER: siren-independent-3ecf7290
+:VERIFICATION_MODE: manual
+:END:
+App origin/master 8adb2ff7 contains 4297574. Locked Cargo commands::tests 5/5, macos::tests 4/4, mods::render_tests 46/46 and Bun session-execution 12/12, task-graph 18/18 passed. The live multi-view, overlay, and menu routes and filter, zoom and theme retention need a GUI run. Logs: /var/tmp/siren-accept.TDvMFU/app-cargo-default.log, app-bun.log and app-bun-session.log.
 * TODO 实现宿主层只读保护、会话失败面板与无残留回收
 :PROPERTIES:
 :ID: ad776ff2-f9a9-48a4-bf42-1d177f777e23
@@ -141,6 +177,18 @@ Refreshed partial evidence on 6ee72b9b (includes 4297574 merged at 69bbb7c). src
 :RECORDED_AT: 2027-01-01T16:01:47.478Z
 :END:
 Fresh locked Cargo verification at App 73f0564 (includes 4297574) passed task_graph_host 12/12 and webview 1/1. panel_cancel_and_retry_keep_pinned_core_and_reap_late_host passed, covering process-fixture cancellation, a late completion, retry with the same pinned Core, and drop cancellation. host_reports_missing_tspec_timeout_early_exit_cancel_and_process_death passed. Live WKWebView still needs to verify the rendered host error and removed old page, no editable controls or offline body after restart, and the unchanged frozen unavailable/version-mismatch states.
+*** [PARTIAL] 2027-01-01T16:30:08.029Z Host lifecycle fixtures passed; rendered states remain open
+:PROPERTIES:
+:ID: 2b8e4140-91e1-4947-ab54-2abb99a5dd1c
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 4b830eb0586b35df7476aaa56ef60d8e8e735b465381565bbca669f6d8d15667
+:RECORDED_AT: 2027-01-01T16:30:08.029Z
+:STAGE: independent
+:RECORDER: siren-independent-3ecf7290
+:VERIFICATION_MODE: manual
+:END:
+App origin/master 8adb2ff7: task_graph_host 12/12 and webview 1/1 passed under cargo-window-lock in a clean environment; cancellation, timeout, early exit and pinned retry passed. GUI evidence for the rendered error, absence of stale or editable content, restart without cached body, and version-mismatch rendering is outstanding. Log: /var/tmp/siren-accept.TDvMFU/app-cargo-default.log.
 * TODO 在隔离 WKWebView 中执行三入口 GUI 与失败矩阵验收
 :PROPERTIES:
 :ID: aed4a267-4dd6-49f0-a10f-bde0e94a8a09
@@ -150,6 +198,19 @@ Fresh locked Cargo verification at App 73f0564 (includes 4297574) passed task_gr
 用安装脚本安装的 tspec 与已安装 torcho-core，在隔离 App home 与临时 PATH/Git worktree 夹具中打开 WKWebView，逐项验证入口可达、目录/版本/完整摘要、刷新更新、五种原因码、版本不匹配、断网且无守护进程与返回任务图状态保留。
 ** Criteria
 引用并满足冻结任务 c67bc4de-ad3d-49ab-be91-32cefdf17aed 的全部 App 内嵌场景以及本规格全部场景；不干扰生产 App 或 core。
+** Evidences
+*** [PARTIAL] 2027-01-01T16:30:08.138Z Native GUI matrix could not be executed
+:PROPERTIES:
+:ID: a688be7b-53f2-43a9-b223-a532c3dbf18f
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: f9c91e8826531d3cae7eeb756d1216f2d9b60780ce40db9542e9f55d9e741ab1
+:RECORDED_AT: 2027-01-01T16:30:08.138Z
+:STAGE: independent
+:RECORDER: siren-independent-3ecf7290
+:VERIFICATION_MODE: manual
+:END:
+This acceptance environment has no GUI. The App host and routing fixtures passed, while c67bc4de remains TODO in torcho-spec e39a4acd and none of the required live GUI observations were collected.
 * TODO 在最终目标安装版联动冻结任务验收并结清 App 侧交付
 :PROPERTIES:
 :ID: f268c2ab-9922-46a3-979e-6887e158ab15
@@ -159,3 +220,16 @@ Fresh locked Cargo verification at App 73f0564 (includes 4297574) passed task_gr
 使用最终安装的 Torcho App 版本、安装脚本实际安装的 tspec 与 torcho-core（区分 macOS 应用包/独立二进制分支与批准的 Windows 范围）完成真实运行验收，并核对上游 cd8b0c87 与 c67bc4de 独立验收结论。
 ** Criteria
 最终安装版实跑记录版本、安装路径、contentSha256、coreVersion 与证据齐全；冻结上游未验收通过时不得结清 205。
+** Evidences
+*** [PARTIAL] 2027-01-01T16:30:08.249Z Target installed App and frozen upstream acceptance unavailable
+:PROPERTIES:
+:ID: 5ae64878-acc7-4ed6-9152-5dc6cc4c8dd7
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 978962f0bbe628a0386ce811863e3fc0274f674bb4c19021211f3147843f87e6
+:RECORDED_AT: 2027-01-01T16:30:08.249Z
+:STAGE: independent
+:RECORDER: siren-independent-3ecf7290
+:VERIFICATION_MODE: manual
+:END:
+The installed ~/Applications/Torcho.app reports version 0.0.1; App origin/master under review was 8adb2ff7. Signing identity, GUI and Windows VM are unavailable. At torcho-spec e39a4acd, cd8b0c87 and c67bc4de remain TODO, so neither the cross-platform installed run nor its contentSha256/coreVersion observations were collected.

@@ -153,3 +153,15 @@ On App 73f0564 (includes dd7d99e), the permission-roles and sheet-side-roles Bun
 :RECORDED_AT: 2027-01-01T16:01:47.716Z
 :END:
 Fresh locked Cargo verification at App 73f0564 (includes dd7d99e) passed permission_role_bridge 3/3, mods::render_tests 46/46 and commands::tests 5/5. The fourth permission_role_bridge test, real_core_subprocess_role_switch_is_denied, was ignored as declared: it requires a Core with host-only managed role switching. The isolated capability probe above confirmed the installed Core lacks working managed switching. The paired transport authorization and installed sidebar criteria remain pending.
+*** [PARTIAL] 2027-01-01T16:30:08.362Z Independent bridge fixtures passed; managed Core endpoint unavailable
+:PROPERTIES:
+:ID: f461aaa1-8e88-43f7-b528-5f82765d135e
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: c22f4c2896e6fd896cf376d21d7c0366de9d6631fe7c449268dd288c9294f150
+:RECORDED_AT: 2027-01-01T16:30:08.362Z
+:STAGE: independent
+:RECORDER: siren-independent-3ecf7290
+:VERIFICATION_MODE: manual
+:END:
+App origin/master 8adb2ff7 contains dd7d99e. Locked Cargo permission_role_bridge 3 passed/1 ignored, render 46 passed, commands 5 passed, and api_lock 2 passed/2 write tests ignored. Bun permission-roles 11/11 and sheet-side-roles 36/36 passed. Installed isolated Core 0.1.23 baed48ce returned -32601 unknown_method for authority.role_switch_managed and host_identity_unconfigured on the private host endpoint. Item 239, host signing, real target label/notification/approval outcomes, and a GUI are required for the remaining criteria. Logs: /var/tmp/siren-accept.TDvMFU/app-cargo-default.log, app-bun.log and core-capabilities.log.
