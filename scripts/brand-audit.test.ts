@@ -126,9 +126,11 @@ test("brand cleanup preserves app and core contracts", async () => {
     "<key>NSCameraUsageDescription</key><string>Terminal programs running in Torcho",
     "<key>NSAppleEventsUsageDescription</key><string>Terminal programs running in Torcho",
   ]) expect(installMacos).toContain(snippet);
+  expect(packageScript).toContain("HERDR_APP_RELEASE=https://github.com/gongshangzheng/torcho-app");
+  expect(packageScript).not.toContain("in-app updates and telemetry stay off");
   const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
-  expect(readme).toContain("HERDR_APP_RELEASE");
-  expect(readme).toContain("keep in-app updates and telemetry off until a Torcho release channel is configured");
+  expect(readme).toContain("HERDR_APP_RELEASE=https://github.com/gongshangzheng/torcho-app");
+  expect(readme).toContain("enable in-app updates by setting `HERDR_APP_RELEASE=https://github.com/gongshangzheng/torcho-app` in `scripts/package`");
   expect(security).toContain("https://github.com/gongshangzheng/torcho-core");
   expect(security).not.toContain("https://github.com/herdrdev/herdr-core");
 
